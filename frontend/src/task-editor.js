@@ -93,6 +93,14 @@ function accountGlobalValues(){
       }
     }
   }
+  for(const parameter of metadata.reference_parameters||[]){
+    for(const item of parameter.values||[]){
+      const key=`${parameter.path}\u0000${item.value}`;
+      if(seen.has(key))continue;
+      seen.add(key);
+      add({value:item.value,label:`${parameter.label||parameter.path} · ${item.label||item.value}`},`目标引用目录 · ${parameter.label||parameter.path}`,`${parameter.description||'来自当前账套的有效引用编码'}；目标字段 ${parameter.path} 写入 FNumber，不写名称或内码。`);
+    }
+  }
   for(const item of ui?.targetOrganizations||[]) if(item?.number) add({value:item.number,label:`组织编码 · ${item.name||item.number}`},'当前账套组织目录',`当前目标系统账套 ${account||'未选择'} 的组织编码；账套ID不等于组织编码。`);
   return values;
 }

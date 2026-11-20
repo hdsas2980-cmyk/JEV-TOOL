@@ -118,6 +118,72 @@ def test_refresh_uses_bound_account_and_real_enumeration():
     )
 
 
+def test_material_refresh_exposes_account_bound_category_reference_directory():
+    observed = []
+
+    class Reader:
+        def business_info(self, form):
+            observed.append(("business_info", form))
+            return {
+                "Id": "BD_MATERIAL",
+                "Entrys": [
+                    {
+                        "Key": "SubHeadEntity",
+                        "EntityType": "SubHeadEntity",
+                        "Fields": [
+                            {
+                                "Key": "FCategoryID",
+                                "MustInput": 1,
+                                "IsNewVisible": True,
+                                "IsNewLock": False,
+                                "LookUpObjectFormId": "BD_MATERIALCATEGORY",
+                            }
+                        ],
+                    }
+                ],
+            }
+
+        def _request(self, method, data):
+            observed.append((method, data["FormId"]))
+            assert data["FieldKeys"].startswith("FCategoryID,FNumber,FName")
+            return [
+                [237, "CHLB01_SYS", "原材料", "C", "A"],
+                [239, "CHLB03_SYS", "自制半成品", "C", "A"],
+            ]
+
+    class Targets:
+        def readonly_inspection(self, config):
+            assert config.target_profile_id == "bound"
+            assert config.target_account == "local"
+            return Reader(), "fingerprint"
+
+    result = refresh_target_catalog(
+        Targets(),
+        {
+            "target_type": "material",
+            "target_profile_id": "bound",
+            "target_account": "local",
+        },
+    )
+    assert observed == [
+        ("business_info", "BD_MATERIAL"),
+        ("ExecuteBillQuery", "BD_MATERIALCATEGORY"),
+    ]
+    assert result["reference_parameters"] == [
+        {
+            "path": "Model.SubHeadEntity.FCategoryID.FNumber",
+            "label": "存货类别",
+            "reference_form": "BD_MATERIALCATEGORY",
+            "values": [
+                {"id": "237", "value": "CHLB01_SYS", "label": "原材料"},
+                {"id": "239", "value": "CHLB03_SYS", "label": "自制半成品"},
+            ],
+            "source": "Kingdee.ExecuteBillQuery",
+            "description": "当前账套已审核、未禁用的存货类别编码；映射时传 FNumber。",
+        }
+    ]
+
+
 def test_refresh_api_failures_do_not_fall_back(admin, app, monkeypatch):
     def fail(*args):
         raise RuntimeError("private-driver-secret")

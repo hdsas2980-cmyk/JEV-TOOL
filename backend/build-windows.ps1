@@ -113,6 +113,10 @@ try {
     & $Python (Join-Path $Project "scripts\backfill_unit_conversion_contract.py") `
         --database (Join-Path $Bundle "sqlite.db") --apply --backup $UnitConversionBackup
     if ($LASTEXITCODE -ne 0) { throw "计量单位换算契约回填失败。" }
+    $MaterialCategoryBackup = Join-Path $Work "pre-material-category-backfill.sqlite.db"
+    & $Python (Join-Path $Project "scripts\backfill_material_category_contract.py") `
+        --database (Join-Path $Bundle "sqlite.db") --apply --backup $MaterialCategoryBackup
+    if ($LASTEXITCODE -ne 0) { throw "存货类别枚举变量回填失败。" }
     if ((Get-Content -LiteralPath $Config -ErrorAction Stop) -match '^JEV_ADMIN_PASSWORD_HASH=') {
         throw "候选包配置意外携带管理员密码哈希，拒绝继续打包。"
     }

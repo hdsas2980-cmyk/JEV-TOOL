@@ -362,6 +362,45 @@ def merge_target_metadata(kind, metadata):
     }
 
 
+def _material_category_reference_parameters(reader):
+    rows = reader._request(
+        "ExecuteBillQuery",
+        {
+            "FormId": "BD_MATERIALCATEGORY",
+            "FieldKeys": "FCategoryID,FNumber,FName,FDocumentStatus,FForbidStatus",
+            "FilterString": "FDocumentStatus = 'C' AND FForbidStatus = 'A'",
+            "OrderString": "FCategoryID",
+            "TopRowCount": 501,
+            "StartRow": 0,
+            "Limit": 501,
+        },
+    )
+    if (
+        not isinstance(rows, list)
+        or not rows
+        or len(rows) > 500
+        or any(not isinstance(row, list) or len(row) != 5 for row in rows)
+    ):
+        raise ValueError("存货类别目录读取失败、为空或超限，未返回不完整目录。")
+    values = [
+        {"id": str(row[0]), "value": str(row[1]), "label": str(row[2])}
+        for row in rows
+        if row[1] not in (None, "") and row[3] == "C" and row[4] == "A"
+    ]
+    if not values:
+        raise ValueError("当前账套没有可用存货类别，不能猜测类别编码。")
+    return [
+        {
+            "path": "Model.SubHeadEntity.FCategoryID.FNumber",
+            "label": "存货类别",
+            "reference_form": "BD_MATERIALCATEGORY",
+            "values": values,
+            "source": "Kingdee.ExecuteBillQuery",
+            "description": "当前账套已审核、未禁用的存货类别编码；映射时传 FNumber。",
+        }
+    ]
+
+
 def refresh_target_catalog(targets, payload):
     kind = payload.get("target_type")
     form = FORM_IDS.get(kind)
@@ -386,6 +425,9 @@ def refresh_target_catalog(targets, payload):
     )
     metadata = reader.business_info(form)
     merged = merge_target_metadata(kind, metadata)
+    merged["reference_parameters"] = (
+        _material_category_reference_parameters(reader) if kind == "material" else []
+    )
     bill_types = []
     if any(
         f.get("LookUpObjectFormId") == "BOS_BillType"

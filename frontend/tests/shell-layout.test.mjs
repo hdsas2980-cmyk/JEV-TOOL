@@ -7,6 +7,7 @@ const indexHtml = await readFile(new URL('index.html', root), 'utf8');
 const mainJs = await readFile(new URL('src/main.js', root), 'utf8');
 const styles = await readFile(new URL('src/styles.css', root), 'utf8');
 const componentLibrary = await readFile(new URL('src/component-library.js', root), 'utf8');
+const taskEditor = await readFile(new URL('src/task-editor.js', root), 'utf8');
 const elementTheme = await readFile(new URL('src/element-theme.css', root), 'utf8');
 const tokens = await readFile(new URL('../design/design-tokens.json', root), 'utf8');
 
@@ -48,4 +49,10 @@ test('设计令牌采用 DBAPI 绿色品牌和 Element 灰阶', () => {
   assert.match(tokens, /"text": "#303133"/);
   assert.match(tokens, /"text-secondary": "#606266"/);
   assert.match(tokens, /"border-strong": "#dcdfe6"/);
+});
+
+test('字段映射目录展示当前账套存货类别引用编码', () => {
+  assert.match(taskEditor, /metadata\.reference_parameters/);
+  assert.match(taskEditor, /目标引用目录/);
+  assert.match(taskEditor, /写入 FNumber，不写名称或内码/);
 });
