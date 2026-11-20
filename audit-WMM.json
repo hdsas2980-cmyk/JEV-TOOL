@@ -1,0 +1,368 @@
+{
+  "items": [
+    {
+      "name": "RecordID",
+      "type": "bigint",
+      "nullable": "NO"
+    },
+    {
+      "name": "CreateUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateOrg",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "EditingUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "ReportStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LockStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "WorkflowStatus",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mStat",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "mPass",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mID",
+      "type": "nvarchar",
+      "nullable": "NO"
+    },
+    {
+      "name": "mName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mSpec",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mUn",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "purUn",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "uWt",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mUn2",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "wt",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mAtt",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mParAtt",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "wpPath",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "moqQty",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "mlossRate",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "pakQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "defwhID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defposID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defwhID2",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defCusID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defVenID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "wcDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "wcID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pPrice",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "tPrice",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mPrice",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mArea",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "minStockQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "maxStockQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "Barcode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "wpName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mThick",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mL",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mW",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mH",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mRem",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "lineID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pic",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pic_I",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "mPinyin",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "RTID",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "tmp",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "brand",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "density",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "matSpec",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mFinish",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defVenName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defwhDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mColor",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mCre",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kdCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kgCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "org",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "defCusName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "UnitID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    }
+  ],
+  "key_candidates": [
+    {
+      "index_name": "PK_WMM",
+      "is_primary_key": true,
+      "is_unique": true,
+      "columns": "mID"
+    },
+    {
+      "index_name": "unique_WMM_RecordID",
+      "is_primary_key": false,
+      "is_unique": true,
+      "columns": "RecordID"
+    }
+  ]
+}

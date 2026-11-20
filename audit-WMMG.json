@@ -1,0 +1,138 @@
+{
+  "items": [
+    {
+      "name": "RecordID",
+      "type": "bigint",
+      "nullable": "NO"
+    },
+    {
+      "name": "CreateUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateOrg",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "EditingUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "ReportStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LockStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "WorkflowStatus",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgID",
+      "type": "nvarchar",
+      "nullable": "NO"
+    },
+    {
+      "name": "RTID",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "tmp",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pmgID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pmgDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "lineID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "lineDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "lv",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "rem",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "plineID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "plineDesc",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mgCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kgCode",
+      "type": "bigint",
+      "nullable": "YES"
+    }
+  ],
+  "key_candidates": [
+    {
+      "index_name": "PK_WMMG",
+      "is_primary_key": true,
+      "is_unique": true,
+      "columns": "mgID"
+    },
+    {
+      "index_name": "unique_WMMG_RecordID",
+      "is_primary_key": false,
+      "is_unique": true,
+      "columns": "RecordID"
+    }
+  ]
+}

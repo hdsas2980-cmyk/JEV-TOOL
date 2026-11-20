@@ -1,0 +1,223 @@
+{
+  "items": [
+    {
+      "name": "RecordID",
+      "type": "bigint",
+      "nullable": "NO"
+    },
+    {
+      "name": "CreateUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateOrg",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "CreateTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "EditingUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditUser",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LastEditTime",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "ReportStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "LockStatus",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "WorkflowStatus",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "RTID",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "tmp",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "poNo",
+      "type": "nvarchar",
+      "nullable": "NO"
+    },
+    {
+      "name": "conNo",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "venName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "rel",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "dDate",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "cre",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "cDate",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "ap",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "apDate",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "venID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "rems",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "iStat",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "acStat",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "vaStat",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "paStat",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "rate",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "paWay",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "memo",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "dQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "AMT",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "taxAMT",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "bClose",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "org",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "creNumber",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "accesstoken",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kdStatus",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "message",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kingdeefid",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "kingdeebillno",
+      "type": "nvarchar",
+      "nullable": "YES"
+    }
+  ],
+  "key_candidates": [
+    {
+      "index_name": "PK_MMPO",
+      "is_primary_key": true,
+      "is_unique": true,
+      "columns": "poNo"
+    },
+    {
+      "index_name": "unique_MMPO_RecordID",
+      "is_primary_key": false,
+      "is_unique": true,
+      "columns": "RecordID"
+    }
+  ]
+}

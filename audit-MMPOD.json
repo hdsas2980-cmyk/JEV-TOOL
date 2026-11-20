@@ -1,0 +1,212 @@
+{
+  "items": [
+    {
+      "name": "RecordID",
+      "type": "bigint",
+      "nullable": "NO"
+    },
+    {
+      "name": "Sequence",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "RN",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "mID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mSpec",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mCode",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "SN",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "mUn",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "Qty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mPrice",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "AMT",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "rem",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "SOID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "POID",
+      "type": "nvarchar",
+      "nullable": "NO"
+    },
+    {
+      "name": "REQID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "PROID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "poNo",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "iQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "acQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "vaQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "paQty",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "Qty2",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "wt",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "mUn2",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "taxPrice",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "taxAmt",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "dDate",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "tmp",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "cre",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "cDate",
+      "type": "datetime",
+      "nullable": "YES"
+    },
+    {
+      "name": "venID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "venName",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "tax",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "taxRate",
+      "type": "decimal",
+      "nullable": "YES"
+    },
+    {
+      "name": "soNo",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "pID",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "proNo",
+      "type": "nvarchar",
+      "nullable": "YES"
+    },
+    {
+      "name": "soRN",
+      "type": "int",
+      "nullable": "YES"
+    },
+    {
+      "name": "bCloseFlag",
+      "type": "int",
+      "nullable": "YES"
+    }
+  ],
+  "key_candidates": [
+    {
+      "index_name": "PK_MMPOD",
+      "is_primary_key": true,
+      "is_unique": true,
+      "columns": "POID"
+    }
+  ]
+}

@@ -1,0 +1,536 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "JEV NX 集成外部接口",
+    "version": "2026-11-13",
+    "description": "供 NX/Apifox 调用。运行接口支持 Query access_token 或 Authorization: Bearer；二选一。同传必须一致。业务触发仅 task_id + record_id；状态查询默认仍用 task_id + record_id，command_id 仅用于精确追溯。"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8766"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Token"
+    },
+    {
+      "name": "NX Integration"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "JevApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "JEV-API-KEY",
+        "description": "仅用于换取短期Token。"
+      },
+      "AccessTokenQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "access_token",
+        "description": "JEV-API-KEY换取的短期Token原文；不加Bearer前缀。"
+      },
+      "AccessTokenBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque",
+        "description": "与Query相同的短期Token。请求头为 Authorization: Bearer <access_token>；不要在Query再加Bearer。"
+      }
+    },
+    "schemas": {
+      "TokenResponse": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string",
+            "example": "Bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "example": 600
+          }
+        }
+      },
+      "TriggerRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "record_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "apifox-test-supplier-20261107"
+          },
+          "record_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "NX 主表 RecordID，必须按字符串传递。",
+            "example": "123456789012345678"
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "required": [
+          "command_id",
+          "request_id",
+          "source_record_id",
+          "source_document_id",
+          "delivery_status",
+          "kingdee_status_verified",
+          "kingdee_query_status",
+          "nx_writeback_persisted"
+        ],
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string",
+            "description": "JEV 自动生成的内部追踪号。"
+          },
+          "delivery_status": {
+            "type": "string",
+            "description": "JEV 投递状态，不是金蝶单据状态。",
+            "example": "submitted"
+          },
+          "deduplicated": {
+            "type": "boolean"
+          },
+          "source_record_id": {
+            "type": "string",
+            "description": "NX 调用时传入的原始主表 RecordID；与 record_id 保持一致。"
+          },
+          "source_document_id": {
+            "type": "string",
+            "description": "JEV 按任务配置解析出的稳定来源唯一键；可能与 NX RecordID 不同。"
+          },
+          "source_document_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapping_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_system": {
+            "type": "string",
+            "enum": [
+              "kingdee"
+            ]
+          },
+          "target_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "任务绑定的目标业务对象。"
+          },
+          "target_form_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "本命令实际使用的金蝶 FormId。"
+          },
+          "target_workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "save",
+              "submit",
+              "audit",
+              null
+            ]
+          },
+          "kingdee_fid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "金蝶目标对象内码；业务单据通常为 FID。"
+          },
+          "kingdee_bill_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kingdee_save_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Save 分阶段执行结果；与实时单据状态分开。"
+          },
+          "kingdee_submit_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Submit 分阶段执行结果。"
+          },
+          "kingdee_audit_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Audit 分阶段执行结果。"
+          },
+          "kingdee_push_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Push 分阶段执行结果；未使用下推时为空。"
+          },
+          "kingdee_document_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "实时读取的金蝶 FDocumentStatus；未核实为空。",
+            "example": "C"
+          },
+          "kingdee_document_status_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "已审核"
+          },
+          "kingdee_forbid_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kingdee_status_verified": {
+            "type": "boolean"
+          },
+          "kingdee_document_exists": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kingdee_query_status": {
+            "type": "string",
+            "enum": [
+              "not_queried",
+              "verified",
+              "query_failed",
+              "not_found",
+              "pending_identity",
+              "binding_unavailable",
+              "status_unavailable",
+              "not_applicable"
+            ]
+          },
+          "kingdee_query_error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kingdee_status_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "nx_writeback_persisted": {
+            "type": "boolean",
+            "example": false
+          },
+          "responseJson": {
+            "type": "string"
+          },
+          "failed_operation": {
+            "type": "string",
+            "nullable": true,
+            "description": "失败步骤：push/save/submit/audit；成功时为空"
+          },
+          "error_code": {
+            "type": "string",
+            "nullable": true,
+            "description": "执行失败的稳定错误码，成功时为空"
+          },
+          "error_message": {
+            "type": "string",
+            "nullable": true,
+            "description": "已脱敏的失败说明，成功时为空"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "JEV 任务标识。",
+            "nullable": true
+          },
+          "record_id": {
+            "type": "string",
+            "description": "NX 来源主表 RecordID。",
+            "nullable": true
+          },
+          "lookup_mode": {
+            "type": "string",
+            "enum": [
+              "task_record",
+              "command_id"
+            ],
+            "description": "task_record 表示按业务键返回最新历史；command_id 表示精确技术追踪。"
+          },
+          "history_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "同一 task_id + record_id 的历史命令数量；仅业务键查询时返回。"
+          },
+          "has_previous_commands": {
+            "type": "boolean",
+            "description": "是否存在早于当前返回命令的历史。"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/v1/auth/tokens": {
+      "post": {
+        "tags": [
+          "Token"
+        ],
+        "summary": "换取短期 Token",
+        "security": [
+          {
+            "JevApiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Key 无效"
+          }
+        }
+      }
+    },
+    "/v1/nx/integration/external-executions": {
+      "post": {
+        "tags": [
+          "NX Integration"
+        ],
+        "summary": "按 task_id + record_id 触发任务",
+        "security": [
+          {
+            "AccessTokenQuery": []
+          },
+          {
+            "AccessTokenBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已执行到终态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已受理或结果待核查",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token 无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "任务/来源/目标业务门禁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "只允许 task_id 和 record_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "access_token",
+            "in": "query",
+            "required": false,
+            "description": "短期 Token 原文。若使用 Authorization: Bearer Header 则不传。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "固定 URL，业务请求仅 task_id + record_id。短期 Token 可放 Query access_token，或放 Authorization: Bearer <access_token> Header。JEV 自动生成追踪号、幂等键并固定任务版本。"
+      }
+    },
+    "/v1/nx/integration/commands": {
+      "get": {
+        "tags": [
+          "NX Integration"
+        ],
+        "summary": "查询最新业务命令或精确追溯命令",
+        "security": [
+          {
+            "AccessTokenQuery": []
+          },
+          {
+            "AccessTokenBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "access_token",
+            "in": "query",
+            "required": false,
+            "description": "短期 Token 原文。若使用 Authorization: Bearer Header 则不传。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "required": false,
+            "description": "默认查询方式之一；必须与 record_id 同时传入，且不得与 command_id 混用。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "apifox-test-supplier-20261107"
+          },
+          {
+            "name": "record_id",
+            "in": "query",
+            "required": false,
+            "description": "NX 来源主表 RecordID；必须与 task_id 同时传入。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "4567"
+          },
+          {
+            "name": "command_id",
+            "in": "query",
+            "required": false,
+            "description": "可选精确追溯方式；单独传入，不与 task_id/record_id 混用。",
+            "schema": {
+              "type": "string"
+            },
+            "example": "kdx-b3edee497ed7421395f96f383ace0783"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token 无效"
+          },
+          "404": {
+            "description": "命令不存在"
+          },
+          "422": {
+            "description": "查询参数混用、缺项、重复或包含未知参数"
+          }
+        },
+        "description": "默认传 task_id + record_id，从 JEV 历史 outbox 返回最新命令，并按命令保存的目标绑定读取金蝶实时状态。该查询不会重新读取、校验或触发当前任务，任务停用、改版或删除后历史仍可查。需要精确查看某次旧执行时仅传 command_id。两种方式二选一，禁止混用、缺项、重复或未知参数。短期 Token 可放 Query access_token，或放 Authorization: Bearer <access_token> Header。"
+      }
+    }
+  }
+}

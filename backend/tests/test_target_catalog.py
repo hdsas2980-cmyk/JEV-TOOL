@@ -1,0 +1,496 @@
+import pytest
+
+from jev_workspace.target_catalog import (
+    merge_target_metadata,
+    refresh_target_catalog,
+    target_constraint_errors,
+)
+
+
+def meta():
+    return {
+        "Id": "PUR_PurchaseOrder",
+        "Entrys": [
+            {
+                "Key": "FBillHead",
+                "EntityType": "HeadEntity",
+                "Fields": [
+                    {"Key": "FBillNo", "MustInput": 0},
+                    {"Key": "FDate", "MustInput": 1},
+                    {
+                        "Key": "FBillTypeID",
+                        "MustInput": 1,
+                        "LookUpObjectFormId": "BOS_BillType",
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def test_live_metadata_stricter_required_and_missing_field():
+    result = merge_target_metadata("purchase_order", meta())
+    assert next(
+        x for x in result["fields"] if x["path"] == "Model.FBillTypeID.FNumber"
+    )["required"]
+    assert "Model.FSupplierId.FNumber" in result["unavailable_fields"]
+    assert target_constraint_errors({"mappings": []}, result)
+
+
+
+
+def test_material_reference_scalar_alias_is_not_a_duplicate_required_field():
+    metadata = {
+        "Entrys": [{
+            "Key": "FBillHead", "EntityType": "HeadEntity", "Fields": [
+                {"Key": "FMaterialGroup", "MustInput": 1, "LookUpObjectFormId": "BOS_FORMGROUP"}
+            ]
+        }]
+    }
+    result = merge_target_metadata("material", metadata)
+    legacy = next(x for x in result["fields"] if x["path"] == "Model.FMaterialGroup")
+    canonical = next(x for x in result["fields"] if x["path"] == "Model.FMaterialGroup.FNumber")
+    assert legacy["required"] is False
+    assert legacy["available"] is False
+    assert legacy["deprecated_path"] == canonical["path"]
+    assert canonical["required"] is True and canonical["available"] is True
+    assert result["deprecated_fields"] == [{
+        "path": "Model.FMaterialGroup", "replacement_path": "Model.FMaterialGroup.FNumber"
+    }]
+    errors = target_constraint_errors({"mappings": [{"target": "Model.FMaterialGroup"}]}, result)
+    assert any("旧标量路径" in error and "Model.FMaterialGroup.FNumber" in error for error in errors)
+    assert not any("物料分组（Model.FMaterialGroup）。" in error for error in errors)
+
+def test_unknown_required_is_not_silently_discarded():
+    value = meta()
+    value["Entrys"][0]["Fields"].append(
+        {
+            "Key": "FCustomRequired",
+            "MustInput": 1,
+            "Name": [{"Key": 2052, "Value": "自定义必填"}],
+        }
+    )
+    result = merge_target_metadata("purchase_order", value)
+    assert result["additional_required"][0]["key"] == "FCustomRequired"
+    assert any(
+        "尚未支持" in x for x in target_constraint_errors({"mappings": []}, result)
+    )
+
+
+def test_refresh_uses_bound_account_and_real_enumeration():
+    observed = []
+
+    class Reader:
+        def business_info(self, form):
+            observed.append(form)
+            return meta()
+
+        def _request(self, method, data):
+            observed.append(method)
+            assert data["FilterString"] == "FBillFormID = 'PUR_PurchaseOrder'"
+            return [
+                ["id", "CGDD01_SYS", "标准采购订单", "C", "A"],
+                ["bad", "OLD", "已禁用", "C", "B"],
+            ]
+
+    class Targets:
+        def readonly_inspection(self, config):
+            assert (
+                config.target_profile_id == "bound" and config.target_account == "local"
+            )
+            return Reader(), "fingerprint"
+
+    result = refresh_target_catalog(
+        Targets(),
+        {
+            "target_type": "purchase_order",
+            "target_profile_id": "bound",
+            "target_account": "local",
+        },
+    )
+    assert observed == ["PUR_PurchaseOrder", "ExecuteBillQuery"]
+    assert result["bill_types"] == [
+        {"id": "id", "value": "CGDD01_SYS", "label": "标准采购订单"}
+    ]
+    assert (
+        result["source"] == "Kingdee.QueryBusinessInfo"
+        and result["target_written"] is False
+    )
+
+
+def test_refresh_api_failures_do_not_fall_back(admin, app, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("private-driver-secret")
+
+    monkeypatch.setattr(app.state.kingdee_service.targets, "readonly_inspection", fail)
+    response = admin.post(
+        "/v1/integration/tasks/target-fields",
+        json={
+            "target_type": "supplier",
+            "target_profile_id": "bound",
+            "target_account": "local",
+        },
+    )
+    assert response.status_code == 502
+    assert "冒充成功" in response.json()["detail"]
+    assert "private-driver-secret" not in response.text
+
+
+def test_wrong_form_prevents_cross_object_query():
+    with pytest.raises(ValueError, match="表单标识不一致"):
+        refresh_target_catalog(
+            None,
+            {
+                "target_type": "purchase_order",
+                "target_profile_id": "bound",
+                "target_account": "local",
+                "target_options": {"route_review": {"form_id": "SAL_SaleOrder"}},
+            },
+        )
+
+
+@pytest.mark.parametrize("kind,form", [("warehouse", "BD_STOCK"), ("unit_group", "BD_UNITGROUP"), ("unit", "BD_UNIT")])
+def test_confirmed_master_forms_refresh_account_fields(kind, form):
+    from jev_workspace.core.integrations.business_parameters import _FORM_DEFAULTS
+    from jev_workspace.core.integrations.kingdee.catalog import target_fields
+    from jev_workspace.core.services.kingdee import KingdeeService
+
+    fields = target_fields("kingdee", kind)
+    assert fields
+    assert _FORM_DEFAULTS[kind] == form
+    assert KingdeeService._TASK_DOCUMENT_FORMS[kind] == form
+    assert kind not in KingdeeService._DOCUMENT_FORMS  # Never open legacy raw writes.
+    observed = []
+    entities = {
+        "FBillHead": {"Key": "FBillHead", "EntityType": "HeadEntity", "Fields": []}
+    }
+    for field in fields:
+        parts = field.path.removeprefix("Model.").split(".")
+        entity_key = parts.pop(0) if parts[0].startswith("SubHeadEntity") else "FBillHead"
+        remote_key = parts[0] if entity_key != "FBillHead" else parts.pop(0)
+        entity = entities.setdefault(
+            entity_key,
+            {"Key": entity_key, "EntityType": "SubHeadEntity", "Fields": []},
+        )
+        entity["Fields"].append({
+            "Key": remote_key,
+            "MustInput": int(field.required),
+            "DefValue": "",
+            "Name": field.label,
+            "IsNewVisible": True,
+            "IsNewLock": False,
+        })
+    entities["FBillHead"]["Fields"].append(
+        {"Key": "FAccountCustom", "MustInput": 1, "Name": "账套自定义"}
+    )
+
+    class Reader:
+        def business_info(self, value):
+            observed.append(value)
+            return {"Id": form, "Entrys": list(entities.values())}
+
+    class Targets:
+        def readonly_inspection(self, config):
+            assert config.target_profile_id == "bound" and config.target_account == "account"
+            return Reader(), "fingerprint"
+
+    result = refresh_target_catalog(Targets(), {
+        "target_type": kind, "target_profile_id": "bound", "target_account": "account",
+        "target_options": {"route_review": {"form_id": form}},
+    })
+    assert observed == [form]
+    assert result["form_id"] == form and result["target_written"] is False
+    assert result["fields"] and not result["unavailable_fields"]
+    assert result["additional_required"][0]["key"] == "FAccountCustom"
+    assert ("Save", "Submit", "Audit") in result["action_chains"]
+
+
+def test_unit_conversion_locked_fields_remain_narrow_adapter_contract():
+    conversion = [
+        {
+            "Key": "FConvertType", "MustInput": 0, "DefValue": "0",
+            "IsNewVisible": True, "IsNewLock": True,
+            "Extends": [
+                {"Value": "0", "Caption": "固定", "Invalid": False},
+                {"Value": "1", "Caption": "浮动", "Invalid": False},
+            ],
+        },
+        {
+            "Key": "FDestUnitId", "MustInput": 0, "DefValue": "",
+            "IsNewVisible": False, "IsNewLock": True,
+            "LookUpObjectFormId": "BD_UNIT",
+        },
+        {
+            "Key": "FCurrentUnitId", "MustInput": 0, "DefValue": "",
+            "IsNewVisible": False, "IsNewLock": True,
+            "LookUpObjectFormId": "BD_UNIT",
+        },
+        {
+            "Key": "FConvertDenominator", "MustInput": 0, "DefValue": "1",
+            "IsNewVisible": True, "IsNewLock": False,
+        },
+        {
+            "Key": "FConvertNumerator", "MustInput": 0, "DefValue": "1",
+            "IsNewVisible": True, "IsNewLock": False,
+        },
+    ]
+    metadata = {
+        "Entrys": [
+            {
+                "Key": "FBillHead", "EntityType": "HeadEntity",
+                "Fields": [{
+                    "Key": "FRoundType", "MustInput": 1,
+                    "IsNewVisible": True, "IsNewLock": True,
+                }],
+            },
+            {"Key": "SubHeadEntity", "EntityType": "SubHeadEntity", "Fields": conversion},
+        ]
+    }
+    result = merge_target_metadata("unit", metadata)
+    expected = {
+        "Model.SubHeadEntity.FConvertType",
+        "Model.SubHeadEntity.FDestUnitId.FNumber",
+        "Model.SubHeadEntity.FCurrentUnitId.FNumber",
+        "Model.SubHeadEntity.FConvertDenominator",
+        "Model.SubHeadEntity.FConvertNumerator",
+    }
+    contract_fields = {
+        field["path"]: field
+        for field in result["fields"]
+        if field.get("adapter_business_contract") == "unit_conversion"
+    }
+    assert set(contract_fields) == expected
+    assert all(field["required"] and field["available"] for field in contract_fields.values())
+    assert contract_fields["Model.SubHeadEntity.FDestUnitId.FNumber"]["metadata_locked"] is True
+    assert contract_fields["Model.SubHeadEntity.FDestUnitId.FNumber"]["metadata_visible"] is False
+    assert not any(field["path"] == "Model.FRoundType" for field in result["fields"])
+
+
+def test_empty_adapter_cannot_report_successful_refresh():
+    with pytest.raises(ValueError, match="空目录"):
+        merge_target_metadata("unsupported", meta())
+
+
+@pytest.mark.parametrize("kind", ["warehouse", "unit_group", "unit"])
+def test_master_objects_catalog_has_fields_and_real_refresh_status(admin, kind):
+    response = admin.get("/v1/integration/catalog")
+    assert response.status_code == 200
+    entry = next(x for x in response.json()["types"] if x["code"] == kind)
+    assert entry["fields"] and ["Save", "Submit", "Audit"] in entry["action_chains"]
+    assert entry["metadata_status"] == "account_metadata_required"
+
+
+@pytest.mark.parametrize("kind,form", [("warehouse", "BD_STOCK"), ("unit_group", "BD_UNITGROUP")])
+def test_master_create_only_checks_number_not_billno(kind, form, monkeypatch):
+    from types import SimpleNamespace
+
+    from jev_workspace.core.integrations.targets import TargetProfiles
+
+    observed = []
+    class Reader:
+        def exact_code_exists(self, form_id, field, value):
+            observed.append((form_id, field, value))
+            return True
+    targets = TargetProfiles(None)
+    monkeypatch.setattr(targets, "readonly_inspection", lambda config: (Reader(), "binding"))
+    with pytest.raises(ValueError, match="禁止覆盖"):
+        targets.ensure_new_record(SimpleNamespace(target_type=kind), {"Model": {"FNumber": "NX001"}}, form)
+    assert observed == [(form, "FNumber", "NX001")]
+
+
+@pytest.mark.parametrize("kind", ["warehouse", "unit_group", "unit"])
+def test_master_metadata_error_remains_failure(admin, app, monkeypatch, kind):
+    def fail(*args):
+        raise RuntimeError("secret-password")
+    monkeypatch.setattr(app.state.kingdee_service.targets, "readonly_inspection", fail)
+    response = admin.post("/v1/integration/tasks/target-fields", json={
+        "target_type": kind, "target_profile_id": "bound", "target_account": "account",
+    })
+    assert response.status_code == 502 and "secret-password" not in response.text
+
+
+def test_missing_mapping_explanation_is_specific_without_driver_leaks():
+    from jev_workspace.public_errors import public_error
+    message = public_error(ValueError("缺少目标必填字段：Model.FStockProperty、Model.FUnitGroupId.FNumber"))
+    assert "仓库属性" in message and "所属组别" in message
+    leaked = public_error(ValueError("缺少目标必填字段：Model.FNumber、private-password"))
+    assert "private-password" not in leaked and "必填项" in leaked
+
+
+def test_live_enum_values_are_exposed_and_literal_must_use_value():
+    value = {
+        "Entrys": [{
+            "Key": "SubHeadEntity", "EntityType": "SubHeadEntity", "Fields": [
+                {
+                    "Key": "FErpClsID", "MustInput": 0,
+                    "Extends": [
+                        {"Value": "1", "Caption": "外购", "Invalid": False},
+                        {"Value": "2", "Caption": "自制", "Invalid": False},
+                        {"Value": "9", "Caption": "已禁用", "Invalid": True},
+                    ],
+                }
+            ],
+        }]
+    }
+    result = merge_target_metadata("material", value)
+    field = next(x for x in result["fields"] if x["path"] == "Model.SubHeadEntity.FErpClsID")
+    assert field["enum_values"] == [{"value": "1", "label": "外购"}, {"value": "2", "label": "自制"}]
+    valid_errors = target_constraint_errors({"mappings": [{"target": field["path"], "expression": {"kind": "constant", "value": "2"}}]}, result)
+    assert not any("有效枚举" in error for error in valid_errors)
+    errors = target_constraint_errors({"mappings": [{"target": field["path"], "expression": {"kind": "constant", "value": "外购"}}]}, result)
+    assert any("有效枚举" in error and "Value" in error for error in errors)
+
+
+def test_multi_value_enum_accepts_comma_separated_live_values():
+    metadata = {
+        "Entrys": [{
+            "Key": "HeadEntity", "EntityType": "HeadEntity", "Fields": [
+                {
+                    "Key": "FStockStatusType", "MustInput": 1,
+                    "Extends": [
+                        {"Value": "0", "Caption": "可用", "Invalid": False},
+                        {"Value": "1", "Caption": "冻结", "Invalid": False},
+                    ],
+                }
+            ],
+        }]
+    }
+    result = merge_target_metadata("warehouse", metadata)
+    field = next(x for x in result["fields"] if x["path"] == "Model.FStockStatusType")
+    errors = target_constraint_errors(
+        {"mappings": [{"target": field["path"], "expression": {"kind": "constant", "value": "0,1"}}]},
+        result,
+    )
+    assert not any("有效枚举" in error for error in errors)
+
+
+def test_required_detail_field_does_not_force_an_empty_target_collection():
+    catalog = {
+        "fields": [{
+            "path": "Model.FBarCodeEntity_CMK[].FCodeType_CMK",
+            "label": "条码类型",
+            "required": True,
+            "scope": "detail",
+            "available": True,
+            "enum_values": [],
+        }],
+        "additional_required": [],
+    }
+    assert target_constraint_errors({"mappings": []}, catalog) == []
+    errors = target_constraint_errors({"mappings": [{
+        "target": "Model.FBarCodeEntity_CMK[].FCodeType_CMK",
+        "scope": "detail",
+        "expression": {"kind": "constant", "value": "0"},
+    }]}, catalog)
+    assert not any("必填字段未映射" in error for error in errors)
+
+
+def test_catalog_advertises_grouped_controlled_parameters(admin):
+    response = admin.get("/v1/integration/catalog")
+    assert response.status_code == 200
+    groups = response.json()["global_parameter_groups"]
+    assert groups and groups[0]["key"] == "account_defaults"
+    assert {item["value"] for item in groups[0]["items"]} >= {"KCZT01_SYS", "PRE001", "1"}
+    assert any(item["key"] == "kingdee.round_type_code" for item in groups[0]["items"])
+
+
+
+def test_enum_directory_discovers_all_values_and_keeps_locked_fields_out_of_mappings():
+    metadata = {
+        "Entrys": [{
+            "Key": "SubHeadEntity1", "EntityType": "SubHeadEntity", "Fields": [
+                {
+                    "Key": "FSNGenerateTime", "Name": [{"Key": 2052, "Value": "序列号生成时机"}],
+                    "MustInput": 0, "DefValue": "1", "IsNewVisible": True, "IsNewLock": False,
+                    "Extends": [
+                        {"Value": "1", "Caption": "自动生成", "Invalid": False},
+                        {"Value": "2", "Caption": "预先生成", "Invalid": False},
+                    ],
+                },
+                {
+                    "Key": "FSNManageType", "Name": [{"Key": 2052, "Value": "序列号管理范围"}],
+                    "MustInput": 0, "DefValue": "1", "IsNewVisible": False, "IsNewLock": True,
+                    "Extends": [
+                        {"Value": "1", "Caption": "管理每个事务的序列号", "Invalid": False},
+                        {"Value": "2", "Caption": "仅管理发货序列号", "Invalid": False},
+                    ],
+                },
+            ],
+        }]
+    }
+    result = merge_target_metadata("material", metadata)
+    params = {item["key"]: item for item in result["enum_parameters"]}
+    assert params["FSNGenerateTime"]["values"] == [
+        {"value": "1", "label": "自动生成", "description": "自动生成：启用序列号管理的物料在业务保存/库存事务发生时由目标系统生成序列号。"},
+        {"value": "2", "label": "预先生成", "description": "预先生成：业务发生前先生成并分配序列号；只对启用序列号管理的物料生效。"},
+    ]
+    assert params["FSNManageType"]["label"] == "序列号管理范围"
+    assert params["FSNManageType"]["values"][0]["description"].startswith("管理每个事务")
+    assert params["FSNManageType"]["editable"] is False
+    assert any(field["path"].endswith("FSNGenerateTime") for field in result["fields"])
+    assert not any(field["path"].endswith("FSNManageType") for field in result["fields"])
+
+
+def test_hidden_locked_required_field_is_not_reported_as_uncovered_blocker():
+    metadata = {
+        "Entrys": [{
+            "Key": "SubHeadEntity1", "EntityType": "SubHeadEntity", "Fields": [
+                {
+                    "Key": "FUnitConvertDir", "MustInput": 0,
+                    "IsNewVisible": True, "IsNewLock": False,
+                    "Extends": [{"Value": "1", "Caption": "正向", "Invalid": False}],
+                },
+                {
+                    "Key": "FSNManageType", "MustInput": 1,
+                    "IsNewVisible": False, "IsNewLock": True,
+                    "Extends": [{"Value": "1", "Caption": "管理每个事务", "Invalid": False}],
+                },
+                {
+                    "Key": "FVisibleRequired", "MustInput": 1,
+                    "IsNewVisible": True, "IsNewLock": False,
+                },
+            ],
+        }]
+    }
+    result = merge_target_metadata("material", metadata)
+    keys = {item["key"] for item in result["additional_required"]}
+    assert "FSNManageType" not in keys
+    assert "FVisibleRequired" in keys
+
+
+@pytest.mark.parametrize("kind", ["supplier", "warehouse"])
+def test_organization_requirements_are_account_specific_not_static(kind, config):
+    from jev_workspace.core.integrations.configuration import IntegrationConfig
+    from jev_workspace.core.integrations.kingdee.catalog import target_fields
+    from jev_workspace.core.integrations.preview import validate_target
+
+    fields = target_fields("kingdee", kind)
+    organizations = {"Model.FCreateOrgId.FNumber", "Model.FUseOrgId.FNumber"}
+    assert {field.path for field in fields if field.path in organizations} == organizations
+    assert all(not field.required for field in fields if field.path in organizations)
+    config["target_type"] = kind
+    config["target_actions"] = ["Save"]
+    config["mappings"] = [
+        {"target": field.path, "scope": field.scope, "target_type": field.value_type,
+         "expression": {"kind": "constant", "value": "test"}}
+        for field in fields if field.required
+    ]
+    validate_target(IntegrationConfig.from_dict(config))
+
+
+@pytest.mark.parametrize("kind", ["supplier", "warehouse"])
+def test_visible_required_organization_is_still_enforced_by_live_account(kind):
+    metadata = {"Entrys": [{"Key": "FBillHead", "EntityType": "HeadEntity", "Fields": [
+        {"Key": "FNumber", "MustInput": 1},
+        {"Key": "FCreateOrgId", "MustInput": 1, "IsNewVisible": True,
+         "IsNewLock": False, "LookUpObjectFormId": "ORG_Organizations"},
+        {"Key": "FUseOrgId", "MustInput": 1, "IsNewVisible": False,
+         "IsNewLock": True, "LookUpObjectFormId": "ORG_Organizations"},
+    ]}]}
+    result = merge_target_metadata(kind, metadata)
+    create = next(field for field in result["fields"] if field["path"] == "Model.FCreateOrgId.FNumber")
+    assert create["required"] is True
+    assert not any(field["path"] == "Model.FUseOrgId.FNumber" for field in result["fields"])
+    errors = target_constraint_errors({"mappings": []}, result)
+    assert any("FCreateOrgId" in error for error in errors)
+    assert not any("FUseOrgId" in error for error in errors)

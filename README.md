@@ -1,0 +1,83 @@
+# JEV工作台
+
+JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶和集成领域代码均位于本项目 `backend/src/jev_workspace/core`，运行、测试和打包不依赖相邻旧工程。当前目录同时保留早期设计审核原型和正式前端/后端实现；正式运行入口是 `backend` 发布包，不使用原型中的演示数据。
+
+## 当前正式实现
+
+- Web AppShell：`frontend/index.html`、`frontend/src/`。
+- 顶部唯一边界为 `modulebar`，一级模块固定为：系统设置、OCR 识别、考勤服务、集成服务、集成和接口说明。
+- 正式前端只通过同源 FastAPI 读取真实数据；服务不可用、未登录、空数据和异步失败均显示明确状态，不生成任务、统计或业务记录。
+- OCR 使用真实 `multipart/form-data`：`POST /v1/ocr/recognitions`，图片与识别结果不持久化。
+- 考勤使用真实人员/记录查询、日期筛选、人员/记录同步和异步任务终态轮询。
+- 集成服务使用真实任务、来源连接、目标连接、目录、校验、预览和版本接口；任务模型沿用既有 `IntegrationConfig`，不另造前端模型。
+- JEV 不再内置打印模板、PDF 生成、队列、设备或打印进程；“集成和接口说明”只描述边界。打印能力由独立程序单独运行、升级、鉴权和维护。
+
+## 启动本机开发服务
+
+```powershell
+& 'E:\jev狗头军师\Jev-workspace\backend\start-local.ps1'
+```
+
+该脚本固定使用 `development` 配置、监听 `127.0.0.1` 并允许本机免登录，不会申请局域网防火墙入口。正式服务必须使用发布包中的 `production` 配置，关闭免登录，单进程运行并禁止 reload 和多 worker；运行目录中的 `jev.env`、`sqlite.db`、`attendance.sqlite3` 与主程序同级维护，发布包内部依赖位于 `_internal`。
+
+独立候选包示例：
+
+```text
+E:\jev狗头军师\Jev-workspace\backend\dist\release-20261104-123509\jev-workspace
+```
+
+该包是联调候选，不等于生产验收完成。生产部署前仍需现场补齐凭据、HTTPS/防火墙/守护策略，并完成 NX 保存触发、`kdStatus` 回写和金蝶业务验收。
+
+## 发布包启停与目录布局
+
+在实际发布目录双击 `JEV-Service.cmd` 打开交互管理菜单，或双击 `启动服务.cmd`、`停止服务.cmd`、`重启服务.cmd`、`查看状态.cmd`。启动后台进程不会弹出额外服务窗口；关闭管理菜单不停止服务。修改env后用重启入口应用配置。管理脚本不依赖现场Python，不按进程名强杀其他程序。
+
+`_internal` 是Python、OCR/图像处理、数据库驱动等后端运行依赖，不是旧GUI。打包检查归档与文件并生成 `RUNTIME-CONTENTS.json`，排除旧Tk/Qt桌面组件。发布根目录同时生成 `SBOM.cyclonedx.json`、`requirements-production.lock`、`SHA256SUMS.json` 和 `SIGNING-STATUS.json`。配置和业务库仍与EXE同级。便携管理菜单不等于已经安装Windows系统服务、开机自启或崩溃自动重启。
+
+生产目录落位后，由管理员明确指定实际运行服务的Windows账号并收紧ACL：
+
+```powershell
+.\Set-JevProductionAcl.ps1 -Root $PWD -ServiceAccount 'DOMAIN\JevService'
+```
+
+脚本要求目录内同时存在 `jev-workspace.exe` 和 `jev.env`，拒绝磁盘根目录；处理后只有 Administrators、SYSTEM 和指定服务账号可以写入程序、配置及数据库。可追加 `-AuditOnly` 进行只读复核。
+
+正式签名构建传入 `-CodeSigningThumbprint <证书指纹> -TimestampUrl <RFC3161时间戳地址> -RequireSignature`。没有带私钥的代码签名证书时构建会失败，不会生成伪装成已签名的生产介质。服务日志由工作进程按 10 MiB、5 个备份文件自动轮转。
+
+## 管理员口令
+
+管理员网页登录口令直接维护在实际运行目录的 `jev.env` 中：`JEV_ADMIN_PASSWORD="自己的12～256字符口令"`。保存后重启唯一服务生效，不需要操作TXT文件、计算哈希或修改数据库。首次留空会生成一次并写回env，后续重启保持不变。该文件含明文秘密，请只授权维护账户读写，不提交版本库。详细兼容与维护说明见 `backend/README.md` 的“管理员口令维护”。
+
+## 前端构建与静态检查
+
+```powershell
+Set-Location 'E:\jev狗头军师\Jev-workspace\frontend'
+npm install --no-audit --no-fund
+npm run build
+
+Get-ChildItem src -Filter *.js | ForEach-Object { node --check $_.FullName }
+```
+
+`design/design-tokens.json` 是设计令牌唯一来源；`scripts/build-tokens.mjs` 生成正式前端使用的 `frontend/src/tokens.css`。`prototype/` 仅作为历史审核参考，不是正式运行入口。
+
+## 后端回归
+
+```powershell
+Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
+& '.\.venv\Scripts\python.exe' -m pytest -q
+```
+
+回归覆盖管理鉴权、CSRF、配置版本、连接密码边界、真实目录接口、OCR 上传契约、考勤空缓存/异步失败、SQLite 导入和进程唯一性。自动化回归不替代真实 OCR 样本、远程考勤、NX 保存事件或金蝶 Save→Submit 现场验收。
+
+## 目录说明
+
+- `frontend/`：正式 Web 前端，无 mock/fixture 业务数据。
+- `backend/`：headless FastAPI 工厂、管理 API、NX 触发 API 和 Windows 打包脚本。
+- `design/`：设计令牌与 AppShell 规范。
+- `prototype/`：历史审核原型，不参与正式服务。
+- `docs/`：评估、契约和交付说明。
+- `artifacts/`：测试证据、回滚点和联调记录，不放密码、API Key 或 access token。
+
+## 独立打印程序边界
+
+JEV 不提供 `/v1/print/*`，不包含 pdfme、Node、打印 Agent 或打印数据目录，也不负责启动、停止和监控打印进程。独立打印程序的源码、发布包、运行配置、模板、设备和日志在其自己的工程与部署目录中维护；JEV 的管理员 Cookie、`JEV-API-KEY` 和运行配置不会自动共享给该程序。未来若需要业务联动，必须先明确独立程序地址、鉴权、幂等、作业状态和故障隔离契约，再单独审批接入。

@@ -1,0 +1,23 @@
+{
+  "name": "jev-workspace-frontend",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "npm run lint && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.mjs",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "element-plus": "2.14.8",
+    "lucide": "1.69.0",
+    "vue": "3.5.45"
+  },
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "globals": "^17.14.0",
+    "vite": "6.4.6"
+  }
+}

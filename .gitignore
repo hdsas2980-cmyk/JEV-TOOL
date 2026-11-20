@@ -1,0 +1,63 @@
+# Build and release outputs
+/artifacts/
+/backend/artifacts/
+/backend/build/
+/backend/dist/
+/frontend/dist/
+/frontend/node_modules/
+
+# Local Python environments and caches
+/backend/.venv/
+/.pytest_cache/
+/.ruff_cache/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/__pycache__/
+*.py[cod]
+.coverage
+coverage.xml
+htmlcov/
+
+# Local runtime and visual-verification state
+/backend/.visual-runtime-*/
+**/.logs/
+*.log
+*.pid
+.jev-service.json
+.jev-service.lock
+.jev-control.lock
+jev.env.lock
+*-wal
+*-shm
+*-journal
+
+# Databases and local snapshots
+*.db
+*.sqlite
+*.sqlite3
+
+# Real environment files (examples remain versioned)
+.env
+.env.*
+*.env
+*.env.*
+!*.env.example
+!*.env.*.example
+!jev.env.example
+!jev.env.*.example
+
+# Temporary working files
+/tmp_*
+/temp_*
+*.tmp
+*.bak
+*.swp
+~$*
+
+# IDE and operating-system metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

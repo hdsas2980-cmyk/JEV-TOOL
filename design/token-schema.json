@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Jev Workspace design token source",
+  "type": "object",
+  "required": ["meta", "tokens", "responsive", "states", "scrollOwnership"],
+  "properties": {
+    "meta": {"type": "object", "required": ["name", "version", "status", "reference"]},
+    "tokens": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}},
+    "responsive": {"type": "object"}, "states": {"type": "array", "items": {"type": "string"}}, "scrollOwnership": {"type": "object"}
+  }
+}

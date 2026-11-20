@@ -1,0 +1,375 @@
+"""Generic configuration model for the desktop integration workbench.
+
+The model deliberately knows nothing about Kingdee or SQL syntax.  Sources are
+entities (tables, views, or future adapters), targets are adapter-owned, and
+the persisted representation is JSON-compatible so the repository can later be
+backed by SQLite, JSON, YAML, or another configuration store.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, ClassVar, Protocol
+
+from jev_workspace.core.integrations.scheduling import parse_schedule
+
+_IDENTIFIER = re.compile(r"[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff $-]{0,127}")
+_CONFIG_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SOURCE_KINDS = {"table", "view", "query_source", "api_source"}
+_JOIN_TYPES = {"INNER", "LEFT", "RIGHT"}
+_EXECUTION_MODES = {"manual", "schedule"}
+_STATUSES = {"draft", "saved", "validated", "enabled", "disabled"}
+
+def _identifier(value: str, label: str) -> str:
+    value = str(value or "").strip()
+    if not _IDENTIFIER.fullmatch(value):
+        raise ValueError(f"{label}必须是独立标识符。")
+    return value
+
+
+def _config_id(value: str, label: str = "配置 ID") -> str:
+    value = str(value or "").strip()
+    if not _CONFIG_ID.fullmatch(value):
+        raise ValueError(f"{label}必须是 1~64 位字母、数字、下划线或短横线。")
+    return value
+
+
+@dataclass(frozen=True)
+class SourceEntity:
+    """A selectable source object; a view is not treated as a table."""
+
+    kind: str
+    schema: str
+    name: str
+    alias: str = ""
+    key: str = ""
+    version_column: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in _SOURCE_KINDS:
+            raise ValueError("来源实体类型仅支持 table/view/query_source/api_source。")
+        if self.kind in {"table", "view"}:
+            _identifier(self.schema, "来源 schema")
+            _identifier(self.name, "来源实体")
+            if self.key:
+                _identifier(self.key, "来源唯一键")
+            if self.version_column:
+                _identifier(self.version_column, "来源变更检测字段")
+        if self.alias:
+            _identifier(self.alias, "来源实体别名")
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "kind": self.kind,
+            "schema": self.schema,
+            "name": self.name,
+            "alias": self.alias,
+            "key": self.key,
+            "version_column": self.version_column,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> SourceEntity:
+        return cls(
+            kind=str(value.get("kind", "table")),
+            schema=str(value.get("schema", "dbo")),
+            name=str(value.get("name", value.get("table", ""))),
+            alias=str(value.get("alias", "")),
+            key=str(value.get("key", "")),
+            version_column=str(value.get("version_column", "")),
+        )
+
+
+@dataclass(frozen=True)
+class SourceJoin:
+    left_entity: str
+    left_field: str
+    join_type: str
+    right_entity: str
+    right_field: str
+
+    def __post_init__(self) -> None:
+        if self.join_type.upper() not in _JOIN_TYPES:
+            raise ValueError("来源关联方式仅支持 INNER、LEFT、RIGHT。")
+        for label, value in (
+            ("左实体", self.left_entity), ("左字段", self.left_field),
+            ("右实体", self.right_entity), ("右字段", self.right_field),
+        ):
+            _identifier(value, label)
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "left_entity": self.left_entity,
+            "left_field": self.left_field,
+            "join_type": self.join_type.upper(),
+            "right_entity": self.right_entity,
+            "right_field": self.right_field,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> SourceJoin:
+        return cls(
+            left_entity=str(value.get("left_entity", "")),
+            left_field=str(value.get("left_field", "")),
+            join_type=str(value.get("join_type", "INNER")),
+            right_entity=str(value.get("right_entity", "")),
+            right_field=str(value.get("right_field", "")),
+        )
+
+
+@dataclass(frozen=True)
+class ExpressionNode:
+    """A JSON-compatible expression node shared by filters and mappings."""
+
+    kind: str
+    value: Any = None
+    args: tuple[ExpressionNode, ...] = ()
+
+    _KINDS: ClassVar[set[str]] = {"field", "constant", "variable", "function", "comparison", "logical", "conditional"}
+
+    def __post_init__(self) -> None:
+        if self.kind not in self._KINDS:
+            raise ValueError("表达式节点类型不在内置范围内。")
+        if self.kind == "function" and not str(self.value or "").strip():
+            raise ValueError("函数表达式必须指定函数名。")
+        if self.kind == "field" and not str(self.value or "").strip():
+            raise ValueError("字段表达式必须指定字段路径。")
+        if self.kind == "variable" and not str(self.value or "").strip():
+            raise ValueError("变量表达式必须指定变量名。")
+        if any(not isinstance(item, ExpressionNode) for item in self.args):
+            raise ValueError("表达式参数必须是表达式节点。")
+
+    def to_dict(self) -> dict[str, Any]:
+        result: dict[str, Any] = {"kind": self.kind}
+        if self.value is not None:
+            result["value"] = self.value
+        if self.args:
+            result["args"] = [item.to_dict() for item in self.args]
+        return result
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> ExpressionNode:
+        operator = value.get("value")
+        if value.get("kind") == "comparison":
+            operator = {"=": "eq", "<>": "ne", ">": "gt", "<": "lt", ">=": "ge", "<=": "le",
+                        "包含": "contains", "不包含": "not_contains"}.get(operator, operator)
+        return cls(
+            kind=str(value.get("kind", "constant")),
+            value=operator,
+            args=tuple(cls.from_dict(item) for item in value.get("args", [])),
+        )
+
+
+@dataclass(frozen=True)
+class FieldMapping:
+    target: str
+    expression: ExpressionNode
+    target_type: str = "text"
+    required: bool = True
+    scope: str = "header"
+    # When selected, the target adapter/Kingdee Save contract is responsible
+    # for supplying the value. Keep the expression for reversible editing,
+    # but never evaluate or emit it while this flag is active.
+    use_target_default: bool = False
+
+    def __post_init__(self) -> None:
+        _identifier(self.target.replace("[]", "").replace(".", "_"), "目标字段")
+        if self.scope not in {"header", "detail"}:
+            raise ValueError("字段填充范围仅支持 header/detail。")
+        if self.target_type not in {"text", "decimal", "integer", "date", "datetime", "boolean"}:
+            raise ValueError("目标类型不在受控范围内。")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target": self.target,
+            "expression": self.expression.to_dict(),
+            "target_type": self.target_type,
+            "required": self.required,
+            "scope": self.scope,
+            "use_target_default": self.use_target_default,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> FieldMapping:
+        return cls(
+            target=str(value.get("target", "")),
+            expression=ExpressionNode.from_dict(value.get("expression", {})),
+            target_type=str(value.get("target_type", "text")),
+            required=bool(value.get("required", True)),
+            scope=str(value.get("scope", "header")),
+            use_target_default=bool(value.get("use_target_default", False)),
+        )
+
+
+@dataclass
+class IntegrationConfig:
+    id: str
+    name: str
+    target_system: str
+    target_type: str
+    source_id: str
+    source_database: str
+    target_account: str
+    execution_mode: str = "manual"
+    schedule: str = ""
+    enabled: bool = False
+    status: str = "draft"
+    source_entities: list[SourceEntity] = field(default_factory=list)
+    joins: list[SourceJoin] = field(default_factory=list)
+    filters: list[ExpressionNode] = field(default_factory=list)
+    mappings: list[FieldMapping] = field(default_factory=list)
+    target_actions: list[str] = field(default_factory=lambda: ["Save"])
+    # Adapter-owned operation parameters.  Values are JSON-compatible; the
+    # selected adapter validates their shape before a preview or dispatch.
+    target_options: dict[str, Any] = field(default_factory=dict)
+    version: int = 1
+    remark: str = ""
+    detail_entity: str = ""
+    target_profile_id: str = ""
+
+    def validate(self) -> IntegrationConfig:
+        _config_id(self.id)
+        if type(self.version) is not int or self.version < 1:
+            raise ValueError("配置版本必须是正整数。")
+        if not self.name.strip():
+            raise ValueError("配置名称不能为空。")
+        if not self.target_system.strip() or not self.target_type.strip():
+            raise ValueError("必须选择目标系统和目标业务类型。")
+        _config_id(self.source_id, "来源 ID")
+        _identifier(self.source_database, "来源库或命名空间")
+        if not self.target_account.strip():
+            raise ValueError("必须选择目标账套或目标环境。")
+        if not isinstance(self.target_options, dict):
+            raise ValueError("目标动作参数必须是结构化对象。")  # noqa: TRY004 - UI surfaces all config errors uniformly
+        route_review = self.target_options.get("route_review")
+        yp_review = self.target_options.get("yp_review")
+        if (
+            "source_business_field" in self.target_options
+            or isinstance(route_review, dict) and "business_key" in route_review
+            or isinstance(yp_review, dict) and "business_key" in yp_review
+        ):
+            raise ValueError(
+                "业务编号字段只允许 target_options.business_parameters.source.business_field。"
+            )
+        if "shared_context" in self.target_options:
+            from jev_workspace.core.integrations.shared_context import (
+                normalise_shared_context,
+            )
+            self.target_options["shared_context"] = normalise_shared_context(self.target_options["shared_context"])
+        if self.target_profile_id:
+            _config_id(self.target_profile_id, "目标连接 ID")
+        if self.execution_mode not in _EXECUTION_MODES:
+            raise ValueError("执行方式仅支持 manual 或 schedule。")
+        if self.execution_mode == "schedule" and not self.schedule.strip():
+            raise ValueError("定时执行必须配置定时规则。")
+        if self.execution_mode == "schedule":
+            parse_schedule(self.schedule)
+        if self.status not in _STATUSES:
+            raise ValueError("配置状态不在受控范围内。")
+        if not self.source_entities:
+            raise ValueError("至少配置一个来源实体。")
+        if len({entity.alias or entity.name for entity in self.source_entities}) != len(self.source_entities):
+            raise ValueError("来源实体别名不能重复。")
+        aliases = {entity.alias or entity.name for entity in self.source_entities}
+        if self.detail_entity and self.detail_entity not in aliases:
+            raise ValueError("报文明细实体必须来自当前配置的来源实体。")
+        for join in self.joins:
+            if join.left_entity not in aliases or join.right_entity not in aliases:
+                raise ValueError("关联中的来源实体必须来自当前配置。")
+        if self.enabled and self.status != "enabled":
+            raise ValueError("启用配置必须使用 enabled 状态。")
+        if self.status == "enabled" and not self.mappings:
+            raise ValueError("没有字段填充规则的配置不能启用。")
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        self.validate()
+        return {
+            "id": self.id, "name": self.name, "target_system": self.target_system,
+            "target_type": self.target_type, "source_id": self.source_id,
+            "source_database": self.source_database, "target_account": self.target_account,
+            "execution_mode": self.execution_mode, "schedule": self.schedule,
+            "enabled": self.enabled, "status": self.status,
+            "source_entities": [item.to_dict() for item in self.source_entities],
+            "joins": [item.to_dict() for item in self.joins],
+            "filters": [item.to_dict() for item in self.filters],
+            "mappings": [item.to_dict() for item in self.mappings],
+            "target_actions": list(self.target_actions), "target_options": self.target_options,
+            "version": self.version,
+            "remark": self.remark,
+            "detail_entity": self.detail_entity,
+            "target_profile_id": self.target_profile_id,
+        }
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> IntegrationConfig:
+        config = cls(
+            id=str(value.get("id", "")), name=str(value.get("name", "")),
+            target_system=str(value.get("target_system", "")), target_type=str(value.get("target_type", "")),
+            source_id=str(value.get("source_id", "")), source_database=str(value.get("source_database", "")),
+            target_account=str(value.get("target_account", "")),
+            execution_mode=str(value.get("execution_mode", "manual")),
+            schedule=str(value.get("schedule", "")), enabled=bool(value.get("enabled", False)),
+            status=str(value.get("status", "draft")),
+            source_entities=[SourceEntity.from_dict(item) for item in value.get("source_entities", [])],
+            joins=[SourceJoin.from_dict(item) for item in value.get("joins", [])],
+            filters=[ExpressionNode.from_dict(item) for item in value.get("filters", [])],
+            mappings=[FieldMapping.from_dict(item) for item in value.get("mappings", [])],
+            target_actions=[action.strip() for item in value.get("target_actions", ["Save"])
+                            for action in str(item).split("→")],
+            target_options=dict(value.get("target_options", {})),
+            version=int(value.get("version", 1)), remark=str(value.get("remark", "")),
+            detail_entity=str(value.get("detail_entity", "")),
+            target_profile_id=str(value.get("target_profile_id", "")),
+        )
+        return config.validate()
+
+
+class ConfigurationRepository(Protocol):
+    def list(self) -> list[dict[str, Any]]: ...
+    def get(self, config_id: str) -> dict[str, Any] | None: ...
+    def save(self, config: dict[str, Any]) -> dict[str, Any]: ...
+    def delete(self, config_id: str) -> None: ...
+
+
+class IntegrationConfigurations:
+    """Repository adapter over the existing settings store.
+
+    The UI and domain model use this small interface, so replacing the backing
+    settings store with a dedicated SQLite table or JSON/YAML repository does
+    not change configuration semantics.
+    """
+
+    PREFIX = "integration-config:"
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    def list(self) -> list[dict[str, Any]]:
+        return [IntegrationConfig.from_dict(item).to_dict() for item in self.store.settings(self.PREFIX)]
+
+    def list_available(self) -> list[dict[str, Any]]:
+        """List tasks that are not explicitly paused or excluded by business decision."""
+        return [item for item in self.list() if item.get("status") != "suspended"]
+
+    def get(self, config_id: str) -> dict[str, Any] | None:
+        item = self.store.setting(self.PREFIX + _config_id(config_id))
+        return IntegrationConfig.from_dict(item).to_dict() if item else None
+
+    def save(self, config: dict[str, Any]) -> dict[str, Any]:
+        normalized = IntegrationConfig.from_dict(config).to_dict()
+        name = self.PREFIX + normalized["id"]
+        previous = self.store.setting(name)
+        if previous is not None:
+            previous_normalized = IntegrationConfig.from_dict(previous).to_dict()
+            if normalized["version"] != previous_normalized["version"]:
+                raise ValueError("配置版本已更新，请重新载入后再保存，禁止覆盖较新版本。")
+            normalized["version"] += int(normalized != previous_normalized)
+        else:
+            normalized["version"] = 1
+        self.store.compare_and_put_setting(name, previous, normalized)
+        return normalized
+
+    def delete(self, config_id: str) -> None:
+        self.store.delete_setting(self.PREFIX + _config_id(config_id))

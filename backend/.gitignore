@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+.runtime/
+dist/
+build/
+jev.env
+admin-first-login.txt
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.log

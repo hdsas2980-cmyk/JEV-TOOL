@@ -1,0 +1,135 @@
+const API_BASE = globalThis.window?.__JEV_CONFIG__?.apiBase || '';
+
+export class ApiError extends Error {
+  constructor(message, {status = 0, code = 'network', details = null} = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+let csrfToken = null;
+
+async function parseResponse(response) {
+  const text = await response.text();
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return { detail: text }; }
+}
+
+export function responseErrorMessage(payload, status = 0) {
+  if (typeof payload?.detail === 'string' && payload.detail.trim()) return payload.detail.trim();
+  if (typeof payload?.message === 'string' && payload.message.trim()) return payload.message.trim();
+  const errors = Array.isArray(payload?.errors) ? payload.errors.filter(item => typeof item === 'string' && item.trim()) : [];
+  if (errors.length) return errors.join('；');
+  const issues = Array.isArray(payload?.issues) ? payload.issues.map(item => item?.message).filter(item => typeof item === 'string' && item.trim()) : [];
+  if (issues.length) return issues.join('；');
+  return status ? `HTTP ${status}` : '请求失败。';
+}
+
+export async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (csrfToken && !headers.has('X-JEV-CSRF')) headers.set('X-JEV-CSRF', csrfToken);
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+  } catch (error) {
+    throw new ApiError('无法连接工作台服务。', {code: 'network', details: error});
+  }
+  const payload = await parseResponse(response);
+  if (!response.ok) {
+    const detail = responseErrorMessage(payload, response.status);
+    const code = response.status === 401 ? 'auth_required' : (payload?.error || payload?.code || 'api');
+    throw new ApiError(detail, {status: response.status, code, details: payload});
+  }
+  return payload;
+}
+
+export async function getSession() {
+  const session = await request('/v1/workspace/session');
+  csrfToken = session?.csrf_token || null;
+  return session;
+}
+
+export async function login(password) {
+  const session = await request('/v1/workspace/login', {method: 'POST', body: JSON.stringify({password})});
+  csrfToken = session?.csrf_token || null;
+  return session;
+}
+
+export async function logout() {
+  const result = await request('/v1/workspace/logout', {method: 'POST'});
+  csrfToken = null;
+  return result;
+}
+
+export const api = {
+  status: () => request('/v1/workspace/status'),
+  settings: () => request('/v1/workspace/settings'),
+  saveSettings: (expected_revision, values) => request('/v1/workspace/settings', {method: 'PUT', body: JSON.stringify({expected_revision, values})}),
+  session: getSession,
+  login,
+  logout,
+  integration: {
+    status: () => request('/v1/integration/status'),
+    logs: (limit = 100) => request(`/v1/integration/logs?limit=${encodeURIComponent(limit)}`),
+    tasks: () => request('/v1/integration/tasks'),
+    task: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}`),
+    createTask: (config) => request('/v1/integration/tasks', {method: 'POST', body: JSON.stringify(config)}),
+    sources: () => request('/v1/integration/sources'),
+    source: (id) => request(`/v1/integration/sources/${encodeURIComponent(id)}`),
+    sourceTables: (id) => request(`/v1/integration/sources/${encodeURIComponent(id)}/tables`),
+    sourceColumns: (id, schema, table) => request(`/v1/integration/sources/${encodeURIComponent(id)}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`),
+    discoverDatabases: (config, password = '') => request('/v1/integration/sources/discover-databases', {method: 'POST', body: JSON.stringify({config, password})}),
+    saveSource: (id, config, password = '') => request(`/v1/integration/sources/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password})}),
+    targets: () => request('/v1/integration/targets'),
+    targetOrganizations: (id) => request(`/v1/integration/targets/${encodeURIComponent(id)}/organizations`),
+    discoverAccounts: (base_url, system) => request('/v1/integration/targets/discover-accounts', {method: 'POST', body: JSON.stringify({base_url, system})}),
+    testTarget: (config, password = '') => request('/v1/integration/targets/test', {method: 'POST', body: JSON.stringify({config, password})}),
+    saveTarget: (id, config, password = '') => request(`/v1/integration/targets/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password})}),
+    catalog: () => request('/v1/integration/catalog'),
+    parseExpression: (expression) => request('/v1/integration/expressions/parse', {method: 'POST', body: JSON.stringify({expression})}),
+    targetFields: (config) => request('/v1/integration/tasks/target-fields', {method:'POST',body:JSON.stringify(config)}),
+    dependencies: (config) => request('/v1/integration/tasks/dependencies', {method: 'POST', body: JSON.stringify(config)}),
+    validate: (config) => request('/v1/integration/tasks/validate', {method: 'POST', body: JSON.stringify(config)}),
+    save: (id, config) => request(`/v1/integration/tasks/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify(config)}),
+    preview: (id, payload) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/preview`, {method: 'POST', body: JSON.stringify(payload)}),
+    inspection: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/inspection`),
+    runInspection: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/inspection`, {method: 'POST', body: JSON.stringify({confirm_readonly: true})}),
+    reconciliation: (id, payload) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/reconciliation`, {method: 'POST', body: JSON.stringify(payload)}),
+    readonlyRuns: (id, limit = 50) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/readonly-runs?limit=${encodeURIComponent(limit)}`),
+    readonlyPlan: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/readonly-plan`),
+    setStatus: (id, status, expected_version) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/status`, {method: 'POST', body: JSON.stringify({status, expected_version})})
+  },
+  attendance: {
+    overview: () => request('/v1/attendance/overview'),
+    collectionStatus: () => request('/v1/attendance/collection-status'),
+    people: (params = '') => request(`/v1/attendance/people${params ? `?${params}` : ''}`),
+    records: (params = '') => request(`/v1/attendance/records${params ? `?${params}` : ''}`),
+    syncPeople: () => request('/v1/attendance/sync/people', {method: 'POST'}),
+    syncRecords: (payload) => request('/v1/attendance/sync/records', {method: 'POST', body: JSON.stringify(payload)}),
+    job: (jobId) => request(`/v1/attendance/jobs/${encodeURIComponent(jobId)}`),
+    logs: (limit = 100) => request(`/v1/attendance/logs?limit=${encodeURIComponent(limit)}`)
+  },
+  ocr: {
+    status: () => request('/v1/ocr/status'),
+    logs: (limit = 100) => request(`/v1/ocr/logs?limit=${encodeURIComponent(limit)}`),
+    templateLogs: (limit = 100) => request(`/v1/ocr/template-logs?limit=${encodeURIComponent(limit)}`),
+    templates: (include_examples = false) => request(`/v1/ocr/templates?include_examples=${include_examples ? 'true' : 'false'}`),
+    testTemplateSamples: (id, files) => { const body = new FormData(); body.append('template_id', id); for (const file of files) body.append('samples', file); return request('/v1/ocr/template-samples/test', {method:'POST', body}); },
+    resetTemplateParameters: (id) => request('/v1/ocr/template-parameters/reset', {method:'POST', body: JSON.stringify({template_id: id})}),
+    createTemplate: (payload) => request('/v1/ocr/templates', {method:'POST', body: JSON.stringify(payload)}),
+    recognize: (template_id, file, requested_side = 'auto', reveal_sensitive = false) => {
+      const body = new FormData(); body.append('template_id', template_id); body.append('image', file); body.append('requested_side', requested_side); body.append('reveal_sensitive', String(reveal_sensitive));
+      return request('/v1/ocr/recognitions', {method: 'POST', body});
+    }
+  }
+};

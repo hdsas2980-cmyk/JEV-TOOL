@@ -1,0 +1,205 @@
+import json
+from types import SimpleNamespace
+
+from jev_workspace.core.api.integration_trigger import _external_writeback_payload
+from jev_workspace.core.integrations.configuration import (
+    ExpressionNode,
+    FieldMapping,
+    IntegrationConfig,
+    SourceEntity,
+)
+from jev_workspace.core.integrations.kingdee.client import KingdeeOperationResult
+from jev_workspace.core.kingdee.storage import KingdeeStore
+from jev_workspace.core.persistence import utc_now
+from jev_workspace.core.services.kingdee import KingdeeService
+
+
+def outbox_values(**changes):
+    now = utc_now()
+    values = {
+        "outbox_id": "kdx-record-identity",
+        "dedupe_key": "sha256:test-record-identity",
+        "request_id": "nxreq-test",
+        "source_system": "nx-task:unit-group",
+        "document_type": "unit_group",
+        "form_id": "BD_UNITGROUP",
+        "source_document_id": "UG001",
+        "source_record_id": "4571",
+        "source_document_no": "UG001",
+        "source_version": "source-v1",
+        "mapping_version": "15",
+        "payload_json": json.dumps({"Model": {"FNumber": "UG001"}}),
+        "payload_sha256": "payload-hash",
+        "status": "audited",
+        "workflow_target": "audit",
+        "attempt_count": 1,
+        "next_retry_at": None,
+        "kingdee_fid": "1066645",
+        "kingdee_bill_no": "UG001",
+        "kingdee_save_status": "success",
+        "kingdee_submit_status": "success",
+        "kingdee_audit_status": "success",
+        "kingdee_push_status": None,
+        "kingdee_source_fid": None,
+        "kingdee_source_entry_id": None,
+        "kingdee_downstream_status": "not_queried",
+        "kingdee_voucher_status": "manual_kingdee",
+        "response_json": "{}",
+        "error_code": None,
+        "error_message": None,
+        "created_at": now,
+        "updated_at": now,
+        "finished_at": now,
+    }
+    values.update(changes)
+    return values
+
+
+def test_task_record_history_uses_original_nx_record_id_not_stable_source_key():
+    store = KingdeeStore(":memory:")
+    try:
+        store.create(outbox_values())
+        assert store.task_record_history("unit-group", "4571")[0]["source_document_id"] == "UG001"
+        assert store.task_record_history("unit-group", "UG001") == []
+    finally:
+        store.close()
+
+
+def test_legacy_history_falls_back_to_source_document_id_until_backfilled():
+    store = KingdeeStore(":memory:")
+    try:
+        store.create(outbox_values(source_record_id=None))
+        assert store.task_record_history("unit-group", "UG001")
+        bound = store.bind_source_record_id(
+            "kdx-record-identity", "nx-task:unit-group", "4571"
+        )
+        assert bound["source_record_id"] == "4571"
+        assert store.task_record_history("unit-group", "4571")
+        assert store.task_record_history("unit-group", "UG001") == []
+    finally:
+        store.close()
+
+
+def test_external_writeback_exposes_separate_source_and_target_results():
+    payload = _external_writeback_payload(
+        {
+            **outbox_values(),
+            "command_id": "kdx-record-identity",
+            "trigger_task_id": "unit-group",
+            "kingdee_query_status": "not_queried",
+            "kingdee_status_verified": False,
+        }
+    )
+    assert payload["record_id"] == payload["source_record_id"] == "4571"
+    assert payload["source_document_id"] == "UG001"
+    assert payload["target_type"] == "unit_group"
+    assert payload["target_form_id"] == "BD_UNITGROUP"
+    assert payload["target_workflow"] == "audit"
+    assert payload["kingdee_save_status"] == "success"
+    assert payload["kingdee_submit_status"] == "success"
+    assert payload["kingdee_audit_status"] == "success"
+    assert json.loads(payload["responseJson"]) == {
+        key: value for key, value in payload.items() if key != "responseJson"
+    }
+
+
+def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch):
+    monkeypatch.setattr(
+        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
+    )
+    service = KingdeeService.in_memory()
+    config = IntegrationConfig(
+        id="task-stable-key",
+        name="稳定键与RecordID分离",
+        target_system="kingdee",
+        target_type="purchase_order",
+        source_id="source",
+        source_database="YP",
+        target_account="account",
+        target_profile_id="target",
+        source_entities=[
+            SourceEntity("table", "dbo", "HEADER", "HEADER", "BusinessKey")
+        ],
+        mappings=[
+            FieldMapping(
+                "Model.FBillNo",
+                ExpressionNode("constant", "PO-UG001"),
+                "text",
+                True,
+                "header",
+            )
+        ],
+        target_actions=["Save", "Submit"],
+        enabled=True,
+        status="enabled",
+        target_options={
+            "route_review": {"form_id": "PUR_PurchaseOrder"},
+            "trigger_selector": "record_id",
+        },
+    )
+    service.configurations.save(config.to_dict())
+
+    class Source:
+        @staticmethod
+        def resolve_integration_record(_config, *, record_id=None, business_no=None):
+            assert record_id == "4571" and business_no is None
+            return "UG001"
+
+        @staticmethod
+        def integration_trigger_guard(_config, record_key):
+            assert record_key == "UG001"
+            return {}
+
+        @staticmethod
+        def integration_trigger_identity(_config):
+            return {"database": "YP", "table": "HEADER"}
+
+        @staticmethod
+        def integration_preview(_config, **kwargs):
+            assert kwargs["record_key"] == "UG001"
+            return {
+                "status": "sample_validated",
+                "errors": [],
+                "has_more": False,
+                "documents": [{"data": {"Model": {"FBillNo": "PO-UG001"}}}],
+            }
+
+    class Client:
+        configured = True
+
+        @staticmethod
+        def save(*, form_id, data):
+            return KingdeeOperationResult("save", True, "9001", "PO-UG001", {"ok": True})
+
+        @staticmethod
+        def submit(*, form_id, fid, bill_no=None):
+            return KingdeeOperationResult("submit", True, fid, bill_no, {"ok": True})
+
+    service.sources = Source()
+    service.targets = SimpleNamespace(
+        dispatch_client=lambda _config: Client(),
+        ensure_new_record=lambda *_args: None,
+        command_binding=lambda _config: {
+            "profile_id": "target",
+            "system": "kingdee",
+            "base_url": "http://test.invalid/K3Cloud",
+            "account_id": "account",
+        },
+    )
+    try:
+        result = service.trigger_task(
+            config.id,
+            request_id="request-4571",
+            idempotency_key="idempotency-4571",
+            expected_task_version=1,
+            selector={"record_id": "4571"},
+        )
+        stored = service.store.get(result["outbox_id"])
+        assert result["source_record_id"] == "4571"
+        assert result["source_document_id"] == "UG001"
+        assert stored["source_record_id"] == "4571"
+        assert stored["source_document_id"] == "UG001"
+        assert service.query_command_by_task_record(config.id, "4571") is not None
+        assert service.query_command_by_task_record(config.id, "UG001") is None
+    finally:
+        service.close()

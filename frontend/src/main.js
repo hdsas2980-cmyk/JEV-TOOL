@@ -1,0 +1,511 @@
+import {apiDocs, apiExample, apiEntries, apiAudience, apiCredential, executeTokenExample, integrationTriggerFields, integrationCommandFields} from './api-docs.js';
+import './auth-dialog.js';
+import { api, ApiError, login, logout, request } from './api.js';
+import { openTaskEditor, openNewTaskEditor, openTaskInspection } from './task-editor.js';
+import { openConnectionEditor } from './connection-editor.js';
+import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
+import { confirmAction, notify } from './component-library.js';
+
+const modules = {
+  system: {
+    title: '系统设置', kicker: '本机服务', nav: [['overview', 'API接口'], ['security', '管理安全'], ['settings', '运行参数']], requiresAuth: false
+  },
+  ocr: {
+    title: 'OCR识别', kicker: '影像识别', nav: [['overview', 'API接口'], ['templates', '模板列表'], ['logs', '日志']], requiresAuth: true
+  },
+  attendance: {
+    title: '考勤服务', kicker: '采集与缓存', nav: [['overview', 'API接口'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
+  },
+  integration: {
+    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
+  }
+};
+
+const moduleAliases = {print: 'system', interfaces: 'system'};
+
+const state = {
+  module: moduleAliases[location.hash.slice(1)] || location.hash.slice(1) || 'system',
+  context: 'overview',
+  session: { authenticated: false },
+  service: null,
+  loading: false,
+  data: null,
+  error: null,
+  ocrResult: null,
+  attendanceQuery: {people: '', records: ''},
+  attendanceJob: null,
+  loadSequence: 0,
+  apiExample: null,
+  settingsOpenGroup: 'system'
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const showValue = (value, fallback = '未配置') => value === undefined || value === null || value === '' ? fallback : escapeHtml(value);
+const statusLabel = (value) => value === true || value === 'enabled' ? '启用' : value === false || value === 'disabled' ? '停用' : showValue(value, '未知');
+const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'生产入库',sales_out_stock:'销售出库',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
+
+
+$('#login-form').addEventListener('submit', submitLogin);
+
+function setStatus(text, detail = '') {
+  $('#status-text').textContent = text;
+  $('#status-detail').textContent = detail;
+}
+function toast(message, tone = 'info') {
+  notify(message, tone);
+}
+function setActiveModule(module) {
+  module = moduleAliases[module] || module;
+  state.module = modules[module] ? module : 'system';
+  if (!modules[state.module].nav.some(([key]) => key === state.context)) state.context = modules[state.module].nav[0][0];
+  if (location.hash.slice(1) !== state.module) location.hash = state.module;
+  document.querySelectorAll('[data-module]').forEach((button) => button.classList.toggle('active', button.dataset.module === state.module));
+  renderSidebar();
+}
+function navButton(module, key, label) {
+  const active = state.module === module && state.context === key;
+  return `<button type="button" role="menuitem" class="header-submenu-item ${active ? 'active' : ''}" data-module="${escapeHtml(module)}" data-context="${escapeHtml(key)}" ${active ? 'aria-current="page"' : ''}>${escapeHtml(label)}</button>`;
+}
+function renderSidebar() {
+  const groups = Object.entries(modules).map(([key, definition]) => {
+    const icons = {system:'⚙', ocr:'▧', attendance:'◷', integration:'⇄'};
+    const children = definition.nav.map(([context, label]) => navButton(key, context, label)).join('');
+    return `<section class="header-menu ${state.module === key ? 'active' : ''}"><button type="button" class="header-menu-trigger" data-module="${escapeHtml(key)}" aria-haspopup="menu" ${definition.disabled ? 'disabled' : ''}><span class="header-menu-icon" aria-hidden="true">${icons[key] || '•'}</span><span>${escapeHtml(definition.title)}</span>${definition.disabled ? '<small>规划中</small>' : ''}<span class="header-menu-chevron" aria-hidden="true">⌄</span></button><div class="header-submenu" role="menu" aria-label="${escapeHtml(definition.title)}">${children}</div></section>`;
+  }).join('');
+  const node = $('#sidebar-nav');
+  if (node) node.innerHTML = groups;
+  const definition = modules[state.module];
+  const contextTitle = definition.nav.find(([key]) => key === state.context)?.[1] || definition.nav[0][1];
+  const moduleTitle = $('#header-module-title');
+  const contextTitleNode = $('#header-context-title');
+  if (moduleTitle) moduleTitle.textContent = definition.title;
+  if (contextTitleNode) contextTitleNode.textContent = contextTitle;
+  const session = $('#session-controls');
+  if (session) session.innerHTML = state.session.authenticated
+    ? '<span class="session-label"><i class="status-dot status-dot-success"></i>管理员已登录</span><button type="button" class="header-button" data-action="logout">退出</button>'
+    : `<button type="button" class="header-button header-button-primary" data-action="login">登录管理面</button>`;
+}
+function compactPageHeading(title, subtitle = '') {
+  return `<header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${subtitle ? `<span class="page-subtitle">${escapeHtml(subtitle)}</span>` : ''}</div></header>`;
+}
+function renderLoading(title = '正在读取服务') {
+  return `<section class="page">${compactPageHeading(title)}<div class="state-panel"><div class="spinner"></div><h2>正在加载</h2></div></section>`;
+}
+function renderError(error) {
+  const auth = error?.code === 'auth_required' || error?.status === 401;
+  return `<section class="page">${compactPageHeading(modules[state.module].title, modules[state.module].kicker)}<div class="state-panel state-error"><div class="state-glyph">!</div><h2>${auth ? '需要登录管理面' : '服务暂时不可用'}</h2><p>${auth ? '请使用本机管理员登录后读取业务数据。' : escapeHtml(error?.message || '未收到有效服务响应。')}</p><button class="button primary" data-action="${auth ? 'login' : 'refresh'}">${auth ? '登录' : '重新读取'}</button></div></section>`;
+}
+function renderEmpty(title, detail) {
+  return `<div class="state-panel"><div class="state-glyph">○</div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(detail)}</p></div>`;
+}
+function pageFrame(title, subtitle, body, actions = '', pageClass = '') {
+  return `<section class="page ${escapeHtml(pageClass)}"><header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${subtitle ? `<span class="page-subtitle">${escapeHtml(subtitle)}</span>` : ''}</div><div class="page-actions">${actions}</div></header>${body}</section>`;
+}
+function openApiExampleModal(module,index){
+  const doc=apiDocs[module]; const selected=doc?.entries?.[index]; if(!selected) return;
+  const [method,url,requestShape,responseShape,note]=selected;
+  const example=apiExample(selected); const queryToken=example.credential==='query-token'; const safe=method==='GET' && !url.includes('/workspace/settings') && !url.includes('{');
+  const imageTest=method==='POST' && ['/v1/ocr/recognitions','/v1/ocr/images/normalize'].includes(url);
+  const dlg=document.createElement('dialog'); dlg.className='json-preview-dialog api-example-dialog'; makeDialogWindow(dlg);
+  dlg.innerHTML=`<div class="json-preview-shell"><header class="editor-head"><h2>接口调用</h2><button type="button" class="icon-close" data-example-close aria-label="关闭接口调用">×</button></header><div class="api-example-body"><section class="api-example-description"><strong>${escapeHtml(method)} ${escapeHtml(url)}</strong><p>${escapeHtml(note)}</p></section>${url === '/v1/nx/integration/external-executions' ? `<section class="api-parameter-help" aria-label="触发参数"><h3>请求参数</h3><dl>${integrationTriggerFields.map(field => `<div><dt><code>${escapeHtml(field.name)}</code></dt><dd>${escapeHtml(field.description)}<small>参考值：${escapeHtml(field.example)}</small></dd></div>`).join('')}</dl><p>超时后可按 task_id + record_id 重试或查询最新结果；command_id 用于追溯单次执行。delivery_status 仅表示 JEV 投递状态。</p></section>` : ''}${url === '/v1/nx/integration/commands' ? `<section class="api-parameter-help" aria-label="返回字段"><h3>返回字段</h3><dl>${integrationCommandFields.map(field => `<div><dt><code>${escapeHtml(field.name)}</code></dt><dd>${escapeHtml(field.description)}<small>参考值：${escapeHtml(field.example)}</small></dd></div>`).join('')}</dl></section>` : ''}<div class="api-example-grid"><label class="editor-field"><span>请求 URL</span><input data-example-url value="${escapeHtml(example.request.url)}"></label><label class="editor-field"><span>请求方法</span><input value="${escapeHtml(method)}" readonly></label></div><label class="editor-field"><span>请求头</span><pre class="api-example-code api-example-headers">${escapeHtml(JSON.stringify(example.request.headers||{},null,2))}</pre></label><label class="editor-field"><span>请求体（JSON）</span><textarea data-example-body rows="8" spellcheck="false" placeholder="无请求体">${escapeHtml(example.request.body == null ? '' : typeof example.request.body === 'string' ? example.request.body : JSON.stringify(example.request.body,null,2))}</textarea></label>${queryToken?'<label class="editor-field"><span>短期 access_token（Query）</span><input type="password" autocomplete="off" data-example-token placeholder="输入 access_token"></label>':''}<div class="api-test-warning ${safe?'safe':'warning'}">${queryToken?(safe?'只读调用使用 Query access_token，不携带管理员 Cookie。也可在 外部调试工具 中使用 Authorization: Bearer。':example.disclaimer):(safe?'内部管理查询使用管理员会话。':example.disclaimer)}</div><div class="api-example-actions"><button type="button" class="button secondary" data-example-copy>复制请求</button>${safe?'<button type="button" class="button primary" data-example-test>执行只读调用</button>':''}</div><section class="api-example-result" data-example-result><h3>响应格式</h3><pre class="api-example-code">${escapeHtml(JSON.stringify(example.response,null,2))}</pre></section></div><footer class="editor-foot"><span class="muted">按接口调用顺序排列</span><button type="button" class="button primary" data-example-close>关闭</button></footer></div>`;
+  if(imageTest){
+    dlg.querySelector('[data-example-url]').readOnly=true;
+    dlg.querySelector('.api-test-warning').textContent='仅处理本次图片，不写入业务库、不训练模板。请选择模板和样本；四角自动检测失败时可在 fields 中填入 corners 数组。';
+    const input=document.createElement('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.dataset.exampleImage='';input.setAttribute('aria-label','选择待处理图片');
+    dlg.querySelector('.api-example-actions').prepend(input);
+    const selector=document.createElement('select');selector.dataset.exampleTemplate='';selector.setAttribute('aria-label','选择识别模板');
+    selector.innerHTML='<option value="">请选择模板</option>';dlg.querySelector('.api-example-actions').prepend(selector);
+    const load=document.createElement('button');load.type='button';load.className='button secondary';load.dataset.exampleTemplates='';load.textContent='用 Token 读取模板';dlg.querySelector('.api-example-actions').append(load);
+    const button=document.createElement('button');button.type='button';button.className='button primary';button.dataset.exampleTest='';button.textContent='执行图片测试';dlg.querySelector('.api-example-actions').append(button);
+  }
+  const close=()=>{dlg.close();dlg.remove();};
+  dlg.addEventListener('click',async event=>{
+    if(event.target.closest('[data-example-close]')) return close();
+    if(event.target.closest('[data-example-templates]')){try{const token=dlg.querySelector('[data-example-token]')?.value;const data=await executeTokenExample('/v1/ocr/templates',{method:'GET'},token);const selector=dlg.querySelector('[data-example-template]');selector.innerHTML='<option value="">请选择模板</option>';for(const item of data.items||[]){if(!['identity','card'].includes(item.kind))continue;const option=document.createElement('option');option.value=item.id;option.textContent=item.name;selector.append(option);}}catch(error){toast(error.message,'error');}return;}
+    if(event.target.closest('[data-example-copy]')){const body=dlg.querySelector('[data-example-body]').value.trim();const headers=dlg.querySelector('.api-example-headers')?.textContent?.trim()||'';const text=[`${method} ${dlg.querySelector('[data-example-url]').value}`,headers&&`Headers:\n${headers}`,body&&`Body:\n${body}`].filter(Boolean).join('\n\n');await navigator.clipboard?.writeText(text);toast('请求已复制','success');return;}
+    if(event.target.closest('[data-example-test]')){
+      const btn=event.target.closest('[data-example-test]');btn.disabled=true;const result=dlg.querySelector('[data-example-result]');
+      try{
+        let options={method:'GET'};
+        if(imageTest){
+          const file=dlg.querySelector('[data-example-image]').files[0];if(!file)throw new Error('请选择图片文件。');
+          if(file.size>12*1024*1024)throw new Error('图片不能超过12MB。');
+          const templateId=dlg.querySelector('[data-example-template]').value;if(!templateId)throw new Error('请选择识别模板。');
+          const parsed=JSON.parse(dlg.querySelector('[data-example-body]').value);const fields=parsed.fields||parsed;
+          const form=new FormData();for(const [key,value] of Object.entries(fields)){if(['image','template_id','output_type'].includes(key))continue;form.set(key,typeof value==='object'?JSON.stringify(value):String(value));}
+          form.set('template_id',templateId);form.set('image',file);if(url.endsWith('/normalize'))form.set('output_type','base64');options={method:'POST',body:form};
+        }
+        const testUrl=imageTest?url:dlg.querySelector('[data-example-url]').value;
+        const out=queryToken?await executeTokenExample(testUrl,options,dlg.querySelector('[data-example-token]')?.value):await request(testUrl,options);
+        const image=out?.image||out?.processing?.normalized_image;
+        const shown=JSON.parse(JSON.stringify(out));const shownImage=shown?.image||shown?.processing?.normalized_image;if(shownImage?.data_base64)shownImage.data_base64='[图片已在下方预览，完整接口返回纯Base64]';
+        result.innerHTML='<h3>实际响应</h3><pre class="api-example-code">'+escapeHtml(JSON.stringify(shown,null,2))+'</pre>';
+        if(image?.data_base64&&image.media_type==='image/jpeg'){
+          const preview=document.createElement('img');preview.src='data:image/jpeg;base64,'+image.data_base64;preview.alt='四角裁剪后的规范图片';preview.style.cssText='display:block;max-width:100%;max-height:45vh;object-fit:contain;margin:12px auto';result.append(preview);
+          const download=document.createElement('a');download.href=preview.src;download.download='normalized-card.jpg';download.textContent='下载规范图片（1011×638，300DPI）';result.append(download);
+        }
+      }
+      catch(error){result.innerHTML='<h3>测试失败</h3><pre class="api-example-code">'+escapeHtml(error.message)+'</pre>';}
+      finally{btn.disabled=false;}
+    }
+  });
+  dlg.addEventListener('cancel',event=>{event.preventDefault();close();}); document.body.append(dlg); dlg.showModal();
+}
+function apiTable(module, entries, title, subtitle) {
+  if (!entries.length) return '';
+  const rows = entries.map(({entry, index}) => {
+    const [method, url, request, response, note] = entry;
+    const credential=apiCredential(entry);const auth={'query-token':'短期 access_token（Query 或 Bearer Header）', 'service-key':'JEV-API-KEY（仅换 Token）', admin:method==='GET'?'管理员 Cookie':'管理员 Cookie + X-JEV-CSRF', public:'无需登录'}[credential];
+    return '<tr><td><span class="api-method api-method-' + escapeHtml(method.toLowerCase()) + '">' + escapeHtml(method) + '</span></td><td><code>' + escapeHtml(url) + '</code></td><td>' + escapeHtml(auth) + '</td><td>' + escapeHtml(request) + '</td><td>' + escapeHtml(response) + '</td><td>' + escapeHtml(note) + '</td><td><button type="button" class="table-action" data-action="api-example" data-api-module="' + escapeHtml(module) + '" data-api-index="' + index + '">查看</button></td></tr>';
+  }).join('');
+  return '<article class="panel api-table-panel"><div class="panel-heading"><h2>' + escapeHtml(title) + '</h2><span class="tag tag-muted">' + escapeHtml(subtitle) + '</span></div><div class="table-wrap"><table class="data-table api-table"><thead><tr><th>方法</th><th>URL</th><th>鉴权要求</th><th>业务参数 / 请求头</th><th>传出字段</th><th>说明</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></article>';
+}
+function renderApiDocs(module, extraContent = '') {
+  const doc = apiDocs[module];
+  if (!doc) return renderEmpty('暂无接口说明', '当前模块没有可展示的接口目录。');
+  const entries = apiEntries(doc);
+  const external = entries.filter(({entry}) => apiAudience(module, entry) === 'external');
+  const management = entries.filter(({entry}) => apiAudience(module, entry) === 'management');
+  const boundary=['integration','ocr','attendance','system'].includes(module);
+  const managementTable=apiTable(module, management, '工作台内部管理接口', '管理员会话 Cookie · 不在外部调用顺序内');
+  const grouped=boundary
+    ? apiTable(module, external, '外部调用接口', '按调用顺序 · 固定 URL · 无需管理员登录') + (management.length?'<details class="api-management-reference"><summary>工作台内部管理接口（点击查看）</summary><p class="notice">下表仅用于维护人员排查工作台；不是换取 Token 后的下一步，不接受服务 Token，不应搬入外部事件链。修改配置需管理员会话及 CSRF。</p>'+managementTable+'</details>':'')
+    : apiTable(module, entries, '接口目录（管理员会话）', '本模块冻结 · 当前目录不作为外部事件链接口');
+  return pageFrame('API接口', doc.intro, '<div class="api-doc-layout"><article class="panel api-overview"><div class="panel-heading"><h2>调用流程</h2><span class="tag tag-muted">接口目录</span></div><p class="panel-copy">' + escapeHtml(doc.flow) + '</p><div class="api-auth-note"><strong>鉴权与数据边界</strong><span>' + escapeHtml(doc.auth) + '</span></div></article>' + grouped + extraContent + '</div>', '', 'api-doc-page');
+}
+
+function renderSettings() {
+  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
+  const data = state.data || {}; const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) return pageFrame('运行参数', '', renderEmpty('暂无可维护参数', '未读取到参数配置。'));
+  const groupMeta = [
+    ['system', '系统参数', new Set(['JEV_HOST', 'JEV_PORT', 'JEV_COOKIE_SECURE', 'JEV_ADMIN_SESSION_SECONDS', 'JEV_TOKEN_TTL_SECONDS']), '监听、会话与令牌'],
+    ['ocr', 'OCR 参数', new Set(['JEV_OCR_WARMUP']), '模型启动'],
+    ['attendance', '考勤参数', new Set(['JEV_DINGTALK_APP_KEY', 'JEV_DINGTALK_APP_SECRET', 'JEV_ATTENDANCE_SCHEDULER_ENABLED', 'JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP', 'JEV_ATTENDANCE_PEOPLE_INTERVAL_SECONDS', 'JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS', 'JEV_ATTENDANCE_RECORD_LOOKBACK_DAYS']), '钉钉与定时采集'],
+    ['service', '接口参数', new Set(['JEV_API_KEY']), '服务调用凭据']
+  ];
+  const itemHtml = (item) => {
+    const value = item.kind === 'secret' ? '' : (item.value ?? item.effective_value ?? '');
+    const input = item.kind === 'boolean'
+      ? '<select data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '"><option value="true" ' + (String(value) === 'true' ? 'selected' : '') + '>启用</option><option value="false" ' + (String(value) === 'false' ? 'selected' : '') + '>停用</option></select>'
+      : '<input data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '" type="' + (item.kind === 'secret' ? 'password' : item.kind === 'integer' ? 'number' : 'text') + '" value="' + escapeHtml(value) + '"' + (item.kind === 'secret' ? ' placeholder="留空保持原值"' : '') + (item.minimum !== undefined ? ' min="' + item.minimum + '"' : '') + (item.maximum !== undefined ? ' max="' + item.maximum + '"' : '') + '>';
+    const flags = [(item.configured ? '已配置' : '未配置'), (item.restart_required ? '重启生效' : '')].filter(Boolean);
+    return '<label class="setting-row"><span class="setting-identity"><span class="setting-title"><strong>' + escapeHtml(item.label || item.key) + '</strong><code>' + escapeHtml(item.key) + '</code></span><span class="setting-flags">' + flags.map((flag) => '<small>' + escapeHtml(flag) + '</small>').join('') + '</span></span>' + input + '</label>';
+  };
+  const groups = groupMeta.map(([key, label, keys, description]) => [key, label, description, items.filter((item) => keys.has(item.key))]).filter(([, , , rows]) => rows.length);
+  const cards = groups.map(([key, label, description, rows]) => '<details class="settings-group-card" data-settings-group="' + escapeHtml(key) + '"' + (state.settingsOpenGroup === key ? ' open' : '') + '><summary class="settings-group-head"><span class="settings-group-copy"><h2>' + escapeHtml(label) + '</h2><small>' + escapeHtml(description) + '</small></span><span class="settings-group-meta"><span>' + rows.length + ' 项</span><i class="settings-group-chevron" aria-hidden="true"></i></span></summary><div class="settings-group-body">' + rows.map(itemHtml).join('') + '</div></details>').join('');
+  const revision = data.revision ? String(data.revision).slice(0, 12) : '—';
+  return pageFrame('运行参数', '修改后重启服务生效', '<form id="system-settings-form" class="settings-form"><div class="settings-meta"><span>配置版本 <code>' + escapeHtml(revision) + '</code></span><span>Token 有效期 <strong>' + showValue(data.active_token_ttl_seconds, '—') + '</strong> 秒</span></div><div class="settings-card-grid">' + cards + '</div><div class="settings-actions"><button class="button primary" type="submit">保存参数</button><span class="muted">密钥留空表示不修改</span></div></form>');
+}
+function renderSystem() {
+  if (state.context === 'settings') return renderSettings();
+  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/workspace/login</code></dd></div><div><dt>凭据</dt><dd>管理员密码</dd></div><div><dt>会话</dt><dd>HttpOnly Cookie + CSRF</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>NX 服务间鉴权</h2><span class="tag tag-muted">机器身份</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/tokens</code></dd></div><div><dt>启动凭据</dt><dd>JEV-API-KEY</dd></div><div><dt>调用令牌</dt><dd>短期 Token</dd></div></dl><p class="panel-copy security-note">本机自动登录仅对回环地址生效。</p></article></div>`);
+  return renderApiDocs('system');
+}
+function renderLogTable(data, module) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) return renderEmpty('暂无日志', '暂无日志记录。');
+  const rows = items.map((item) => {
+    const timestamp = item.timestamp || item.updated_at || item.finished_at || item.created_at || item.started_at;
+    const action = item.action || item.kind || item.kind_label || '服务事件';
+    const objectId = item.object_id || item.job_id || item.run_id || item.source_document_no || item.source_document_id || '—';
+    const detail = item.detail || item.error_code || (item.result ? JSON.stringify(item.result) : '');
+    const status = item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
+    return `<tr><td class="log-time"><code>${showValue(timestamp, '未记录')}</code></td><td><strong>${escapeHtml(action)}</strong></td><td><span class="state-pill">${escapeHtml(status)}</span></td><td><code>${showValue(objectId, '—')}</code></td><td>${showValue(detail, '—')}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap log-table-wrap"><table class="data-table log-table"><thead><tr><th>时间</th><th>动作</th><th>状态</th><th>关联对象</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function renderUnavailable(title, detail) {
+  return `<article class="panel capability-panel"><div class="capability-icon">—</div><div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(detail)}</p><span class="tag tag-muted">等待真实接口契约</span></div></article>`;
+}
+function renderOcrResult() {
+  const result = state.ocrResult;
+  if (!result) return renderEmpty('尚未执行识别', '选择本地影像后提交，结果只在当前页面展示，不持久化图片或识别结果。');
+  const fields = result.fields || {};
+  return '<article class="panel ocr-result"><div class="panel-heading"><h2>最近一次真实响应</h2><span class="state-pill">' + showValue(result.status, '未知') + '</span></div><div class="ocr-summary"><span>request_id <code>' + showValue(result.request_id, '无') + '</code></span><span>侧面 <b>' + showValue(result.side, '未识别') + '</b></span><span>需复核 <b>' + (result.review_required ? '是' : '否') + '</b></span><span>敏感字段揭示 <b>' + (result.sensitive_data_revealed ? '是' : '否') + '</b></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>字段</th><th>值</th><th>置信度</th><th>校验</th><th>警告</th></tr></thead><tbody>' + Object.entries(fields).map(([key, item]) => '<tr><td><code>' + escapeHtml(key) + '</code></td><td>' + showValue(item?.value, '未识别') + '</td><td>' + showValue(item?.confidence, '未返回') + '</td><td>' + (item?.valid === true ? '通过' : item?.valid === false ? '不通过' : '未校验') + '</td><td>' + escapeHtml(Array.isArray(item?.warnings) ? item.warnings.join('；') : item?.warnings || '') + '</td></tr>').join('') + '</tbody></table></div><div class="editor-callout"><strong>完成状态</strong><span>' + (result.completion?.complete ? '完整' : '未完整') + ' · ' + escapeHtml((result.completion?.missing_fields || []).join('、')) + '</span></div></article>';
+}
+function renderOcrUpload(data) {
+  const templates = Array.isArray(data?.items) ? data.items : [];
+  const options = templates.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name || item.id)}（${escapeHtml(item.kind === 'card' ? '银行卡卡号' : '身份证')}）</option>`).join('');
+  return `<article class="panel ocr-upload"><div class="panel-heading"><h2>模板识别接口测试</h2><span class="tag tag-muted">不持久化</span></div><p class="panel-copy">先选择固定模板，再按既有 OCR 参数上传影像。template_id 只用于选择识别模板，返回保持既有识别结果对象和字段。</p><form id="ocr-form" class="compact-form"><label class="editor-field"><span>识别模板 *</span><select id="ocr-template-id" required>${options || '<option value="">暂无模板</option>'}</select></label><label class="editor-field"><span>影像文件 *</span><input id="ocr-file" type="file" accept="image/png,image/jpeg,image/webp" required></label><label class="editor-field"><span>请求侧面</span><select id="ocr-side"><option value="auto">自动</option><option value="front">正面</option><option value="back">背面</option></select></label><label class="check-field"><input id="ocr-reveal" type="checkbox"><span>允许揭示敏感字段</span></label><button class="button primary" type="submit" ${templates.length ? '' : 'disabled'}>${state.ocrUploading ? '识别中…' : '开始识别'}</button></form><p class="muted">调用顺序：服务状态 → 模板列表 → template_id 识别。模板样本校正在“模板列表”完成。</p></article>${renderOcrResult()}`;
+}
+function renderOcrTemplateList(data) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const kindLabel = {identity:'证件识别', card:'卡片识别', custom:'自定义对象'};
+  const rows = items.map((item) => `<tr><td><strong>${showValue(item.name, '未命名模板')}</strong><code>${showValue(item.id, '无 ID')}</code></td><td>${escapeHtml(kindLabel[item.kind] || item.kind || '自定义对象')}</td><td>v${showValue(item.version, '1')}</td><td>${showValue(item.sample_count, '0')} <small>${item.sample_summary ? `成功 ${item.sample_summary.succeeded || 0} / 失败 ${item.sample_summary.failed || 0}` : ''}</small></td><td>${showValue(item.status, 'draft')}</td><td>${escapeHtml(item.parameter_notes?.purpose || '字段定位、清洗和校验规则')}<br><small>初始参数已锁定，样本自动校准，可重置</small></td><td><button type="button" class="table-action" data-action="ocr-template-edit" data-template-id="${escapeHtml(item.id)}">详情</button></td></tr>`).join('');
+  return `<article class="panel"><div class="panel-heading"><h2>模板列表</h2><span class="tag tag-success">身份证 / 银行卡</span></div><p class="panel-copy">样本用于校准识别区域，原图不保存。</p>${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>模板</th><th>范围</th><th>版本</th><th>样本</th><th>状态</th><th>参数说明</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : renderEmpty('暂无OCR模板','请刷新模板目录。')}</article>`;
+}
+function openOcrTemplateEditor(item, onSaved) {
+  if (!item) { toast('模板由系统按原有识别逻辑预置；不支持从空白样本创建。', 'error'); return; }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'ocr-template-dialog';
+  makeDialogWindow(dialog);
+  const kindLabel = item.kind === 'card' ? '卡片识别 / 银行卡卡号' : item.kind === 'identity' ? '证件识别 / 身份证' : item.kind;
+  const parameters = item.parameters || {};
+  const last = item.last_sample_summary || {};
+  const summary = item.sample_summary || {};
+  dialog.innerHTML = `<form method="dialog" class="ocr-template-shell"><header class="editor-head"><h2>模板详情</h2><div class="editor-window-actions"><button type="button" class="icon-close" data-maximize aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-close title="关闭">${icon('close')}</button></div></header><div class="ocr-template-content"><div class="ocr-template-form"><label class="editor-field"><span>模板名称</span><input value="${escapeHtml(item.name || '识别模板')}" readonly></label><label class="editor-field"><span>模板 ID</span><input value="${escapeHtml(item.id || '')}" readonly></label><label class="editor-field"><span>模板范围</span><input value="${escapeHtml(kindLabel)}" readonly></label><label class="editor-field"><span>基础模型</span><input value="${escapeHtml(item.model || 'RapidOCR / ONNX Runtime')}" readonly></label><label class="editor-field"><span>追加实际样本</span><input name="samples" type="file" accept="image/png,image/jpeg,image/webp" multiple required><small class="field-help">上传实际使用中的不同样本后自动校准位置捕捉和参数画像；不会创建新模板、不保存原图，也不把未确认结果当训练标签。</small></label><div class="editor-callout"><strong>样本累计</strong><span>已处理 ${escapeHtml(summary.processed || 0)} 个；成功 ${escapeHtml(summary.succeeded || 0)}；失败 ${escapeHtml(summary.failed || 0)}；当前版本 v${escapeHtml(item.version || 1)}。</span></div><div class="editor-callout"><strong>最新校准结果</strong><span>本批处理 ${escapeHtml(last.processed || 0)} 个，位置覆盖率 ${escapeHtml(last.calibration?.position_coverage ?? 0)}；模型训练：${last.calibration?.model_training ? '已执行' : '未执行（仅参数画像）'}。</span></div><label class="editor-field"><span>当前参数（只读）</span><pre class="job-result">${escapeHtml(JSON.stringify(parameters, null, 2))}</pre><small class="field-help">初始置信度阈值固定为 90%；样本只产生可回滚的校准画像。需要恢复时点击“恢复初始参数”。</small></label></div></div><footer class="editor-foot"><span class="editor-feedback">原始识别接口保持不变 · 模板 ID 只用于选择能力</span><div class="editor-actions"><button type="button" class="button secondary" data-close>取消</button><button type="button" class="button secondary" data-reset>恢复初始参数</button><button type="submit" class="button primary">上传样本并自动校准</button></div></footer></form>`;
+  const close = () => { dialog.close(); dialog.remove(); };
+  dialog.querySelectorAll('[data-close]').forEach((node) => node.addEventListener('click', close));
+  dialog.querySelector('[data-maximize]')?.addEventListener('click', () => toggleDialogMaximized(dialog));
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  dialog.querySelector('[data-reset]')?.addEventListener('click', async () => { try { const saved = await api.ocr.resetTemplateParameters(item.id); onSaved?.(saved); close(); } catch (error) { toast(error.message, 'error'); } });
+  dialog.querySelector('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const files = [...event.currentTarget.elements.samples.files];
+    if (!files.length) { toast('请先选择至少一个实际样本。', 'error'); return; }
+    try { const saved = await api.ocr.testTemplateSamples(item.id, files); onSaved?.(saved); close(); }
+    catch (error) { toast(error.message, 'error'); }
+  });
+  document.body.append(dialog); dialog.showModal();
+}
+function renderOcr() {
+  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
+  const data = state.data || {};
+  if (state.context === 'templates') return pageFrame('模板列表', '证件、卡片和自定义对象统一使用模板元数据管理', renderOcrTemplateList(data));
+  if (state.context === 'logs') return pageFrame('日志', '分开查看接口调用日志和模板创建/调整日志', '<div class="settings-grid"><article class="panel"><div class="panel-heading"><h2>接口调用日志</h2></div>' + renderLogTable(data?.calls || data, 'ocr') + '</article><article class="panel"><div class="panel-heading"><h2>模板日志</h2></div>' + renderLogTable(data?.templates || {}, 'ocr-template') + '</article></div>', '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  return renderApiDocs('ocr', renderOcrUpload(data));
+}
+function renderAttendanceTable(items, kind) {
+  if (!Array.isArray(items) || !items.length) return renderEmpty(kind === 'people' ? '暂无人员缓存' : '暂无考勤记录', '服务没有返回真实缓存数据。');
+  const keys = Object.keys(items[0] || {}).slice(0, kind === 'people' ? 6 : 8);
+  return '<div class="table-wrap"><table class="data-table"><thead><tr>' + keys.map((key) => '<th>' + escapeHtml(key) + '</th>').join('') + '</tr></thead><tbody>' + items.map((item) => '<tr>' + keys.map((key) => '<td>' + showValue(item[key], '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+}
+function renderAttendanceSync() {
+  const job = state.attendanceJob;
+  const active = job && ['queued', 'running'].includes(job.status);
+  return '<article class="panel"><div class="panel-heading"><h2>采集任务</h2><span class="tag tag-muted">异步执行</span></div><div class="sync-actions"><button class="button secondary" data-action="sync-people"' + (active ? ' disabled' : '') + '>同步人员</button><form id="attendance-sync-form" class="compact-form"><input id="sync-from" type="date" aria-label="考勤开始日期" required' + (active ? ' disabled' : '') + '><input id="sync-to" type="date" aria-label="考勤结束日期" required' + (active ? ' disabled' : '') + '><button class="button secondary" type="submit"' + (active ? ' disabled' : '') + '>同步记录</button></form></div>' + (job ? '<div class="job-status"><strong>' + showValue(job.status, '未知') + '</strong><span>job_id: ' + showValue(job.job_id, '无') + '</span>' + (job.error_message ? '<span class="state-danger">' + showValue(job.error_message) + '</span>' : '') + (job.result ? '<pre class="job-result">' + escapeHtml(JSON.stringify(job.result, null, 2)) + '</pre>' : '') + '</div>' : '<p class="muted">启动采集后轮询真实 job，未到终态不会显示“完成”。</p>') + '</article>';
+}
+function renderAttendanceStatus(data) {
+  const stats = data?.stats || {}; const modes = data?.collection_modes || {};
+  return '<div class="settings-grid"><article class="panel"><div class="panel-heading"><h2>当前采集状态</h2><span class="state-pill">' + showValue(data?.status, '未知') + '</span></div><dl class="detail-list"><div><dt>最近采集</dt><dd>' + showValue(data?.last_sync, '尚未采集') + '</dd></div><div><dt>待处理任务</dt><dd>' + showValue(data?.pending_count, '0') + '</dd></div><div><dt>定时调度</dt><dd>' + (data?.scheduler?.running ? '运行中' : '未启用') + '</dd></div></dl></article><article class="panel"><div class="panel-heading"><h2>本地缓存统计</h2></div><dl class="detail-list">' + Object.entries(stats).map(([key,value]) => '<div><dt>' + escapeHtml(key) + '</dt><dd>' + showValue(value, '0') + '</dd></div>').join('') + '</dl><p class="panel-copy">手动采集：' + (modes.manual ? '支持' : '不支持') + '；定时采集：' + (modes.scheduled ? '支持' : '不支持') + '；实时轮询：' + (modes.realtime_polling ? '启用' : '暂不启用') + '。</p></article></div>';
+}
+function renderAttendance() {
+  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
+  const data = state.data || {};
+  if (state.context === 'status') return pageFrame('采集状态', '采集任务、调度状态和本地缓存统计', renderAttendanceStatus(data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'logs') return pageFrame('采集日志', '人员与考勤同步任务的真实异步状态和结果', renderLogTable(data, 'attendance'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  return renderApiDocs('attendance');
+}
+function taskSource(task) {
+  const sources = Array.isArray(task?.source_entities) ? task.source_entities : [];
+  if (!sources.length) return '未配置来源';
+  return sources.map((source) => source?.name || source?.entity || source?.table || '未命名来源').join('、');
+}
+function taskTarget(task) { const value = task?.target_type || task?.target?.type || ''; return integrationTypeLabels[value] ? `${integrationTypeLabels[value]} · ${value}` : (value || '未配置目标'); }
+function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
+function renderTaskTable(items) {
+  if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="inspect" data-task-id="${escapeHtml(id)}" title="核查任务（只读）" aria-label="核查任务（只读）">${icon('search',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function renderSourceList(data, connectionKind = 'source') {
+  const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+  if (!items.length) return renderEmpty(connectionKind === 'source' ? '暂无来源连接' : '暂无目标连接', '暂无连接配置。');
+  return '<div class="table-wrap"><table class="data-table source-table"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / 数据库</th><th>凭据</th><th>操作</th></tr></thead><tbody>' + items.map((item) => { const kind = item.kind || item.type || item.system || (connectionKind === 'source' ? 'SQL Server' : '目标系统'); const address = connectionKind === 'source' ? [item.server || item.host, item.port, item.database].filter(value => value !== undefined && value !== null && value !== '').join(':').replace(/:(\d+):/, ':$1 / ') : (item.base_url || item.host || item.database); return '<tr><td><strong>' + showValue(item.name || item.id, '未命名连接') + '</strong><code>' + showValue(item.id, '无 ID') + '</code></td><td>' + showValue(kind, '未配置') + '</td><td>' + showValue(address, '未配置') + '</td><td>' + (item.password_saved ? '<span class="state-pill">已保存</span>' : '<span class="state-pill">未保存</span>') + '</td><td><button class="table-action" data-connection-kind="' + connectionKind + '" data-connection-id="' + escapeHtml(item.id || '') + '">查看连接</button></td></tr>'; }).join('') + '</tbody></table></div>';
+}
+function renderCatalog(data) {
+  const types = Array.isArray(data?.types) ? data.types : [];
+  const functions = Array.isArray(data?.functions) ? data.functions : [];
+  const variables = Array.isArray(data?.variables) ? data.variables : [];
+  if (!types.length && !functions.length && !variables.length) return renderEmpty('暂无集成目录', '服务没有返回目标类型、函数或变量目录。');
+  return '<div class="catalog-grid"><article class="panel"><div class="panel-heading"><h2>目标类型</h2><span class="count-badge">' + types.length + '</span></div><div class="catalog-list">' + types.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.code, '未命名') + '</strong><code>' + showValue(item.code, '无 code') + '</code><span>' + (Array.isArray(item.fields) ? item.fields.length : 0) + ' 个字段 · ' + (Array.isArray(item.action_chains) ? item.action_chains.length : 0) + ' 条动作链</span></div>').join('') + '</div></article><article class="panel"><div class="panel-heading"><h2>表达式函数</h2><span class="count-badge">' + functions.length + '</span></div><div class="catalog-list">' + functions.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名函数') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div><div class="panel-heading catalog-subheading"><h2>共享变量</h2><span class="count-badge">' + variables.length + '</span></div><div class="catalog-list">' + variables.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名变量') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div></article></div>';
+}
+function renderIntegration() {
+  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
+  const items = Array.isArray(state.data?.items) ? state.data.items : [];
+  if (state.context === 'overview') return renderApiDocs('integration');
+  if (state.context === 'sources') return pageFrame('来源链接', '来源连接与数据目录', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据由独立管理面维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'logs') return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文', renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="count-badge">' + items.length + '</span></div><span class="toolbar-note">保存后版本自动递增</span></div>' + renderTaskTable(items) + '</section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
+}
+function renderContent() {
+  const target = $('#content-area');
+  if (state.loading) { target.innerHTML = renderLoading(); return; }
+  if (state.error) { target.innerHTML = renderError(state.error); return; }
+  if (state.module === 'system') target.innerHTML = renderSystem();
+  else if (state.module === 'ocr') target.innerHTML = renderOcr();
+  else if (state.module === 'attendance') target.innerHTML = renderAttendance();
+  else if (state.module === 'integration') target.innerHTML = renderIntegration();
+  else target.innerHTML = renderSystem();
+}
+async function loadModule() {
+  const sequence = ++state.loadSequence;
+  const module = state.module;
+  const context = state.context;
+  state.error = null;
+  if (modules[module].requiresAuth && !state.session.authenticated) { renderContent(); setStatus('需要登录', `请登录后读取 ${modules[module].title}`); return; }
+  state.loading = true; renderContent();
+  try {
+    let data = null;
+    if (module === 'system') data = context === 'settings' ? await api.settings() : null;
+    if (module === 'ocr') {
+      if (context === 'templates') data = await api.ocr.templates(true);
+      else if (context === 'logs') data = {calls: await api.ocr.logs(), templates: await api.ocr.templateLogs()};
+      else data = await api.ocr.templates(true);
+    }
+    if (module === 'attendance') {
+      if (context === 'status') data = await api.attendance.collectionStatus();
+      else if (context === 'people') data = await api.attendance.people(state.attendanceQuery.people);
+      else if (context === 'records') data = state.attendanceQuery.records ? await api.attendance.records(state.attendanceQuery.records) : {items: [], next_cursor: null};
+      else if (context === 'logs') data = await api.attendance.logs();
+      else data = {};
+    }
+    if (module === 'integration') {
+      if (context === 'overview') data = {};
+      else if (context === 'tasks') data = await api.integration.tasks();
+      else if (context === 'sources') data = await api.integration.sources();
+      else if (context === 'targets') data = await api.integration.targets();
+      else if (context === 'logs') data = await api.integration.logs();
+    }
+    if (sequence !== state.loadSequence || module !== state.module || context !== state.context) return;
+    state.data = data; state.loading = false; renderContent(); setStatus('就绪', `${modules[module].title} 已加载`);
+  } catch (error) {
+    if (sequence !== state.loadSequence || module !== state.module || context !== state.context) return;
+    state.loading = false; state.error = error; renderContent(); setStatus('服务异常', error.message); if (error.status !== 401) toast(error.message, 'error');
+  }
+}
+async function refresh() {
+  try { state.service = await api.status(); } catch (error) { state.service = { ready: false }; if (state.module === 'system') state.error = error; }
+  await loadModule();
+  updateConnectionIndicator();
+}
+function updateConnectionIndicator() {
+  const ready = state.service?.ready === true;
+  $('#connection-indicator').innerHTML = `<i class="status-dot ${ready ? 'status-dot-success' : 'status-dot-muted'}"></i><span>${ready ? '服务就绪' : '服务未检查'}</span>`;
+}
+function openLogin() {
+  const dialog = $('#login-dialog');
+  $('#login-password').value = '';
+  $('#login-error').hidden = true;
+  if (!dialog.open) dialog.showModal();
+  setTimeout(() => $('#login-password').focus(), 0);
+}
+async function submitLogin(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const password = $('#login-password').value;
+  const errorNode = $('#login-error');
+  if (!password) { errorNode.textContent = '请输入管理员密码。'; errorNode.hidden = false; return; }
+  $('#login-submit').disabled = true;
+  try { state.session = await login(password); $('#login-dialog').close(); renderSidebar();  await loadModule(); toast('管理会话已建立', 'success'); }
+  catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; }
+  finally { $('#login-submit').disabled = false; }
+}
+async function pollAttendanceJob(jobId) {
+  state.attendanceJob = {job_id: jobId, status: 'queued'}; renderContent();
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try { state.attendanceJob = await api.attendance.job(jobId); renderContent(); if (['completed', 'failed'].includes(state.attendanceJob.status)) { toast(state.attendanceJob.status === 'completed' ? '采集任务已完成' : '采集任务失败', state.attendanceJob.status === 'completed' ? 'success' : 'error'); await loadModule(); return; } }
+    catch (error) { state.attendanceJob = {job_id: jobId, status: 'failed', error_message: error.message}; renderContent(); return; }
+  }
+  state.attendanceJob = {job_id: jobId, status: 'failed', error: '轮询超时，未确认任务终态'}; renderContent();
+}
+async function runAttendanceSync(kind, payload = null) {
+  try { const job = kind === 'people' ? await api.attendance.syncPeople() : await api.attendance.syncRecords(payload); const jobId = job?.job_id || job?.id; if (!jobId) throw new Error('服务未返回 job_id。'); await pollAttendanceJob(jobId); }
+  catch (error) { toast(error.message, 'error'); }
+}
+async function handleOcrSubmit(event) {
+  event.preventDefault();
+  const templateId = $('#ocr-template-id')?.value;
+  if (!templateId) { toast('请选择识别模板。', 'error'); return; }
+  const file = $('#ocr-file')?.files?.[0];
+  if (!file) { toast('请选择影像文件。', 'error'); return; }
+  if (!['image/png', 'image/jpeg'].includes(file.type)) { toast('仅支持 PNG/JPG。', 'error'); return; }
+  const requestedSide = $('#ocr-side')?.value || 'auto';
+  const revealSensitive = Boolean($('#ocr-reveal')?.checked);
+  state.ocrUploading = true; renderContent();
+  try { state.ocrResult = await api.ocr.recognize(templateId, file, requestedSide, revealSensitive); toast('识别响应已返回；图片和结果未持久化。', 'success'); }
+  catch (error) { toast(error.message, 'error'); }
+  finally { state.ocrUploading = false; renderContent(); }
+}
+
+async function handleTaskOperation(button){
+  const action=button.dataset.taskAction,id=button.dataset.taskId;
+  if(!id)return;
+  if(action==='edit')return openTaskEditor(id,()=>loadModule()).catch(error=>toast(error.message,'error'));
+  if(action==='inspect')return openTaskInspection(id,()=>loadModule()).catch(error=>toast(error.message,'error'));
+  if(action==='enable'||action==='disable'){
+    const enabling=action==='enable';
+    const confirmed=await confirmAction({
+      title: enabling?'启用集成任务':'停用集成任务',
+      message: enabling?'启用后任务可被 NX 触发执行，确认已完成配置核查。':'停用后不会再接受新的 NX 触发，已有执行记录不受影响。',
+      confirmText: enabling?'确认启用':'确认停用',
+      tone: enabling?'warning':'info',
+    });
+    if(!confirmed)return;
+    button.disabled=true;
+    try{const result=await api.integration.setStatus(id,enabling?'enabled':'disabled',Number(button.dataset.taskVersion));toast(enabling?'任务已启用':'任务已停用','success');await loadModule();return result;}
+    catch(error){button.disabled=false;toast(error.message,'error');}
+  }
+}
+
+async function handleAction(action, source = null) {
+  if (action === 'login') return openLogin();
+  if (action === 'logout') { try { await logout(); state.session = {authenticated:false}; state.data = null; renderSidebar();  renderContent(); toast('已退出管理面', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
+  if (action === 'refresh') return refresh();
+  if (action === 'new-task') return openNewTaskEditor(() => loadModule());
+  if (action === 'sync-people') return runAttendanceSync('people');
+  if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }
+  if (action === 'ocr-template-create') return openOcrTemplateEditor(null, () => loadModule());
+  if (action === 'ocr-template-edit') { const item = (state.data?.items || []).find((row) => row.id === source?.dataset?.templateId); if (item) return openOcrTemplateEditor(item, () => loadModule()); }
+}
+
+document.addEventListener('toggle', (event) => {
+  const card = event.target;
+  if (!(card instanceof HTMLDetailsElement) || !card.matches('[data-settings-group]')) return;
+  const key = card.dataset.settingsGroup;
+  if (card.open) {
+    state.settingsOpenGroup = key;
+    document.querySelectorAll('[data-settings-group][open]').forEach((other) => {
+      if (other !== card) other.open = false;
+    });
+  } else if (state.settingsOpenGroup === key) {
+    state.settingsOpenGroup = null;
+  }
+}, true);
+
+
+document.addEventListener('submit', (event) => {
+  if (event.target.id === 'ocr-form') { handleOcrSubmit(event); return; }
+  if (event.target.id === 'attendance-sync-form') { event.preventDefault(); const from = $('#sync-from')?.value; const to = $('#sync-to')?.value; if (!from || !to) { toast('请选择同步日期范围。', 'error'); return; } runAttendanceSync('records', {work_date_from: from, work_date_to: to}); return; }
+  if (event.target.id === 'attendance-record-filter') { event.preventDefault(); const from = $('#record-from')?.value; const to = $('#record-to')?.value; if (!from || !to) { toast('请选择读取日期范围。', 'error'); return; } const user = $('#record-user')?.value?.trim(); state.attendanceQuery.records = new URLSearchParams({work_date_from: from, work_date_to: to, ...(user ? {ding_userid: user} : {})}).toString(); loadModule(); }
+});
+document.addEventListener('submit', (event) => {
+  if (event.target.id === 'system-settings-form') { event.preventDefault(); const values = {}; event.target.querySelectorAll('[data-setting-key]').forEach((node) => { values[node.dataset.settingKey] = node.value; }); const revision = state.data?.revision; api.saveSettings(revision, values).then((result) => { toast(result.message || '设置已保存，重启后生效', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')); return; }
+});
+document.addEventListener('click', (event) => {
+  const context = event.target.closest('[data-context]');
+  if (context) { event.preventDefault(); state.context = context.dataset.context; setActiveModule(context.dataset.module); renderContent(); loadModule(); return; }
+  const module = event.target.closest('[data-module]');
+  if (module) { event.preventDefault(); setActiveModule(module.dataset.module); renderContent(); loadModule(); return; }
+  const taskAction = event.target.closest('[data-task-action]');
+  if (taskAction) { handleTaskOperation(taskAction); return; }
+  const action = event.target.closest('[data-action]');
+  if (action) { handleAction(action.dataset.action, action); return; }
+  const task = event.target.closest('[data-task-id]');
+  if (task) { openTaskEditor(task.dataset.taskId, () => loadModule()).catch((error) => toast(error.message, 'error')); return; }
+  const connection = event.target.closest('[data-connection-id]');
+  if (connection) { const items = Array.isArray(state.data?.items) ? state.data.items : []; const item = items.find((entry) => String(entry.id) === String(connection.dataset.connectionId)); if (item) openConnectionEditor(connection.dataset.connectionKind, item, () => loadModule()); return; }
+});
+window.addEventListener('hashchange', () => { setActiveModule(location.hash.slice(1)); renderSidebar();  loadModule(); });
+
+(async function bootstrap() {
+  setActiveModule(state.module); renderSidebar();  renderContent();
+  try { state.session = await api.session(); } catch (error) { state.session = {authenticated: false}; }
+  try { state.service = await api.status(); } catch (error) { state.service = {ready: false}; }
+  renderSidebar();  renderContent(); updateConnectionIndicator();
+  await loadModule();
+})();
+
+
+
+
+
+
+
+
+
+
+
