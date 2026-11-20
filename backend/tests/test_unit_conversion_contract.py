@@ -15,7 +15,9 @@ from jev_workspace.core.integrations.evaluation import evaluate
 from jev_workspace.core.integrations.preview import target_value
 from jev_workspace.core.integrations.targets import TargetProfiles
 from jev_workspace.core.integrations.unit_conversion import (
+    UNIT_GROUP_TASK_SETTING,
     UNIT_TASK_SETTING,
+    upgrade_unit_group_task_config,
     upgrade_unit_task_config,
 )
 
@@ -75,6 +77,72 @@ def unit_task() -> dict:
     }
 
 
+def unit_group_task() -> dict:
+    return {
+        "id": "yp-review-20261031-unit_group",
+        "name": "YP unit group",
+        "target_system": "kingdee",
+        "target_type": "unit_group",
+        "source_id": "yp-review-20261031",
+        "source_database": "YP",
+        "target_account": "account",
+        "target_profile_id": "target",
+        "execution_mode": "manual",
+        "schedule": "",
+        "enabled": True,
+        "status": "enabled",
+        "source_entities": [
+            {
+                "kind": "table", "schema": "dbo", "name": "UNITGROUP",
+                "alias": "UNITGROUP", "key": "uGroupID",
+                "version_column": "LastEditTime",
+            }
+        ],
+        "joins": [],
+        "filters": [],
+        "mappings": [
+            {
+                "target": "Model.FNumber",
+                "expression": {"kind": "field", "value": "UNITGROUP.uGroupID"},
+                "target_type": "text", "required": True, "scope": "header",
+                "use_target_default": False,
+            },
+            {
+                "target": "Model.FName",
+                "expression": {"kind": "field", "value": "UNITGROUP.uGroupName"},
+                "target_type": "text", "required": True, "scope": "header",
+                "use_target_default": False,
+            },
+            {
+                "target": "Model.FBaseUnitNumber",
+                "expression": {"kind": "field", "value": "UNITGROUP.UnitID"},
+                "target_type": "text", "required": True, "scope": "header",
+                "use_target_default": False,
+            },
+            {
+                "target": "Model.FBaseUnitName",
+                "expression": {"kind": "field", "value": "UNITGROUP.UnitName"},
+                "target_type": "text", "required": True, "scope": "header",
+                "use_target_default": False,
+            },
+            {
+                "target": "Model.FRoundType",
+                "expression": {"kind": "constant", "value": "1"},
+                "target_type": "text", "required": True, "scope": "header",
+                "use_target_default": True,
+            },
+        ],
+        "target_actions": ["Save"],
+        "target_options": {
+            "target_metadata_review": {"fields": ["stale"]},
+            "route_review": {"form_id": "BD_UNITGROUP"},
+        },
+        "version": 15,
+        "remark": "existing unit-group review",
+        "detail_entity": "",
+    }
+
+
 def test_upgrade_adds_join_filter_and_complete_conversion_contract_idempotently():
     upgraded = upgrade_unit_task_config(unit_task())
     assert upgraded["version"] == 10
@@ -115,6 +183,39 @@ def test_upgrade_adds_join_filter_and_complete_conversion_contract_idempotently(
     }
     assert "target_metadata_review" not in upgraded["target_options"]
     assert upgrade_unit_task_config(upgraded) == upgraded
+
+
+def test_upgrade_unit_group_maps_precision_and_requires_fresh_review_idempotently():
+    upgraded = upgrade_unit_group_task_config(unit_group_task())
+    assert upgraded["version"] == 16
+    assert upgraded["enabled"] is False and upgraded["status"] == "saved"
+    mappings = {item["target"]: item for item in upgraded["mappings"]}
+    assert mappings["Model.FPrecision"] == {
+        "target": "Model.FPrecision",
+        "expression": {"kind": "field", "value": "UNITGROUP.UnitAcc"},
+        "target_type": "integer",
+        "required": False,
+        "scope": "header",
+        "use_target_default": False,
+    }
+    assert "target_metadata_review" not in upgraded["target_options"]
+    assert upgraded["target_options"]["unit_group_precision_contract"] == {
+        "version": 1,
+        "source_field": "UNITGROUP.UnitAcc",
+        "target_field": "Model.FPrecision",
+        "target_metadata_refresh_required": True,
+        "target_written": False,
+    }
+    assert upgrade_unit_group_task_config(upgraded) == upgraded
+
+
+def test_unit_group_precision_evaluates_as_integer():
+    config = IntegrationConfig.from_dict(
+        upgrade_unit_group_task_config(unit_group_task())
+    )
+    mapping = next(item for item in config.mappings if item.target == "Model.FPrecision")
+    value = evaluate(mapping.expression, {"UNITGROUP.UnitAcc": 3}, {})
+    assert target_value(value, "integer", required=False) == 3
 
 
 def test_convert_type_accepts_only_confirmed_labels_and_fails_closed():
@@ -187,7 +288,7 @@ def test_unit_preflight_blocks_incomplete_dependencies(monkeypatch, payload, exi
         targets.ensure_new_record(SimpleNamespace(target_type="unit"), payload, "BD_UNIT")
 
 
-def _database(path: Path, config: dict) -> None:
+def _database(path: Path, config: dict, group_config: dict | None = None) -> None:
     connection = sqlite3.connect(path)
     try:
         connection.execute(
@@ -196,6 +297,13 @@ def _database(path: Path, config: dict) -> None:
         connection.execute(
             "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?)",
             (UNIT_TASK_SETTING, json.dumps(config, ensure_ascii=False)),
+        )
+        connection.execute(
+            "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?)",
+            (
+                UNIT_GROUP_TASK_SETTING,
+                json.dumps(group_config or unit_group_task(), ensure_ascii=False),
+            ),
         )
         connection.commit()
     finally:
@@ -248,7 +356,10 @@ def test_migration_apply_backs_up_and_is_idempotent(tmp_path):
     result = _run_script(database, "--apply", "--backup", str(backup))
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert report["mode"] == "applied" and report["version_after"] == 10
+    assert report["mode"] == "applied"
+    reports = {item["task"]: item for item in report["tasks"]}
+    assert reports[UNIT_TASK_SETTING]["version_after"] == 10
+    assert reports[UNIT_GROUP_TASK_SETTING]["version_after"] == 16
     assert backup.exists()
     with sqlite3.connect(backup) as connection:
         assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -259,8 +370,22 @@ def test_migration_apply_backs_up_and_is_idempotent(tmp_path):
                 (UNIT_TASK_SETTING,),
             ).fetchone()[0]
         )
+        stored_group = json.loads(
+            connection.execute(
+                "SELECT value_json FROM kingdee_settings WHERE name=?",
+                (UNIT_GROUP_TASK_SETTING,),
+            ).fetchone()[0]
+        )
         assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     assert stored["version"] == 10
+    assert stored_group["version"] == 16
+    group_mapping = {
+        item["target"]: item for item in stored_group["mappings"]
+    }["Model.FPrecision"]
+    assert group_mapping["expression"] == {
+        "kind": "field", "value": "UNITGROUP.UnitAcc"
+    }
+    assert stored_group["enabled"] is False
 
     unused_backup = tmp_path / "unchanged.sqlite.db"
     second = _run_script(database, "--apply", "--backup", str(unused_backup))

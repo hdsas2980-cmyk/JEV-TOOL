@@ -14,7 +14,10 @@ from jev_workspace.core.integrations.configuration import IntegrationConfig
 
 UNIT_TASK_ID = "yp-review-20261031-unit"
 UNIT_TASK_SETTING = "integration-config:" + UNIT_TASK_ID
+UNIT_GROUP_TASK_ID = "yp-review-20261031-unit_group"
+UNIT_GROUP_TASK_SETTING = "integration-config:" + UNIT_GROUP_TASK_ID
 CONTRACT_VERSION = 1
+UNIT_GROUP_PRECISION_CONTRACT_VERSION = 1
 
 
 def _field(path: str) -> dict[str, Any]:
@@ -79,6 +82,63 @@ def _upsert_mapping(mappings: list[dict], value: dict) -> None:
             mappings[index] = value
             return
     mappings.append(value)
+
+
+def upgrade_unit_group_task_config(value: dict[str, Any]) -> dict[str, Any]:
+    """Return an idempotently upgraded, disabled unit-group configuration."""
+    original = deepcopy(value)
+    candidate = deepcopy(value)
+    if (
+        candidate.get("id") != UNIT_GROUP_TASK_ID
+        or candidate.get("target_type") != "unit_group"
+    ):
+        raise ValueError(
+            "unit-group precision upgrade only accepts the confirmed YP unit-group task"
+        )
+
+    entities = candidate.setdefault("source_entities", [])
+    if not entities:
+        raise ValueError("unit-group task has no source entity")
+    root_entity = entities[0]
+    if str(root_entity.get("name") or "").casefold() != "unitgroup":
+        raise ValueError("unit-group task root source is not UNITGROUP")
+    root = str(root_entity.get("alias") or root_entity.get("name") or "")
+
+    mappings = candidate.setdefault("mappings", [])
+    _upsert_mapping(
+        mappings,
+        _mapping(
+            "Model.FPrecision",
+            _field(f"{root}.UnitAcc"),
+            "integer",
+            required=False,
+        ),
+    )
+
+    candidate["enabled"] = False
+    if candidate.get("status") == "enabled":
+        candidate["status"] = "saved"
+    options = candidate.setdefault("target_options", {})
+    options.pop("target_metadata_review", None)
+    options["unit_group_precision_contract"] = {
+        "version": UNIT_GROUP_PRECISION_CONTRACT_VERSION,
+        "source_field": f"{root}.UnitAcc",
+        "target_field": "Model.FPrecision",
+        "target_metadata_refresh_required": True,
+        "target_written": False,
+    }
+    note = (
+        "2026-11-20：计量组基准单位精度取 UNITGROUP.UnitAcc；"
+        "配置变更后保持停用，刷新目标目录并复核后再启用。"
+    )
+    remarks = [line for line in str(candidate.get("remark") or "").splitlines() if line]
+    if note not in remarks:
+        candidate["remark"] = "\n".join([*remarks, note])
+
+    if candidate == original:
+        return original
+    candidate["version"] = int(original.get("version", 1)) + 1
+    return IntegrationConfig.from_dict(candidate).to_dict()
 
 
 def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
