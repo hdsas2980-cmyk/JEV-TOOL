@@ -81,17 +81,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "运行依赖/旧GUI残留审计未通过。" }
 
     Copy-Item -LiteralPath (Join-Path $Backend "README.md") -Destination (Join-Path $Bundle "README.md")
-    $Docs = Join-Path $Bundle "docs"
-    New-Item -Path $Docs -ItemType Directory -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $Project "docs\nx-inheritance-service-test.md") -Destination (Join-Path $Docs "nx-inheritance-service-test.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\web-module-interaction.md") -Destination (Join-Path $Docs "web-module-interaction.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\integration-editor-acceptance-20261106.md") -Destination (Join-Path $Docs "integration-editor-acceptance-20261106.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\integration-editor-reopened-acceptance-20261106.md") -Destination (Join-Path $Docs "integration-editor-reopened-acceptance-20261106.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\ocr-template-service-evaluation-20261106.md") -Destination (Join-Path $Docs "ocr-template-service-evaluation-20261106.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\external-print-program-boundary-20261117.md") -Destination (Join-Path $Docs "external-print-program-boundary-20261117.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\api-interface-handbook-20261106.md") -Destination (Join-Path $Docs "api-interface-handbook-20261106.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\ocr-image-normalization-20261110.md") -Destination (Join-Path $Docs "ocr-image-normalization-20261110.md")
-    Copy-Item -LiteralPath (Join-Path $Project "docs\integration-apifox-test-flow-20261110.md") -Destination (Join-Path $Docs "integration-apifox-test-flow-20261110.md")
     Get-ChildItem -LiteralPath (Join-Path $Backend "packaging\control") -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Bundle $_.Name)
     }
@@ -156,6 +145,21 @@ try {
     }
     if ($UnexpectedRuntimeFiles) {
         throw "候选包仍含启动态文件，拒绝继续：$($UnexpectedRuntimeFiles.FullName -join ', ')"
+    }
+    $UnexpectedDocsDirectories = Get-ChildItem -LiteralPath $Bundle -Directory -Force -Recurse | Where-Object {
+        $_.Name -ieq "docs"
+    }
+    if ($UnexpectedDocsDirectories) {
+        throw "候选包不应包含docs目录，拒绝继续：$($UnexpectedDocsDirectories.FullName -join ', ')"
+    }
+    $AllowedReadme = Join-Path $Bundle "README.md"
+    $UnexpectedMarkdownFiles = Get-ChildItem -LiteralPath $Bundle -File -Force -Recurse -Filter "*.md" | Where-Object {
+        $RelativeMarkdownPath = $_.FullName.Substring($Bundle.Length + 1).Replace('\', '/')
+        $IsThirdPartyLicense = $RelativeMarkdownPath -match '^_internal/[^/]+\.dist-info/licenses/.+\.md$'
+        $_.FullName -ne $AllowedReadme -and -not $IsThirdPartyLicense
+    }
+    if ($UnexpectedMarkdownFiles) {
+        throw "候选包仅允许根目录README.md和第三方许可Markdown，拒绝继续：$($UnexpectedMarkdownFiles.FullName -join ', ')"
     }
     & $Python (Join-Path $Backend "packaging\generate_release_metadata.py") --bundle $Bundle
     if ($LASTEXITCODE -ne 0) { throw "生产依赖锁或SBOM生成失败。" }

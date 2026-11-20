@@ -5,8 +5,8 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules, collect_dat
 
 root = Path(SPECPATH).parent
 datas, binaries, hiddenimports = collect_all("rapidocr_onnxruntime")
-datas += collect_data_files("jev_workspace.core.idcard", includes=["data/*.json", "data/*.txt", "data/*.md"])
-datas += collect_data_files("jev_workspace.core.vision", includes=["models/*.onnx", "models/*.md", "models/*.txt"])
+datas += collect_data_files("jev_workspace.core.idcard", includes=["data/*.json", "data/*.txt"])
+datas += collect_data_files("jev_workspace.core.vision", includes=["models/*.onnx", "models/*.txt"])
 sql_datas, sql_binaries, sql_imports = collect_all("pymssql")
 datas += sql_datas
 binaries += sql_binaries
