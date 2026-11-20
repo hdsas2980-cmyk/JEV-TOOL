@@ -5,6 +5,7 @@ param(
     [string]$SourceDatabase,
     [string]$SourceAttendanceDatabase = "",
     [string]$RealTargetWriteTest = "not_performed",
+    [switch]$ActivateVerifiedYPTasks,
     [switch]$ProductionAuth,
     [switch]$DevAutoLogin,
     [string]$CodeSigningThumbprint = "",
@@ -125,6 +126,12 @@ try {
     & $Python (Join-Path $Project "scripts\backfill_single_unit_contract.py") `
         --database (Join-Path $Bundle "sqlite.db") --apply --backup $SingleUnitBackup
     if ($LASTEXITCODE -ne 0) { throw "单单位业务契约回填失败。" }
+    if ($ActivateVerifiedYPTasks) {
+        $NewDataTestingBackup = Join-Path $Work "pre-new-data-testing-activation.sqlite.db"
+        & $Python (Join-Path $Project "scripts\activate_new_data_testing.py") `
+            --database (Join-Path $Bundle "sqlite.db") --apply --backup $NewDataTestingBackup
+        if ($LASTEXITCODE -ne 0) { throw "新数据逐项测试任务激活失败。" }
+    }
     if ((Get-Content -LiteralPath $Config -ErrorAction Stop) -match '^JEV_ADMIN_PASSWORD_HASH=') {
         throw "候选包配置意外携带管理员密码哈希，拒绝继续打包。"
     }
@@ -180,6 +187,7 @@ try {
     $Marker = @{
         product="JEV工作台"; version=$ProductVersion.Trim(); built_at=(Get-Date -Format o); delivery_state="candidate_not_production_accepted";
         task_snapshot_sha256=(Get-FileHash -LiteralPath (Join-Path $Bundle "sqlite.db") -Algorithm SHA256).Hash;
+        yp_new_data_tasks_activated=[bool]$ActivateVerifiedYPTasks;
         backend_tests="isolated_api_regression_passed"; real_target_write_test=$RealTargetWriteTest;
         distribution_scope="local_upgrade_snapshot_not_public";
         credential_note="SQLite retains existing encrypted connection configuration; env contains no admin password or API key. Different Windows user or machine may require re-entry.";
