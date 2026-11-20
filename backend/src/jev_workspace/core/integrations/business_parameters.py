@@ -262,12 +262,39 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
     stock_status_code = str(mapping.get("stock_status_code") or "").strip()
     business_type = str(mapping.get("business_type") or "").strip()
     settle_currency_code = str(mapping.get("settle_currency_code") or "").strip()
-    # NX's mUn is already the inventory-unit code used by the revised source
-    # contract.  Do not translate it through a name/condition lookup: that
-    # reintroduces ambiguity when UNITTABLE contains duplicate names or when a
-    # different source database is selected.
     detail = result.detail_entity or root
-    unit_expr = ExpressionNode("field", f"{detail}.mUn") if detail else None
+    single_unit_targets = {
+        "material": (
+            "Model.SubHeadEntity.FBaseUnitId.FNumber",
+            "Model.SubHeadEntity1.FStoreUnitID.FNumber",
+            "Model.SubHeadEntity2.FSalePriceUnitId.FNumber",
+            "Model.SubHeadEntity2.FSaleUnitId.FNumber",
+            "Model.SubHeadEntity3.FPurchaseUnitId.FNumber",
+            "Model.SubHeadEntity3.FPurchasePriceUnitId.FNumber",
+            "Model.SubHeadEntity5.FMinIssueUnitId.FNumber",
+        ),
+        "purchase_order": (
+            "Model.FPOOrderEntry[].FUnitID.FNumber",
+            "Model.FPOOrderEntry[].FPriceUnitId.FNumber",
+            "Model.FPOOrderEntry[].FStockUnitID.FNumber",
+        ),
+        "purchase_in_stock": (
+            "Model.FInStockEntry[].FUnitID.FNumber",
+            "Model.FInStockEntry[].FPriceUnitID.FNumber",
+        ),
+        "purchase_return": (
+            "Model.FPURMRBENTRY[].FUnitID.FNumber",
+            "Model.FPURMRBENTRY[].FPRICEUNITID.FNumber",
+        ),
+        "other_out_stock": ("Model.FEntity[].FUnitID.FNumber",),
+        "production_return": ("Model.FEntity[].FUnitID.FNumber",),
+    }
+    if result.target_type == "material":
+        unit_expr = ExpressionNode("field", "WMM.UnitID")
+    elif result.target_type in single_unit_targets:
+        unit_expr = ExpressionNode("field", "materials.UnitID")
+    else:
+        unit_expr = ExpressionNode("field", f"{detail}.mUn") if detail else None
 
     # These fields are account/document invariants observed from the target
     # metadata.  Their values are task-owned, while the code only knows the
@@ -304,37 +331,55 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
             if meta.path.casefold().endswith(("fcurrencyid.fnumber", "fsettlecurrid.fnumber")):
                 _set_target(meta.path, ExpressionNode("constant", settle_currency_code))
     if unit_expr is not None:
-        unit_suffixes = (
-            "funitid.fnumber", "fbaseunitid.fnumber", "fstoreunitid.fnumber",
-            "fpriceunitid.fnumber", "fstockunitid.fnumber",
-            "fremaininstockunitid.fnumber", "fcarryunitid.fnumber",
-        )
-        for path in (
-            "Model.SubHeadEntity.FBaseUnitId.FNumber",
-            "Model.SubHeadEntity1.FStoreUnitID.FNumber",
-            "Model.FPOOrderEntry[].FPriceUnitId.FNumber",
-            "Model.FPOOrderEntry[].FStockUnitID.FNumber",
-            "Model.FInStockEntry[].FPriceUnitID.FNumber",
-            "Model.FInStockEntry[].FRemainInStockUnitId.FNumber",
-            "Model.FPURMRBENTRY[].FPRICEUNITID.FNumber",
-            "Model.FPURMRBENTRY[].FBASEUNITID.FNumber",
-            "Model.FPURMRBENTRY[].FCarryUnitId.FNumber",
-            "Model.FEntity[].FBaseUnitId.FNumber",
-        ):
-            _set_target(path, unit_expr)
-        # Keep the direct mUn rule aligned with newly added adapter contracts.
-        for meta in target_fields(
-            result.target_system,
-            effective_target_type(result.target_type, result.target_options),
-        ):
-            # The material API exposes the live unit references under the
-            # SubHeadEntity containers.  Model.FBaseUnitId.FNumber is a
-            # deprecated scalar alias kept only for old review snapshots; do
-            # not reintroduce it while applying the direct NX mUn rule.
-            if result.target_type == "material" and meta.path.casefold() == "model.fbaseunitid.fnumber":
-                continue
-            if meta.path.casefold().endswith(unit_suffixes):
-                _set_target(meta.path, unit_expr)
+        if result.target_type in single_unit_targets:
+            derived = {
+                "purchase_in_stock": {
+                    "model.finstockentry[].fremaininstockunitid.fnumber",
+                    "model.finstockentry[].fbaseunitid.fnumber",
+                    "model.fpurchaseorgid.fnumber",
+                    "model.finstockfin.fsettleorgid.fnumber",
+                },
+                "purchase_return": {
+                    "model.fpurmrbentry[].fcarryunitid.fnumber",
+                    "model.fpurmrbentry[].fbaseunitid.fnumber",
+                },
+                "other_out_stock": {"model.fentity[].fbaseunitid.fnumber"},
+            }.get(result.target_type, set())
+            mappings = {
+                path: item
+                for path, item in mappings.items()
+                if path.casefold() not in derived
+            }
+            for path in single_unit_targets[result.target_type]:
+                _set_target(path, unit_expr, required=True)
+        else:
+            unit_suffixes = (
+                "funitid.fnumber", "fbaseunitid.fnumber", "fstoreunitid.fnumber",
+                "fpriceunitid.fnumber", "fstockunitid.fnumber",
+                "fremaininstockunitid.fnumber", "fcarryunitid.fnumber",
+            )
+            for path in (
+                "Model.SubHeadEntity.FBaseUnitId.FNumber",
+                "Model.SubHeadEntity1.FStoreUnitID.FNumber",
+                "Model.FPOOrderEntry[].FPriceUnitId.FNumber",
+                "Model.FPOOrderEntry[].FStockUnitID.FNumber",
+                "Model.FInStockEntry[].FPriceUnitID.FNumber",
+                "Model.FInStockEntry[].FRemainInStockUnitId.FNumber",
+                "Model.FPURMRBENTRY[].FPRICEUNITID.FNumber",
+                "Model.FPURMRBENTRY[].FBASEUNITID.FNumber",
+                "Model.FPURMRBENTRY[].FCarryUnitId.FNumber",
+                "Model.FEntity[].FBaseUnitId.FNumber",
+            ):
+                _set_target(path, unit_expr)
+            # Keep the legacy direct mUn rule aligned with other adapters.
+            for meta in target_fields(
+                result.target_system,
+                effective_target_type(result.target_type, result.target_options),
+            ):
+                if result.target_type == "material" and meta.path.casefold() == "model.fbaseunitid.fnumber":
+                    continue
+                if meta.path.casefold().endswith(unit_suffixes):
+                    _set_target(meta.path, unit_expr)
     constants = {
         "Model.FOwnerTypeIdHead": owner_type,
         "Model.FEntity[].FOwnerTypeId": owner_type,

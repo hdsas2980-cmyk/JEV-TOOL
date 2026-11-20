@@ -48,6 +48,13 @@ DETAIL_ENTITIES = {
     "stock_count": "FBillEntry",
     "production_return": "FEntity",
 }
+SINGLE_UNIT_DOCUMENTS = {
+    "purchase_order",
+    "purchase_in_stock",
+    "purchase_return",
+    "other_out_stock",
+    "production_return",
+}
 
 
 def unique_lookup(rows, name_key="FName", code_key="FNumber"):
@@ -132,6 +139,11 @@ def yp_review_drafts(
             entities.append(SourceEntity("table", "dbo", detail, detail, detail_key))
             # LEFT retains incomplete headers; validators must reject empty lines.
             joins.append(SourceJoin(table, "RecordID", "LEFT", detail, "RecordID"))
+        if kind in SINGLE_UNIT_DOCUMENTS:
+            require("WMM", "mID")
+            require("WMM", "UnitID")
+            entities.append(SourceEntity("table", "dbo", "WMM", "materials", "RecordID"))
+            joins.append(SourceJoin(detail, "mID", "LEFT", "materials", "mID"))
         if kind == "material":
             for key in ("mgID", "mgCode"):
                 require("WMMG", key)
@@ -191,9 +203,10 @@ def yp_review_drafts(
                 field("Model.FName", "mName")
                 field("Model.FSpecification", "mSpec")
                 field("Model.FMaterialGroup.FNumber", "mgCode", "groups")
-                add("Model.SubHeadEntity.FBaseUnitId.FNumber", ExpressionNode("field", "WMM.mUn"))
+                require("WMM", "UnitID")
+                add("Model.SubHeadEntity.FBaseUnitId.FNumber", ExpressionNode("field", "WMM.UnitID"))
                 issues.append(
-                    "物料属性/存货类别按目标目录枚举核对；库存单位直接使用 NX mUn，不做名称条件取值。"
+                    "物料属性/存货类别按目标目录枚举核对；单位统一使用 WMM.UnitID 目标编码。"
                 )
         else:
             field("Model.FBillNo", business_key)
@@ -201,8 +214,10 @@ def yp_review_drafts(
             entity = DETAIL_ENTITIES[kind]
             base = f"Model.{entity}[]."
             field(base + "FMaterialId.FNumber", "mID", detail)
-            require(detail, "mUn")
-            add(base + "FUnitId.FNumber", ExpressionNode("field", f"{detail}.mUn"))
+            unit_source = "materials.UnitID" if kind in SINGLE_UNIT_DOCUMENTS else f"{detail}.mUn"
+            if kind not in SINGLE_UNIT_DOCUMENTS:
+                require(detail, "mUn")
+            add(base + "FUnitId.FNumber", ExpressionNode("field", unit_source))
             qty_target, qty_source = {
                 "purchase_order": ("FQty", "Qty"),
                 "purchase_in_stock": ("FRealQty", "iQty"),

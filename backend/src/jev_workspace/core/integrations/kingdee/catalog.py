@@ -193,7 +193,7 @@ _CATALOG: dict[str, tuple[TargetField, ...]] = {
         TargetField('Model.FEntity[].FOwnerId.FNumber', '货主', 'text', 'detail', True),
         TargetField('Model.FEntity[].FKeeperTypeId', '保管者类型', 'text', 'detail', False),
         TargetField('Model.FEntity[].FKeeperId.FNumber', '保管者', 'text', 'detail', True),
-        TargetField('Model.FEntity[].FBaseUnitId.FNumber', '基本单位', 'text', 'detail', True),
+        TargetField('Model.FEntity[].FBaseUnitId.FNumber', '基本单位', 'text', 'detail', False),
     ),
     'sales_order': (
         TargetField('Model.FBillNo', '单据编号', 'text', 'header', True),
@@ -325,7 +325,7 @@ _YP_CATALOG: dict[str, tuple[TargetField, ...]] = {
         TargetField('Model.FPURMRBENTRY[].FUnitID.FNumber', '库存单位', 'text', 'detail', True),
         TargetField('Model.FPURMRBENTRY[].FBASEUNITID.FNumber', '基本单位', 'text', 'detail', False),
         TargetField('Model.FPURMRBENTRY[].FPrice', '单价', 'decimal', 'detail', False),
-        TargetField('Model.FPURMRBENTRY[].FCarryUnitId.FNumber', '采购单位', 'text', 'detail', True),
+        TargetField('Model.FPURMRBENTRY[].FCarryUnitId.FNumber', '采购单位', 'text', 'detail', False),
     ),
     'transfer': (
         TargetField('Model.FBillNo', '单据编号', 'text', 'header', True),

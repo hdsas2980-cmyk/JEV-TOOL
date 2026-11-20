@@ -50,6 +50,7 @@ $Work = Join-Path $Backend "build\release-$Stamp"
 if ((Test-Path -LiteralPath $Release) -or (Test-Path -LiteralPath $Work)) { throw "输出目录已存在，拒绝覆盖。" }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw "找不到Jev-workspace独立Python环境，请先安装 backend[build,dev]。" }
 if (-not (Test-Path -LiteralPath $SourceDatabase -PathType Leaf)) { throw "缺少明确选择的既有任务数据库。" }
+$SourceDatabase = (Resolve-Path -LiteralPath $SourceDatabase).Path
 if (-not $SourceAttendanceDatabase) {
     $AttendanceCandidate = Join-Path (Split-Path $SourceDatabase -Parent) "attendance.sqlite3"
     if (Test-Path -LiteralPath $AttendanceCandidate -PathType Leaf) {
@@ -58,6 +59,9 @@ if (-not $SourceAttendanceDatabase) {
 }
 if ($SourceAttendanceDatabase -and -not (Test-Path -LiteralPath $SourceAttendanceDatabase -PathType Leaf)) {
     throw "指定的考勤缓存数据库不存在。"
+}
+if ($SourceAttendanceDatabase) {
+    $SourceAttendanceDatabase = (Resolve-Path -LiteralPath $SourceAttendanceDatabase).Path
 }
 Push-Location $Backend
 try {
@@ -117,6 +121,10 @@ try {
     & $Python (Join-Path $Project "scripts\backfill_material_category_contract.py") `
         --database (Join-Path $Bundle "sqlite.db") --apply --backup $MaterialCategoryBackup
     if ($LASTEXITCODE -ne 0) { throw "存货类别枚举变量回填失败。" }
+    $SingleUnitBackup = Join-Path $Work "pre-single-unit-backfill.sqlite.db"
+    & $Python (Join-Path $Project "scripts\backfill_single_unit_contract.py") `
+        --database (Join-Path $Bundle "sqlite.db") --apply --backup $SingleUnitBackup
+    if ($LASTEXITCODE -ne 0) { throw "单单位业务契约回填失败。" }
     if ((Get-Content -LiteralPath $Config -ErrorAction Stop) -match '^JEV_ADMIN_PASSWORD_HASH=') {
         throw "候选包配置意外携带管理员密码哈希，拒绝继续打包。"
     }
