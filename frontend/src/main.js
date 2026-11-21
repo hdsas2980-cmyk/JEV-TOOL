@@ -1,7 +1,7 @@
 import {apiDocs, apiExample, apiEntries, apiAudience, apiCredential, executeTokenExample, integrationTriggerFields, integrationCommandFields} from './api-docs.js';
 import './auth-dialog.js';
 import { api, ApiError, login, logout, request } from './api.js';
-import { openTaskEditor, openNewTaskEditor, openTaskInspection } from './task-editor.js';
+import { openTaskEditor, openNewTaskEditor } from './task-editor.js';
 import { openConnectionEditor } from './connection-editor.js';
 import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
 import { confirmAction, notify } from './component-library.js';
@@ -36,7 +36,8 @@ const state = {
   attendanceJob: null,
   loadSequence: 0,
   apiExample: null,
-  settingsOpenGroup: 'system'
+  settingsOpenGroup: 'system',
+  integrationLogTask: ''
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -200,11 +201,16 @@ function renderSettings() {
 }
 function renderSystem() {
   if (state.context === 'settings') return renderSettings();
-  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/workspace/login</code></dd></div><div><dt>凭据</dt><dd>管理员密码</dd></div><div><dt>会话</dt><dd>HttpOnly Cookie + CSRF</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>NX 服务间鉴权</h2><span class="tag tag-muted">机器身份</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/tokens</code></dd></div><div><dt>启动凭据</dt><dd>JEV-API-KEY</dd></div><div><dt>调用令牌</dt><dd>短期 Token</dd></div></dl><p class="panel-copy security-note">本机自动登录仅对回环地址生效。</p></article></div>`);
+  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/workspace/login</code></dd></div><div><dt>凭据</dt><dd>管理员密码</dd></div><div><dt>会话</dt><dd>HttpOnly Cookie + CSRF</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>NX 服务间鉴权</h2><span class="tag tag-muted">机器身份</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/tokens</code></dd></div><div><dt>启动凭据</dt><dd>JEV-API-KEY</dd></div><div><dt>调用令牌</dt><dd>短期 Token</dd></div></dl><p class="panel-copy security-note">开发候选包启用 <code>JEV_DEV_AUTO_LOGIN=true</code> 时，仅从 127.0.0.1 / localhost 访问免口令；使用局域网 IP 或生产配置仍需管理员口令。</p></article></div>`);
   return renderApiDocs('system');
 }
 function renderLogTable(data, module) {
-  const items = Array.isArray(data?.items) ? data.items : [];
+  let items = Array.isArray(data?.items) ? data.items : [];
+  if (module === 'integration' && state.integrationLogTask) {
+    items = items.filter((item) => item.config_id === state.integrationLogTask
+      || item.task_id === state.integrationLogTask
+      || item.source_system === `nx-task:${state.integrationLogTask}`);
+  }
   if (!items.length) return renderEmpty('暂无日志', '暂无日志记录。');
   const rows = items.map((item) => {
     const timestamp = item.timestamp || item.updated_at || item.finished_at || item.created_at || item.started_at;
@@ -297,7 +303,7 @@ function taskTarget(task) { const value = task?.target_type || task?.target?.typ
 function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
 function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
-  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="inspect" data-task-id="${escapeHtml(id)}" title="核查任务（只读）" aria-label="核查任务（只读）">${icon('search',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderSourceList(data, connectionKind = 'source') {
   const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
@@ -317,7 +323,7 @@ function renderIntegration() {
   if (state.context === 'overview') return renderApiDocs('integration');
   if (state.context === 'sources') return pageFrame('来源链接', '来源连接与数据目录', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
   if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据由独立管理面维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  if (state.context === 'logs') return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文', renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'logs') { const suffix = state.integrationLogTask ? ` · ${escapeHtml(state.integrationLogTask)}` : ''; return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文' + suffix, renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>' + (state.integrationLogTask ? '<button type="button" class="button secondary" data-action="clear-log-filter">查看全部日志</button>' : '')); }
   return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="count-badge">' + items.length + '</span></div><span class="toolbar-note">保存后版本自动递增</span></div>' + renderTaskTable(items) + '</section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
 }
 function renderContent() {
@@ -425,7 +431,7 @@ async function handleTaskOperation(button){
   const action=button.dataset.taskAction,id=button.dataset.taskId;
   if(!id)return;
   if(action==='edit')return openTaskEditor(id,()=>loadModule()).catch(error=>toast(error.message,'error'));
-  if(action==='inspect')return openTaskInspection(id,()=>loadModule()).catch(error=>toast(error.message,'error'));
+  if(action==='logs'){state.integrationLogTask=id;state.context='logs';setActiveModule('integration');renderContent();return loadModule();}
   if(action==='enable'||action==='disable'){
     const enabling=action==='enable';
     const confirmed=await confirmAction({
@@ -445,6 +451,7 @@ async function handleAction(action, source = null) {
   if (action === 'login') return openLogin();
   if (action === 'logout') { try { await logout(); state.session = {authenticated:false}; state.data = null; renderSidebar();  renderContent(); toast('已退出管理面', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
   if (action === 'refresh') return refresh();
+  if (action === 'clear-log-filter') { state.integrationLogTask=''; return loadModule(); }
   if (action === 'new-task') return openNewTaskEditor(() => loadModule());
   if (action === 'sync-people') return runAttendanceSync('people');
   if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }

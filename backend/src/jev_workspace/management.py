@@ -592,7 +592,7 @@ def _integration_logs(store, limit: int) -> list[dict]:
             (limit,),
         ).fetchall()
         outbox_rows = store._connection.execute(
-            "SELECT outbox_id, source_document_id, source_document_no, document_type, status, "
+            "SELECT outbox_id, source_system, source_document_id, source_document_no, document_type, status, "
             "kingdee_save_status, kingdee_submit_status, error_code, created_at, updated_at, finished_at "
             "FROM kingdee_outbox ORDER BY created_at DESC LIMIT ?",
             (limit,),
@@ -630,6 +630,8 @@ def _integration_logs(store, limit: int) -> list[dict]:
                 "action": "集成投递",
                 "run_id": row["outbox_id"],
                 "config_id": row["document_type"],
+                "task_id": str(row["source_system"] or "").removeprefix("nx-task:"),
+                "source_system": row["source_system"],
                 "status": row["status"],
                 "source_document_id": row["source_document_id"],
                 "source_document_no": row["source_document_no"],

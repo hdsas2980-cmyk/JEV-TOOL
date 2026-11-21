@@ -95,6 +95,28 @@ try {
     Remove-Item -LiteralPath $Config -Force -ErrorAction SilentlyContinue
     $ConfigTemplate = if ($UseDevAutoLogin) { "jev.env.development.example" } else { "jev.env.production.example" }
     Copy-Item -LiteralPath (Join-Path $Backend $ConfigTemplate) -Destination $Config
+    # Preserve the operator's existing NX machine key when rebuilding a local
+    # candidate. Never silently rotate JEV_API_KEY between test packages.
+    $SourceRuntimeConfig = Join-Path (Split-Path $SourceDatabase -Parent) "jev.env"
+    $ExistingApiKey = ""
+    if (Test-Path -LiteralPath $SourceRuntimeConfig -PathType Leaf) {
+        foreach ($Line in (Get-Content -LiteralPath $SourceRuntimeConfig -ErrorAction Stop)) {
+            if ($Line -match '^\s*JEV_API_KEY\s*=\s*(.*)$') {
+                $ExistingApiKey = $Matches[1].Trim().Trim('"').Trim("'")
+                break
+            }
+        }
+    }
+    if (-not $ExistingApiKey) {
+        throw "来源候选包 jev.env 未提供既有 JEV_API_KEY；请先手动导入或更新该 Key，避免测试凭据漂移。"
+    }
+    $ConfigLines = @(Get-Content -LiteralPath $Config -ErrorAction Stop | Where-Object { $_ -notmatch '^\s*JEV_API_KEY\s*=' })
+    $ConfigLines += "JEV_API_KEY=$ExistingApiKey"
+    if ($UseDevAutoLogin) {
+        $ConfigLines = @($ConfigLines | Where-Object { $_ -notmatch '^\s*JEV_DEV_AUTO_LOGIN\s*=' })
+        $ConfigLines += "JEV_DEV_AUTO_LOGIN=true"
+    }
+    Set-Content -LiteralPath $Config -Value $ConfigLines -Encoding utf8
     if ($UseDevAutoLogin) {
         Write-Warning "正在生成development本机免登录候选；如需生产认证介质，请显式使用-ProductionAuth。"
     }
@@ -142,8 +164,15 @@ try {
             }
         }
     }
-    if ((Get-Content -LiteralPath $Config -ErrorAction Stop) -match '^JEV_API_KEY=') {
-        throw "候选包配置意外携带长期接口密钥，拒绝继续打包。"
+    $ConfigApiKey = ""
+    foreach ($Line in (Get-Content -LiteralPath $Config -ErrorAction Stop)) {
+        if ($Line -match '^\s*JEV_API_KEY\s*=\s*(.*)$') {
+            $ConfigApiKey = $Matches[1].Trim().Trim('"').Trim("'")
+            break
+        }
+    }
+    if (-not $ConfigApiKey -or $ConfigApiKey -ne $ExistingApiKey) {
+        throw "候选包 JEV_API_KEY 未按来源候选包原值保留，拒绝继续打包。"
     }
     & (Join-Path $Bundle "jev-workspace.exe") --help
     if ($LASTEXITCODE -ne 0) { throw "独立EXE命令入口检查失败。" }
@@ -190,7 +219,7 @@ try {
         yp_new_data_tasks_activated=[bool]$ActivateVerifiedYPTasks;
         backend_tests="isolated_api_regression_passed"; real_target_write_test=$RealTargetWriteTest;
         distribution_scope="local_upgrade_snapshot_not_public";
-        credential_note="SQLite retains existing encrypted connection configuration; env contains no admin password or API key. Different Windows user or machine may require re-entry.";
+        credential_note="SQLite retains existing encrypted connection configuration; jev.env preserves the inherited JEV_API_KEY and contains no admin password. Different Windows user or machine may require re-entry.";
         requires="verify inherited connections, business confirmation, visual and NX-to-Kingdee acceptance"
     } | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $Bundle "DELIVERY-STATE.json") -Value $Marker -Encoding utf8
