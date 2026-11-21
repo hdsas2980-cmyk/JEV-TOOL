@@ -1,8 +1,9 @@
-"""Safe upgrade for the YP non-base unit conversion task.
+"""Safe upgrade for the YP unit conversion task.
 
-The unit-group task owns creation of each base unit.  The standalone unit task
-therefore joins UNITGROUP for the authoritative base-unit code, excludes that
-base row, and supplies the complete BD_UNIT conversion subentity.
+The current YP schema carries the complete unit contract on ``UNITTABLE``.
+``UNITGROUP`` is a separate master-data task and must not be joined into the
+unit task: doing so loses rows and makes the old ``UnitID <> groups.UnitID``
+filter incorrect for rows whose ``UnitID2`` already identifies the base unit.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ UNIT_TASK_ID = "yp-review-20261031-unit"
 UNIT_TASK_SETTING = "integration-config:" + UNIT_TASK_ID
 UNIT_GROUP_TASK_ID = "yp-review-20261031-unit_group"
 UNIT_GROUP_TASK_SETTING = "integration-config:" + UNIT_GROUP_TASK_ID
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 UNIT_GROUP_PRECISION_CONTRACT_VERSION = 1
 
 
@@ -156,51 +157,24 @@ def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("unit task root source is not UNITTABLE")
     root = str(root_entity.get("alias") or root_entity.get("name") or "")
 
-    groups = next(
-        (
-            item
-            for item in entities
-            if str(item.get("alias") or item.get("name") or "").casefold() == "groups"
-        ),
-        None,
-    )
-    if groups is None:
-        groups = {
-            "kind": "table",
-            "schema": str(root_entity.get("schema") or "dbo"),
-            "name": "UNITGROUP",
-            "alias": "groups",
-            "key": "RecordID",
-            "version_column": "",
-        }
-        entities.append(groups)
-    elif str(groups.get("name") or "").casefold() != "unitgroup":
-        raise ValueError("source alias groups is already bound to another entity")
+    # The unit task is intentionally one-table.  Remove the historical
+    # UNITGROUP entity, all joins, and the invalid UnitID<>groups.UnitID guard.
+    # Keep only filters that do not reference the retired groups alias.
+    candidate["source_entities"] = [root_entity]
+    candidate["joins"] = []
 
-    join = {
-        "left_entity": root,
-        "left_field": "UnitGroupID",
-        "join_type": "INNER",
-        "right_entity": "groups",
-        "right_field": "uGroupID",
-    }
-    joins = candidate.setdefault("joins", [])
-    if join not in joins:
-        conflicting = [
-            item
-            for item in joins
-            if str(item.get("right_entity") or "").casefold() == "groups"
-        ]
-        if conflicting:
-            raise ValueError("unit task already has a conflicting UNITGROUP join")
-        joins.append(join)
+    def references_groups(node: Any) -> bool:
+        if isinstance(node, dict):
+            if node.get("kind") == "field" and str(node.get("value") or "").casefold().startswith("groups."):
+                return True
+            return any(references_groups(item) for item in node.values())
+        if isinstance(node, list):
+            return any(references_groups(item) for item in node)
+        return False
 
-    non_base_filter = _comparison(
-        "ne", _field(f"{root}.UnitID"), _field("groups.UnitID")
-    )
-    filters = candidate.setdefault("filters", [])
-    if non_base_filter not in filters:
-        filters.append(non_base_filter)
+    candidate["filters"] = [
+        item for item in candidate.get("filters", []) if not references_groups(item)
+    ]
 
     mappings = candidate.setdefault("mappings", [])
     required_mappings = (
@@ -218,7 +192,7 @@ def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
         ),
         _mapping(
             "Model.SubHeadEntity.FDestUnitId.FNumber",
-            _field("groups.UnitID"),
+            _field(f"{root}.UnitID2"),
             "text",
             required=True,
         ),
@@ -236,7 +210,7 @@ def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
         ),
         _mapping(
             "Model.FPrecision",
-            _field("groups.UnitAcc"),
+            _field(f"{root}.UnitAcc"),
             "integer",
             required=False,
         ),
@@ -259,16 +233,19 @@ def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
     options.pop("target_metadata_review", None)
     options["unit_conversion_contract"] = {
         "version": CONTRACT_VERSION,
-        "source_join": f"{root}.UnitGroupID=groups.uGroupID",
-        "base_unit_filter": f"{root}.UnitID<>groups.UnitID",
+        "source_table": root,
+        "base_unit_source_field": f"{root}.UnitID2",
+        "precision_source_field": f"{root}.UnitAcc",
         "convert_type_values": {"固定": "0", "浮动": "1"},
         "unknown_convert_type": "fail_closed",
         "target_metadata_refresh_required": True,
         "target_written": False,
     }
     note = (
-        "2026-11-20：补齐非基准计量单位换算契约；基准单位由计量组创建，"
-        "未知换算类型失败关闭，真实金蝶写入仍未执行。"
+        "2026-11-21：按已补齐的 YP UNITTABLE 字段修正单位任务；"
+        "目标基准单位取 UnitID2、精度取 UnitAcc，不再联接 UNITGROUP，"
+        "移除错误的 UnitID<>groups.UnitID 过滤；未知换算类型失败关闭，"
+        "真实金蝶写入仍未执行。"
     )
     remarks = [line for line in str(candidate.get("remark") or "").splitlines() if line]
     if note not in remarks:

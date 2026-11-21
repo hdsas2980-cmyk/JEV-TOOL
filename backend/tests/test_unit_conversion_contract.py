@@ -40,9 +40,16 @@ def unit_task() -> dict:
             {
                 "kind": "table", "schema": "dbo", "name": "UNITTABLE",
                 "alias": "", "key": "RecordID", "version_column": "LastEditTime",
-            }
+            },
+            {
+                "kind": "table", "schema": "dbo", "name": "UNITGROUP",
+                "alias": "groups", "key": "RecordID", "version_column": "",
+            },
         ],
-        "joins": [],
+        "joins": [{
+            "left_entity": "UNITTABLE", "left_field": "UnitGroupID",
+            "join_type": "INNER", "right_entity": "groups", "right_field": "uGroupID",
+        }],
         "filters": [
             {
                 "kind": "comparison", "value": "eq",
@@ -50,7 +57,14 @@ def unit_task() -> dict:
                     {"kind": "field", "value": "UNITTABLE.RTID"},
                     {"kind": "constant", "value": 256},
                 ],
-            }
+            },
+            {
+                "kind": "comparison", "value": "ne",
+                "args": [
+                    {"kind": "field", "value": "UNITTABLE.UnitID"},
+                    {"kind": "field", "value": "groups.UnitID"},
+                ],
+            },
         ],
         "mappings": [
             {
@@ -143,31 +157,20 @@ def unit_group_task() -> dict:
     }
 
 
-def test_upgrade_adds_join_filter_and_complete_conversion_contract_idempotently():
+def test_upgrade_uses_single_unittable_and_complete_conversion_contract_idempotently():
     upgraded = upgrade_unit_task_config(unit_task())
     assert upgraded["version"] == 10
     assert upgraded["enabled"] is False and upgraded["status"] == "saved"
-    assert upgraded["source_entities"][1] == {
-        "kind": "table", "schema": "dbo", "name": "UNITGROUP",
-        "alias": "groups", "key": "RecordID", "version_column": "",
-    }
-    assert upgraded["joins"][-1] == {
-        "left_entity": "UNITTABLE", "left_field": "UnitGroupID",
-        "join_type": "INNER", "right_entity": "groups", "right_field": "uGroupID",
-    }
-    assert {
-        "kind": "comparison", "value": "ne",
-        "args": [
-            {"kind": "field", "value": "UNITTABLE.UnitID"},
-            {"kind": "field", "value": "groups.UnitID"},
-        ],
-    } in upgraded["filters"]
+    assert len(upgraded["source_entities"]) == 1
+    assert upgraded["source_entities"][0]["name"] == "UNITTABLE"
+    assert upgraded["joins"] == []
+    assert not any("groups." in json.dumps(item) for item in upgraded["filters"])
     mappings = {item["target"]: item for item in upgraded["mappings"]}
     assert mappings["Model.SubHeadEntity.FCurrentUnitId.FNumber"]["expression"] == {
         "kind": "field", "value": "UNITTABLE.UnitID"
     }
     assert mappings["Model.SubHeadEntity.FDestUnitId.FNumber"]["expression"] == {
-        "kind": "field", "value": "groups.UnitID"
+        "kind": "field", "value": "UNITTABLE.UnitID2"
     }
     assert mappings["Model.SubHeadEntity.FConvertDenominator"]["expression"] == {
         "kind": "field", "value": "UNITTABLE.convertD"
@@ -176,12 +179,22 @@ def test_upgrade_adds_join_filter_and_complete_conversion_contract_idempotently(
         "kind": "field", "value": "UNITTABLE.convertN"
     }
     assert mappings["Model.FPrecision"]["expression"] == {
-        "kind": "field", "value": "groups.UnitAcc"
+        "kind": "field", "value": "UNITTABLE.UnitAcc"
     }
     assert mappings["Model.FIsBaseUnit"]["expression"] == {
         "kind": "constant", "value": False
     }
     assert "target_metadata_review" not in upgraded["target_options"]
+    assert upgraded["target_options"]["unit_conversion_contract"] == {
+        "version": 2,
+        "source_table": "UNITTABLE",
+        "base_unit_source_field": "UNITTABLE.UnitID2",
+        "precision_source_field": "UNITTABLE.UnitAcc",
+        "convert_type_values": {"固定": "0", "浮动": "1"},
+        "unknown_convert_type": "fail_closed",
+        "target_metadata_refresh_required": True,
+        "target_written": False,
+    }
     assert upgrade_unit_task_config(upgraded) == upgraded
 
 

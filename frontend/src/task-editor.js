@@ -526,7 +526,6 @@ async function loadEditor(id,callback,startStep='basic',readOnlyOnly=false){
   }catch(error){draft=null;dialog.close();throw error;}
 }
 export const openTaskEditor=(id,callback)=>loadEditor(id,callback,'basic',false);
-export const openTaskInspection=(id,callback)=>loadEditor(id,callback,'readonly',true);
 export const openNewTaskEditor=callback=>loadEditor(null,callback,'basic',false);
 
 

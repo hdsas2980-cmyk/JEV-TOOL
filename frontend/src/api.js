@@ -102,7 +102,6 @@ export const api = {
     validate: (config) => request('/v1/integration/tasks/validate', {method: 'POST', body: JSON.stringify(config)}),
     save: (id, config) => request(`/v1/integration/tasks/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify(config)}),
     preview: (id, payload) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/preview`, {method: 'POST', body: JSON.stringify(payload)}),
-    inspection: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/inspection`),
     runInspection: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/inspection`, {method: 'POST', body: JSON.stringify({confirm_readonly: true})}),
     reconciliation: (id, payload) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/reconciliation`, {method: 'POST', body: JSON.stringify(payload)}),
     readonlyRuns: (id, limit = 50) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/readonly-runs?limit=${encodeURIComponent(limit)}`),

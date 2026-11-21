@@ -4,10 +4,14 @@
 
 | 来源表 | 字段 | 业务含义 | 备注 |
 |---|---|---|---|
-| `UNITGROUP` | `uGroupID` | 计量组 ID | 来源主键；不是金蝶内码 |
-| `UNITGROUP` | `kdCode` | 金蝶内码 | 只有已有/已回写记录才可能有值 |
 | `UNITTABLE` | `UnitGroupID` | 计量组 ID | 关联 `UNITGROUP.uGroupID`；不是金蝶内码 |
-| `UNITTABLE` | `kdCode` | 金蝶内码 | 只有已有/已回写记录才可能有值 |
+| `UNITTABLE` | `UnitID` | 当前单位编码 | 直接作为单位任务当前单位和目标单位编码 |
+| `UNITTABLE` | `UnitID2` | 目标基准单位编码 | 直接作为 `FDestUnitId.FNumber`，不再通过 `UNITGROUP` 推导 |
+| `UNITTABLE` | `UnitAcc` | 单位精度 | 直接作为 `Model.FPrecision` |
+| `UNITTABLE` | `convertD` / `convertN` | 换算分母 / 分子 | 直接回填单位换算子实体 |
+| `UNITTABLE` | `ConverType` | 换算类型 | `固定=0`、`浮动=1`，未知值失败关闭 |
+
+`UNITGROUP` 仍由独立的计量组任务维护，但不属于当前单位任务的来源查询；单位任务只读取 `UNITTABLE`。因此不再添加 `UNITTABLE.UnitID<>UNITGROUP.UnitID` 条件，该条件会错误排除基准单位行。
 
 当前来源任务筛选仍应由表达式完成，已确认的单位任务条件是：
 
@@ -28,6 +32,6 @@ UNITTABLE.ReportStatus = 1
 - 计量单位：`FormId=BD_UNIT`
 - 仓库：`FormId=BD_STOCK`
 
-## 阻断
+## 当前状态
 
-单位任务当前仍停用，且旧任务快照存在 `UNITTABLE.UnitBaseName` 旧字段；实际来源字段已经是 `UNITTABLE.UnitName`。已明确目标字段语义后，后续只需在真实保存接口报文中按接口字段要求绑定 `FNumber` 或 `FID`；本轮仍不自动启用单位任务，因为旧字段快照尚未修正且尚未完成真实 Save 回执验证。
+单位任务的来源字段已按当前 YP 表修正为单表 `UNITTABLE`，目标基准单位直接取 `UnitID2`，精度直接取 `UnitAcc`。任务仍需通过真实 Save/Submit/Audit 逐项测试；历史导入数据不作为新数据测试的正确性依据。
