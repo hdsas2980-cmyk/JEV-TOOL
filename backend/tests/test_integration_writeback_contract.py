@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from jev_workspace.core.api.integration_trigger import _external_writeback_payload
 from jev_workspace.core.integrations.configuration import (
     ExpressionNode,
@@ -11,7 +13,7 @@ from jev_workspace.core.integrations.configuration import (
 from jev_workspace.core.integrations.kingdee.client import KingdeeOperationResult
 from jev_workspace.core.kingdee.storage import KingdeeStore
 from jev_workspace.core.persistence import utc_now
-from jev_workspace.core.services.kingdee import KingdeeService
+from jev_workspace.core.services.kingdee import KingdeeRequestError, KingdeeService
 
 
 def outbox_values(**changes):
@@ -59,7 +61,10 @@ def test_task_record_history_uses_original_nx_record_id_not_stable_source_key():
     store = KingdeeStore(":memory:")
     try:
         store.create(outbox_values())
-        assert store.task_record_history("unit-group", "4571")[0]["source_document_id"] == "UG001"
+        assert (
+            store.task_record_history("unit-group", "4571")[0]["source_document_id"]
+            == "UG001"
+        )
         assert store.task_record_history("unit-group", "UG001") == []
     finally:
         store.close()
@@ -76,6 +81,54 @@ def test_legacy_history_falls_back_to_source_document_id_until_backfilled():
         assert bound["source_record_id"] == "4571"
         assert store.task_record_history("unit-group", "4571")
         assert store.task_record_history("unit-group", "UG001") == []
+    finally:
+        store.close()
+
+
+def test_only_stale_request_without_document_claim_can_be_reclaimed():
+    store = KingdeeStore(":memory:")
+    try:
+        store.claim_trigger("request:stale", "request-hash")
+        store._connection.execute(
+            "UPDATE integration_trigger_claims SET created_at=? WHERE identity_key=?",
+            ("2026-01-01T00:00:00+00:00", "request:stale"),
+        )
+        store._connection.commit()
+        assert store.reclaim_abandoned_request_claim(
+            "request:stale",
+            "request-hash",
+            "document:missing",
+            created_before="2026-01-01T00:01:00+00:00",
+        )
+
+        store.claim_trigger("request:protected", "request-hash")
+        store.claim_trigger("document:reserved", "payload-hash")
+        store._connection.execute(
+            "UPDATE integration_trigger_claims SET created_at=? WHERE identity_key=?",
+            ("2026-01-01T00:00:00+00:00", "request:protected"),
+        )
+        store._connection.commit()
+        assert not store.reclaim_abandoned_request_claim(
+            "request:protected",
+            "request-hash",
+            "document:reserved",
+            created_before="2026-01-01T00:01:00+00:00",
+        )
+
+        store.claim_trigger("document:bound", "payload-hash")
+        store.bind_trigger_claim("document:bound", "outbox-1")
+        store.claim_trigger("request:bound", "request-hash")
+        store._connection.execute(
+            "UPDATE integration_trigger_claims SET created_at=? WHERE identity_key=?",
+            ("2026-01-01T00:00:00+00:00", "request:bound"),
+        )
+        store._connection.commit()
+        assert store.reclaim_abandoned_request_claim(
+            "request:bound",
+            "request-hash",
+            "document:bound",
+            created_before="2026-01-01T00:01:00+00:00",
+        )
     finally:
         store.close()
 
@@ -169,7 +222,9 @@ def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch
 
         @staticmethod
         def save(*, form_id, data):
-            return KingdeeOperationResult("save", True, "9001", "PO-UG001", {"ok": True})
+            return KingdeeOperationResult(
+                "save", True, "9001", "PO-UG001", {"ok": True}
+            )
 
         @staticmethod
         def submit(*, form_id, fid, bill_no=None):
@@ -201,5 +256,106 @@ def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch
         assert stored["source_document_id"] == "UG001"
         assert service.query_command_by_task_record(config.id, "4571") is not None
         assert service.query_command_by_task_record(config.id, "UG001") is None
+    finally:
+        service.close()
+
+
+def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
+    monkeypatch.setattr(
+        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
+    )
+    service = KingdeeService.in_memory()
+    config = IntegrationConfig(
+        id="task-retry-before-write",
+        name="写入前失败可重试",
+        target_system="kingdee",
+        target_type="unit_group",
+        source_id="source",
+        source_database="YP",
+        target_account="account",
+        target_profile_id="target",
+        source_entities=[
+            SourceEntity("table", "dbo", "UNITGROUP", "UNITGROUP", "uGroupID")
+        ],
+        mappings=[
+            FieldMapping(
+                "Model.FNumber",
+                ExpressionNode("constant", "UG-RETRY"),
+                "text",
+                True,
+                "header",
+            )
+        ],
+        target_actions=["Save"],
+        enabled=True,
+        status="enabled",
+        target_options={
+            "route_review": {"form_id": "BD_UNITGROUP"},
+            "trigger_selector": "record_id",
+        },
+    )
+    service.configurations.save(config.to_dict())
+
+    class Source:
+        @staticmethod
+        def resolve_integration_record(_config, *, record_id=None, business_no=None):
+            assert record_id == "5145" and business_no is None
+            return "UG-RETRY"
+
+        @staticmethod
+        def integration_trigger_guard(_config, record_key):
+            assert record_key == "UG-RETRY"
+            return {}
+
+        @staticmethod
+        def integration_trigger_identity(_config):
+            return {"database": "YP", "table": "UNITGROUP"}
+
+        @staticmethod
+        def integration_preview(_config, **kwargs):
+            return {
+                "status": "sample_validated",
+                "errors": [],
+                "has_more": False,
+                "documents": [{"data": {"Model": {"FNumber": "UG-RETRY"}}}],
+            }
+
+    class Targets:
+        @staticmethod
+        def dispatch_client(_config):
+            return SimpleNamespace(configured=True)
+
+        @staticmethod
+        def command_binding(_config):
+            return {
+                "profile_id": "target",
+                "system": "kingdee",
+                "base_url": "http://test.invalid/K3Cloud",
+                "account_id": "account",
+            }
+
+        @staticmethod
+        def ensure_new_record(*_args):
+            raise ValueError("target lookup failed before write")
+
+    service.sources = Source()
+    service.targets = Targets()
+    try:
+        for _attempt in range(2):
+            with pytest.raises(KingdeeRequestError) as error:
+                service.trigger_task(config.id, selector={"record_id": "5145"})
+            assert error.value.code == "target_preflight_blocked"
+        assert (
+            service.store._connection.execute(
+                "SELECT COUNT(*) FROM integration_trigger_claims"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            service.store._connection.execute(
+                "SELECT COUNT(*) FROM kingdee_outbox"
+            ).fetchone()[0]
+            == 0
+        )
     finally:
         service.close()

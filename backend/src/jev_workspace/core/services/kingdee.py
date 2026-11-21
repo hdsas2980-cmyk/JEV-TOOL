@@ -8,6 +8,7 @@ import sys
 import threading
 import uuid
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 from jev_workspace.core.deployment.environment import runtime_root
@@ -59,7 +60,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
         return KingdeeRequestError(
             "来源连接读取失败，未执行写入；请检查只读连接、网络、TDS 版本和驱动安装。",
             code="source_connection_failed",
-            details=common | {
+            details=common
+            | {
                 "step": "source",
                 "field": "source_id",
                 "action": "在任务第二步重新测试来源连接并读取字段目录。",
@@ -69,7 +71,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
         return KingdeeRequestError(
             "任务绑定的来源连接或数据库不一致，未执行写入。",
             code="source_binding_invalid",
-            details=common | {
+            details=common
+            | {
                 "step": "basic",
                 "field": "source_id",
                 "action": "在基本信息重新选择来源连接和数据库后保存并重新启用。",
@@ -84,7 +87,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
                     f"未找到来源记录；本次按触发字段 {lookup_field} 查询，"
                     f"记录稳定唯一键为 {canonical_key}。请确认传入值和字段配置，未执行写入。",
                     code=error.code,
-                    details=common | {
+                    details=common
+                    | {
                         "step": "source",
                         "field": "target_options/trigger_selector",
                         "configured_key": lookup_field,
@@ -101,7 +105,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
                 f"来源记录不唯一；触发字段 {lookup_field} 命中多条，"
                 f"记录稳定唯一键为 {canonical_key}，未执行写入。",
                 code=error.code,
-                details=common | {
+                details=common
+                | {
                     "step": "source",
                     "field": "target_options/trigger_selector",
                     "configured_key": lookup_field,
@@ -115,7 +120,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
             return KingdeeRequestError(
                 "来源记录的主键为空，无法形成稳定单据标识，未执行写入。",
                 code="source_record_key_empty",
-                details=common | {
+                details=common
+                | {
                     "step": "source",
                     "field": "source_entities/0/key",
                     "action": "为来源主表选择非空唯一键后保存并重新启用。",
@@ -124,20 +130,29 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
         return KingdeeRequestError(
             "来源记录定位失败，未执行写入；请核对触发参数和任务来源表主键。",
             code="source_selector_invalid",
-            details=common | {
+            details=common
+            | {
                 "step": "source",
                 "field": "source_entities/0/key",
                 "action": "核对触发参数，并在任务第二步重新确认唯一键。",
             },
         )
-    if any(token in message for token in (
-        "来源实体不存在", "来源唯一键/版本字段不存在", "来源记录唯一键/变更检测字段不存在", "字段不存在",
-        "来源字段", "关联字段不在来源元数据中",
-    )):
+    if any(
+        token in message
+        for token in (
+            "来源实体不存在",
+            "来源唯一键/版本字段不存在",
+            "来源记录唯一键/变更检测字段不存在",
+            "字段不存在",
+            "来源字段",
+            "关联字段不在来源元数据中",
+        )
+    ):
         return KingdeeRequestError(
             "来源字段或唯一键已失效，无法组装完整单据，未执行写入。",
             code="source_field_invalid",
-            details=common | {
+            details=common
+            | {
                 "step": "source",
                 "field": "source_entities",
                 "action": "在任务第二步重新读取字段目录，并修正失效的记录唯一键、变更检测字段或关联字段。",
@@ -147,17 +162,21 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
         return KingdeeRequestError(
             "来源表关联配置无效，无法组装完整单据，未执行写入。",
             code="source_join_failed",
-            details=common | {
+            details=common
+            | {
                 "step": "source",
                 "field": "joins",
                 "action": "在任务第二步检查关联方向、字段类型和明细唯一键。",
             },
         )
-    if any(token in message for token in ("表达式", "目标 ", "类型不匹配", "必填值为空")):
+    if any(
+        token in message for token in ("表达式", "目标 ", "类型不匹配", "必填值为空")
+    ):
         return KingdeeRequestError(
             "筛选或字段映射计算失败，无法生成完整目标报文，未执行写入。",
             code="source_expression_failed",
-            details=common | {
+            details=common
+            | {
                 "step": "mapping",
                 "field": "mappings",
                 "action": "在任务第四步检查报错字段的表达式、类型和必填值。",
@@ -167,7 +186,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
         return KingdeeRequestError(
             "来源记录或明细超过完整性检查上限，未执行写入。",
             code="source_limit_exceeded",
-            details=common | {
+            details=common
+            | {
                 "step": "source",
                 "field": "source_entities",
                 "action": "检查来源唯一键、关联条件和单据明细数量，避免重复放大。",
@@ -176,7 +196,8 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
     return KingdeeRequestError(
         "来源单据组装失败，未执行写入；请在任务预览中按同一触发值查看具体配置问题。",
         code="source_document_incomplete",
-        details=common | {
+        details=common
+        | {
             "step": "preview",
             "field": "source_document",
             "action": "在任务第五步使用同一触发值读取预览，并按问题列表修正后重新启用。",
@@ -216,7 +237,10 @@ class KingdeeService:
     }
 
     def __init__(
-        self, store: KingdeeStore, *, client: KingdeeClient | None = None,
+        self,
+        store: KingdeeStore,
+        *,
+        client: KingdeeClient | None = None,
         workflow: KingdeeWorkflow | None = None,
     ) -> None:
         self.store = store
@@ -226,40 +250,67 @@ class KingdeeService:
         self.sources = SourceMappings(self)
         self.configurations = IntegrationConfigurations(self.store)
         self.targets = TargetProfiles(self.store)
-        self.preparations = IntegrationPreparations(self.store, self.sources, self.targets)
+        self.preparations = IntegrationPreparations(
+            self.store, self.sources, self.targets
+        )
         self.readonly_tasks = ReadonlyTasks(self)
         self.readonly_scheduler = ReadonlyScheduler(self.readonly_tasks)
 
-    def preview_configuration(self, config, *, record_key=None, after_key=None,
-                              document_limit=20, row_limit=2000, now=None) -> dict:
+    def preview_configuration(
+        self,
+        config,
+        *,
+        record_key=None,
+        after_key=None,
+        document_limit=20,
+        row_limit=2000,
+        now=None,
+    ) -> dict:
         """Journal preview outcomes separately from the target-write outbox."""
         from jev_workspace.core.kingdee.mapping import fingerprint
 
         snapshot = config.to_dict()
         summary = {
-            "run_id": "preview-" + uuid.uuid4().hex, "config_id": config.id,
-            "config_version": config.version, "config_hash": fingerprint(snapshot),
-            "mode": "preview_only", "status": "running", "started_at": utc_now(),
-            "finished_at": None, "target_written": False, "dispatch_allowed": False,
+            "run_id": "preview-" + uuid.uuid4().hex,
+            "config_id": config.id,
+            "config_version": config.version,
+            "config_hash": fingerprint(snapshot),
+            "mode": "preview_only",
+            "status": "running",
+            "started_at": utc_now(),
+            "finished_at": None,
+            "target_written": False,
+            "dispatch_allowed": False,
         }
         with PreviewLease(self.store, summary) as lease:
             result = self._preview_configuration_result(
-                config, record_key=record_key, after_key=after_key,
-                document_limit=document_limit, row_limit=row_limit, now=now,
+                config,
+                record_key=record_key,
+                after_key=after_key,
+                document_limit=document_limit,
+                row_limit=row_limit,
+                now=now,
             )
             outcome = {
                 "status": result["status"],
-                "source_count": result.get("source_count", 0), "matched_count": result.get("matched_count", 0),
-                "document_count": len(result["documents"]), "error_count": len(result.get("errors", [])),
+                "source_count": result.get("source_count", 0),
+                "matched_count": result.get("matched_count", 0),
+                "document_count": len(result["documents"]),
+                "error_count": len(result.get("errors", [])),
                 "source_document_count": result.get("source_document_count", 0),
-                "has_more": result.get("has_more", False), "read_count": result.get("read_count", 0),
+                "has_more": result.get("has_more", False),
+                "read_count": result.get("read_count", 0),
             }
             committed = lease.finish(outcome)
         summary = self.store.integration_run(summary["run_id"])
         if not committed:
             # Do not display a late successful payload after recovery has fenced this worker.
-            return {**summary, "documents": [], "has_more": False,
-                    "errors": ["预览运行已中断，迟到结果已丢弃，请重新预览。"]}
+            return {
+                **summary,
+                "documents": [],
+                "has_more": False,
+                "errors": ["预览运行已中断，迟到结果已丢弃，请重新预览。"],
+            }
         return {**result, **summary}
 
     def _preview_configuration_result(self, config, **options) -> dict:
@@ -267,16 +318,23 @@ class KingdeeService:
             from jev_workspace.core.integrations.business_parameters import (
                 apply_business_parameters,
             )
+
             config = apply_business_parameters(config)
             binding = self.targets.binding(config)
             result = self.sources.integration_preview(config, **options)
             result["target_binding"] = binding
             if binding["status"] == "unbound":
-                result.setdefault("warnings", []).append("未绑定目标连接；当前仅为离线目标结构预览。")
+                result.setdefault("warnings", []).append(
+                    "未绑定目标连接；当前仅为离线目标结构预览。"
+                )
         except ValueError as error:
             result = {"status": "failed", "documents": [], "errors": [str(error)]}
         except Exception:  # noqa: BLE001 - keep connection secrets out of persisted diagnostics
-            result = {"status": "failed", "documents": [], "errors": ["预览内部错误，请检查来源连接和本地运行环境。"]}
+            result = {
+                "status": "failed",
+                "documents": [],
+                "errors": ["预览内部错误，请检查来源连接和本地运行环境。"],
+            }
         return result
 
     @classmethod
@@ -289,14 +347,17 @@ class KingdeeService:
         store = KingdeeStore(path)
         settings = store.workflow_settings()
         workflow = (
-            KingdeeWorkflow(**settings) if settings is not None
+            KingdeeWorkflow(**settings)
+            if settings is not None
             else KingdeeWorkflow.from_environment()
         )
         return cls(store, workflow=workflow)
 
     def workflow(self) -> KingdeeWorkflow:
         settings = self.store.workflow_settings()
-        return KingdeeWorkflow(**settings) if settings is not None else self._workflow_seed
+        return (
+            KingdeeWorkflow(**settings) if settings is not None else self._workflow_seed
+        )
 
     def configure_workflow(self, purchase_order_mode: str) -> dict[str, str]:
         workflow = KingdeeWorkflow(purchase_order_mode)
@@ -309,19 +370,32 @@ class KingdeeService:
             raise RuntimeError("只读调度仍在结束当前查询，暂不关闭任务存储。")
         self.store.close()
 
-    def submit(self, request: dict[str, Any], *, client: KingdeeClient | None = None,
-               task_bound: bool = False) -> dict[str, Any]:
+    def submit(
+        self,
+        request: dict[str, Any],
+        *,
+        client: KingdeeClient | None = None,
+        task_bound: bool = False,
+    ) -> dict[str, Any]:
         with self._dispatch_lock:
             return self._submit(request, client=client, task_bound=task_bound)
 
-    def _submit(self, request: dict[str, Any], *, client: KingdeeClient | None = None,
-                task_bound: bool = False) -> dict[str, Any]:
+    def _submit(
+        self,
+        request: dict[str, Any],
+        *,
+        client: KingdeeClient | None = None,
+        task_bound: bool = False,
+    ) -> dict[str, Any]:
         policy = self.store.setting("integration-write-policy") or {}
         if policy.get("task_bound_only") and not task_bound:
-            raise KingdeeRequestError("当前部署仅允许任务绑定触发；旧版原始报文/手动入口不得绕过归档和状态门禁。")
+            raise KingdeeRequestError(
+                "当前部署仅允许任务绑定触发；旧版原始报文/手动入口不得绕过归档和状态门禁。"
+            )
         normalized = self._validate_request(request, allow_task=task_bound)
-        if (normalized["document_type"] == "material_group"
-                and normalized.get("workflow_target") in {"submit", "audit"}):
+        if normalized["document_type"] == "material_group" and normalized.get(
+            "workflow_target"
+        ) in {"submit", "audit"}:
             raise KingdeeRequestError(
                 "物料组使用 GroupSave 保存分组目录，不适用物料单据的提交/审核接口。",
                 code="group_lifecycle_not_applicable",
@@ -329,10 +403,17 @@ class KingdeeService:
         dedupe_key = _dedupe_key(normalized)
         existing = self.store.get_by_dedupe_key(dedupe_key)
         if existing:
-            if (existing["payload_sha256"] != self.store.payload_hash(normalized["data"])
-                or existing.get("push_options", {}) != normalized.get("push_options", {})
-                or existing.get("kingdee_source_fid") != normalized.get("source_kingdee_fid")):
-                raise KingdeeRequestError("同一来源单据版本对应不同报文，禁止覆盖；请核对来源版本及映射。")
+            if (
+                existing["payload_sha256"]
+                != self.store.payload_hash(normalized["data"])
+                or existing.get("push_options", {})
+                != normalized.get("push_options", {})
+                or existing.get("kingdee_source_fid")
+                != normalized.get("source_kingdee_fid")
+            ):
+                raise KingdeeRequestError(
+                    "同一来源单据版本对应不同报文，禁止覆盖；请核对来源版本及映射。"
+                )
             existing["deduplicated"] = True
             existing["message"] = "相同 NX 单据版本已受理，返回原投递任务。"
             return existing
@@ -355,7 +436,8 @@ class KingdeeService:
             "push_options_json": json_dumps(normalized.get("push_options") or {}),
             "payload_sha256": self.store.payload_hash(normalized["data"]),
             "status": "received",
-            "workflow_target": normalized.get("workflow_target") or self.workflow().target(
+            "workflow_target": normalized.get("workflow_target")
+            or self.workflow().target(
                 normalized["document_type"], normalized["form_id"]
             ),
             "attempt_count": 0,
@@ -379,8 +461,10 @@ class KingdeeService:
         }
         item = self.store.create(values)
         if task_bound and normalized.get("command_target_binding"):
-            self.store.put_setting("integration-command-target:" + outbox_id,
-                                   normalized["command_target_binding"])
+            self.store.put_setting(
+                "integration-command-target:" + outbox_id,
+                normalized["command_target_binding"],
+            )
         self.store.update(outbox_id, status="validated")
         self.store.update(outbox_id, status="mapped")
         self.store.update(outbox_id, status="queued")
@@ -396,24 +480,39 @@ class KingdeeService:
         )
         return item
 
-    def dispatch(self, outbox_id: str, *, client: KingdeeClient | None = None) -> dict[str, Any]:
+    def dispatch(
+        self, outbox_id: str, *, client: KingdeeClient | None = None
+    ) -> dict[str, Any]:
         with self._dispatch_lock:
             return self._dispatch(outbox_id, client=client)
 
-    def _dispatch(self, outbox_id: str, *, client: KingdeeClient | None = None) -> dict[str, Any]:
+    def _dispatch(
+        self, outbox_id: str, *, client: KingdeeClient | None = None
+    ) -> dict[str, Any]:
         item = self.store.get(outbox_id)
         if item is None:
             raise KingdeeRequestError("目标系统投递任务不存在。")
         policy = self.store.setting("integration-write-policy") or {}
-        if policy.get("task_bound_only") and not item.get("source_system", "").startswith("nx-task:"):
-            raise KingdeeRequestError("当前部署禁止旧版队列投递；请通过具备状态门禁的任务绑定入口。")
+        if policy.get("task_bound_only") and not item.get(
+            "source_system", ""
+        ).startswith("nx-task:"):
+            raise KingdeeRequestError(
+                "当前部署禁止旧版队列投递；请通过具备状态门禁的任务绑定入口。"
+            )
         if client is None and item.get("source_system", "").startswith("nx-task:"):
-            raise KingdeeRequestError("任务绑定命令禁止用全局连接手动重投；须核对任务账套和来源状态。")
+            raise KingdeeRequestError(
+                "任务绑定命令禁止用全局连接手动重投；须核对任务账套和来源状态。"
+            )
         client = client or self.client
         if item["status"] == "unknown":
-            return self._with_message(outbox_id, "目标系统请求结果不确定，请先在目标系统核实，禁止自动重投。")
+            return self._with_message(
+                outbox_id, "目标系统请求结果不确定，请先在目标系统核实，禁止自动重投。"
+            )
         if item.get("finished_at") and item["status"] in {
-            "saved", "submitted", "audited", "completed"
+            "saved",
+            "submitted",
+            "audited",
+            "completed",
         }:
             item["message"] = "目标系统单据已完成当前链路，未重复投递。"
             return item
@@ -429,7 +528,9 @@ class KingdeeService:
                 error_code="kingdee_not_configured",
                 error_message="目标系统 WebAPI 尚未配置，未执行真实写入。",
             )
-            return self._with_message(outbox_id, "目标系统未配置，任务继续保留在队列中。")
+            return self._with_message(
+                outbox_id, "目标系统未配置，任务继续保留在队列中。"
+            )
 
         attempt_count = int(item.get("attempt_count") or 0) + 1
         self.store.update(
@@ -451,7 +552,9 @@ class KingdeeService:
                     form_id=item.get("source_form_id") or "PUR_PurchaseOrder",
                     source_fid=item["kingdee_source_fid"],
                     target_form_id=item.get("target_form_id") or item["form_id"],
-                    target_bill_type_id=item["push_options"].get("target_bill_type_id", "RKD01_SYS"),
+                    target_bill_type_id=item["push_options"].get(
+                        "target_bill_type_id", "RKD01_SYS"
+                    ),
                     target_org_id=item["push_options"].get("target_org_id", 1),
                     is_draft_when_save_fail=True,
                 )
@@ -461,21 +564,26 @@ class KingdeeService:
                         "kingdee_push_missing_target",
                         "目标系统下推成功但未返回目标入库单 FID。",
                     )
-                item = self.store.update(
-                    outbox_id,
-                    status="sending",
-                    kingdee_fid=push_result.fid,
-                    kingdee_bill_no=push_result.bill_no,
-                    kingdee_push_status="success",
-                    response_json=responses,
-                    error_code=None,
-                    error_message=None,
-                ) or item
+                item = (
+                    self.store.update(
+                        outbox_id,
+                        status="sending",
+                        kingdee_fid=push_result.fid,
+                        kingdee_bill_no=push_result.bill_no,
+                        kingdee_push_status="success",
+                        response_json=responses,
+                        error_code=None,
+                        error_message=None,
+                    )
+                    or item
+                )
 
             if item.get("kingdee_save_status") != "success":
                 current_operation = "save"
                 target_data = deepcopy(item["data"])
-                if item["document_type"] == "purchase_in_stock" and item.get("kingdee_fid"):
+                if item["document_type"] == "purchase_in_stock" and item.get(
+                    "kingdee_fid"
+                ):
                     model = target_data.get("Model")
                     if not isinstance(model, dict):
                         raise KingdeeClientError(
@@ -486,21 +594,25 @@ class KingdeeService:
                     # following Save into an update instead of a second bill.
                     model["FID"] = item["kingdee_fid"]
                 save_operation = (
-                    client.group_save if item["document_type"] == "material_group"
+                    client.group_save
+                    if item["document_type"] == "material_group"
                     else client.save
                 )
                 result = save_operation(form_id=item["form_id"], data=target_data)
                 responses["save"] = result.response
-                item = self.store.update(
-                    outbox_id,
-                    status="sending",
-                    kingdee_fid=result.fid,
-                    kingdee_bill_no=result.bill_no,
-                    kingdee_save_status="success",
-                    response_json=responses,
-                    error_code=None,
-                    error_message=None,
-                ) or item
+                item = (
+                    self.store.update(
+                        outbox_id,
+                        status="sending",
+                        kingdee_fid=result.fid,
+                        kingdee_bill_no=result.bill_no,
+                        kingdee_save_status="success",
+                        response_json=responses,
+                        error_code=None,
+                        error_message=None,
+                    )
+                    or item
+                )
 
             if target in {"submit", "audit"}:
                 if not item.get("kingdee_fid"):
@@ -516,14 +628,17 @@ class KingdeeService:
                         bill_no=item.get("kingdee_bill_no"),
                     )
                     responses["submit"] = submit_result.response
-                    item = self.store.update(
-                        outbox_id,
-                        status="sending",
-                        kingdee_submit_status="success",
-                        response_json=responses,
-                        error_code=None,
-                        error_message=None,
-                    ) or item
+                    item = (
+                        self.store.update(
+                            outbox_id,
+                            status="sending",
+                            kingdee_submit_status="success",
+                            response_json=responses,
+                            error_code=None,
+                            error_message=None,
+                        )
+                        or item
+                    )
                 if target == "audit" and item.get("kingdee_audit_status") != "success":
                     current_operation = "audit"
                     audit_result = client.audit(
@@ -532,31 +647,43 @@ class KingdeeService:
                         bill_no=item.get("kingdee_bill_no"),
                     )
                     responses["audit"] = audit_result.response
-                    item = self.store.update(
-                        outbox_id,
-                        status="sending",
-                        kingdee_audit_status="success",
-                        response_json=responses,
-                        error_code=None,
-                        error_message=None,
-                    ) or item
+                    item = (
+                        self.store.update(
+                            outbox_id,
+                            status="sending",
+                            kingdee_audit_status="success",
+                            response_json=responses,
+                            error_code=None,
+                            error_message=None,
+                        )
+                        or item
+                    )
             self.store.update(
                 outbox_id,
                 status=(
-                    "audited" if item.get("kingdee_audit_status") == "success"
-                    else "submitted" if item.get("kingdee_submit_status") == "success"
+                    "audited"
+                    if item.get("kingdee_audit_status") == "success"
+                    else "submitted"
+                    if item.get("kingdee_submit_status") == "success"
                     else "saved"
                 ),
                 kingdee_submit_status=(
-                    "success" if item.get("kingdee_submit_status") == "success" else "disabled"
+                    "success"
+                    if item.get("kingdee_submit_status") == "success"
+                    else "disabled"
                 ),
                 kingdee_audit_status=(
-                    "success" if item.get("kingdee_audit_status") == "success" else "manual_kingdee"
-                    if item["document_type"] == "purchase_in_stock" else "disabled"
+                    "success"
+                    if item.get("kingdee_audit_status") == "success"
+                    else "manual_kingdee"
+                    if item["document_type"] == "purchase_in_stock"
+                    else "disabled"
                 ),
                 kingdee_downstream_status=(
-                    "finance_review_required" if item["document_type"] == "purchase_in_stock"
-                    and item.get("kingdee_audit_status") != "success" else "not_queried"
+                    "finance_review_required"
+                    if item["document_type"] == "purchase_in_stock"
+                    and item.get("kingdee_audit_status") != "success"
+                    else "not_queried"
                 ),
                 response_json=responses,
                 error_code=None,
@@ -583,7 +710,8 @@ class KingdeeService:
             return self._with_message(
                 outbox_id,
                 "目标系统请求结果不确定，已进入人工确认。"
-                if error.unknown else f"目标系统 {current_operation} 失败。",
+                if error.unknown
+                else f"目标系统 {current_operation} 失败。",
             )
 
         return self._with_message(
@@ -591,9 +719,15 @@ class KingdeeService:
             "已完成配置范围内的投递；采购入库审核及凭证由目标系统财务人工处理。",
         )
 
-    def trigger_task(self, task_id: str, *, selector: dict[str, Any], request_id: str | None = None,
-                     idempotency_key: str | None = None,
-                     expected_task_version: int | None = None) -> dict[str, Any]:
+    def trigger_task(
+        self,
+        task_id: str,
+        *,
+        selector: dict[str, Any],
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+        expected_task_version: int | None = None,
+    ) -> dict[str, Any]:
         """Read one complete NX document and automatically deliver it to its task target.
 
         The caller can choose only a task-owned selector.  Form, account, source SQL,
@@ -605,16 +739,25 @@ class KingdeeService:
         automatic_key = idempotency_key is None
         if request_id is None:
             request_id = "nxreq-" + uuid.uuid4().hex
-        if (not str(task_id).strip() or not str(request_id).strip()
-                or (not automatic_key and not str(idempotency_key).strip())):
+        if (
+            not str(task_id).strip()
+            or not str(request_id).strip()
+            or (not automatic_key and not str(idempotency_key).strip())
+        ):
             raise KingdeeRequestError("任务或内部追踪标识不能为空。")
-        if expected_task_version is not None and (type(expected_task_version) is not int or expected_task_version < 1):
+        if expected_task_version is not None and (
+            type(expected_task_version) is not int or expected_task_version < 1
+        ):
             raise KingdeeRequestError("expected_task_version 必须是正整数。")
         if not isinstance(selector, dict):
             raise KingdeeRequestError("selector 必须是对象。")
         record_id = selector.get("record_id")
         business_no = selector.get("business_no")
-        if any(isinstance(value, bool) for value in (record_id, business_no) if value is not None):
+        if any(
+            isinstance(value, bool)
+            for value in (record_id, business_no)
+            if value is not None
+        ):
             raise KingdeeRequestError("selector 定位值不能是布尔值。")
         record_id = str(record_id).strip() if record_id is not None else None
         business_no = str(business_no).strip() if business_no is not None else None
@@ -631,8 +774,11 @@ class KingdeeService:
                 apply_business_parameters,
             )
             from jev_workspace.core.integrations.configuration import IntegrationConfig
+
             config = apply_business_parameters(IntegrationConfig.from_dict(config_dict))
-            trigger_selector = str(config.target_options.get("trigger_selector", "")).strip().lower()
+            trigger_selector = (
+                str(config.target_options.get("trigger_selector", "")).strip().lower()
+            )
             if trigger_selector not in {"record_id", "business_no"}:
                 raise KingdeeRequestError(
                     "任务未锁定触发定位方式；请在任务基本信息 target_options.trigger_selector 中明确填写 record_id 或 business_no。"
@@ -642,7 +788,9 @@ class KingdeeService:
                 raise KingdeeRequestError(
                     f"当前任务只允许使用 {trigger_selector} 定位，缺少对应触发字段。"
                 )
-            other_selector = "business_no" if trigger_selector == "record_id" else "record_id"
+            other_selector = (
+                "business_no" if trigger_selector == "record_id" else "record_id"
+            )
             if supplied[other_selector] is not None:
                 raise KingdeeRequestError(
                     f"当前任务只允许使用 {trigger_selector} 定位，禁止同时传入 {other_selector}。"
@@ -655,23 +803,38 @@ class KingdeeService:
                 expected_task_version = config.version
             if config.version != expected_task_version:
                 raise KingdeeRequestError("任务版本已变化，请重新读取任务后触发。")
-            selector_hash = fingerprint({
-                "task_id": config.id, "task_version": expected_task_version,
-                "selector": {"record_id": record_id, "business_no": business_no},
-            })
-            previous_key = self.store.get_trigger_key(idempotency_key) if not automatic_key else None
+            selector_hash = fingerprint(
+                {
+                    "task_id": config.id,
+                    "task_version": expected_task_version,
+                    "selector": {"record_id": record_id, "business_no": business_no},
+                }
+            )
+            previous_key = (
+                self.store.get_trigger_key(idempotency_key)
+                if not automatic_key
+                else None
+            )
             if previous_key:
                 if previous_key["request_hash"] != selector_hash:
                     raise KingdeeRequestError("同一幂等键对应不同触发请求，拒绝覆盖。")
                 existing = self.store.get(previous_key["outbox_id"])
                 if existing is None:
-                    raise KingdeeRequestError("幂等记录对应的投递任务已丢失，需人工修复。")
+                    raise KingdeeRequestError(
+                        "幂等记录对应的投递任务已丢失，需人工修复。"
+                    )
                 if record_id is not None:
-                    existing = self.store.bind_source_record_id(
-                        existing["outbox_id"], "nx-task:" + config.id, record_id
-                    ) or existing
-                existing.update(deduplicated=True, command_id=existing["outbox_id"],
-                                message="相同幂等键已受理，返回原命令。")
+                    existing = (
+                        self.store.bind_source_record_id(
+                            existing["outbox_id"], "nx-task:" + config.id, record_id
+                        )
+                        or existing
+                    )
+                existing.update(
+                    deduplicated=True,
+                    command_id=existing["outbox_id"],
+                    message="相同幂等键已受理，返回原命令。",
+                )
                 return command_status(existing)
             try:
                 validate_target(config)
@@ -681,18 +844,31 @@ class KingdeeService:
 
             try:
                 resolved_id = self.sources.resolve_integration_record(
-                    config, record_id=record_id, business_no=business_no,
+                    config,
+                    record_id=record_id,
+                    business_no=business_no,
                 )
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_lookup") from error
             try:
-                guard_snapshot = self.sources.integration_trigger_guard(config, resolved_id)
-                result = self.sources.integration_preview(
-                    config, record_key=resolved_id, document_limit=1, row_limit=2000,
-                    canonical_record_key=True, evaluation_id="trigger-" + request_id[:32],
+                guard_snapshot = self.sources.integration_trigger_guard(
+                    config, resolved_id
                 )
-                if self.sources.integration_trigger_guard(config, resolved_id) != guard_snapshot:
-                    raise TriggerGuardError("source_changed", "读取期间来源状态变化，禁止投递。")
+                result = self.sources.integration_preview(
+                    config,
+                    record_key=resolved_id,
+                    document_limit=1,
+                    row_limit=2000,
+                    canonical_record_key=True,
+                    evaluation_id="trigger-" + request_id[:32],
+                )
+                if (
+                    self.sources.integration_trigger_guard(config, resolved_id)
+                    != guard_snapshot
+                ):
+                    raise TriggerGuardError(
+                        "source_changed", "读取期间来源状态变化，禁止投递。"
+                    )
             except TriggerGuardError as error:
                 raise KingdeeRequestError(
                     str(error),
@@ -708,8 +884,12 @@ class KingdeeService:
                 ) from error
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_assembly") from error
-            if (result.get("status") == "empty" and not result.get("errors")
-                    and not result.get("has_more") and not result.get("documents")):
+            if (
+                result.get("status") == "empty"
+                and not result.get("errors")
+                and not result.get("has_more")
+                and not result.get("documents")
+            ):
                 raise KingdeeRequestError(
                     "来源记录未通过当前任务筛选条件，或关联结果为空；请检查第三步筛选条件，未执行目标写入。",
                     code="source_filter_not_matched",
@@ -722,8 +902,12 @@ class KingdeeService:
                         "manual_review_required": False,
                     },
                 )
-            if (result.get("status") != "sample_validated" or result.get("errors")
-                    or result.get("has_more") or len(result.get("documents", [])) != 1):
+            if (
+                result.get("status") != "sample_validated"
+                or result.get("errors")
+                or result.get("has_more")
+                or len(result.get("documents", [])) != 1
+            ):
                 raise KingdeeRequestError(
                     "来源单据未通过完整性校验，未执行写入。",
                     code="source_document_incomplete",
@@ -752,46 +936,74 @@ class KingdeeService:
                     },
                 )
             route_form = route.get("form_id") if isinstance(route, dict) else None
-            form_id = str(route_form or self._DOCUMENT_FORMS.get(config.target_type) or self._TASK_DOCUMENT_FORMS.get(config.target_type, "")).strip()
+            form_id = str(
+                route_form
+                or self._DOCUMENT_FORMS.get(config.target_type)
+                or self._TASK_DOCUMENT_FORMS.get(config.target_type, "")
+            ).strip()
             if not form_id:
                 raise KingdeeRequestError("任务未绑定受控目标系统 FormId。")
             actions = [str(item).strip().lower() for item in config.target_actions]
-            action_map = {"save": "save", "保存": "save", "submit": "submit", "提交": "submit",
-                          "audit": "audit", "审核": "audit"}
+            action_map = {
+                "save": "save",
+                "保存": "save",
+                "submit": "submit",
+                "提交": "submit",
+                "audit": "audit",
+                "审核": "audit",
+            }
             workflow_target = action_map.get(actions[-1], "") if actions else ""
             if not workflow_target:
                 raise KingdeeRequestError("任务执行动作必须是保存、提交或审核。")
-            source_version = fingerprint({"task": config.to_dict(), "record_id": resolved_id, "data": data})
+            source_version = fingerprint(
+                {"task": config.to_dict(), "record_id": resolved_id, "data": data}
+            )
             model = data.get("Model") if isinstance(data.get("Model"), dict) else {}
-            expected_bill_type = route.get("bill_type") if isinstance(route, dict) else None
+            expected_bill_type = (
+                route.get("bill_type") if isinstance(route, dict) else None
+            )
             if expected_bill_type:
                 actual_bill_type = model.get("FBillTypeID", model.get("FBillType"))
-                if (not isinstance(actual_bill_type, dict)
-                        or actual_bill_type.get("FNumber") != expected_bill_type):
+                if (
+                    not isinstance(actual_bill_type, dict)
+                    or actual_bill_type.get("FNumber") != expected_bill_type
+                ):
                     raise KingdeeRequestError(
-                        "映射单据类型与任务配置的目标业务路径不一致，禁止写入。", code="route_mismatch",
+                        "映射单据类型与任务配置的目标业务路径不一致，禁止写入。",
+                        code="route_mismatch",
                     )
             source_no = model.get("FBillNo") or business_no
             request = {
-                "request_id": request_id, "source_system": "nx-task:" + config.id,
-                "document_type": config.target_type, "form_id": form_id,
+                "request_id": request_id,
+                "source_system": "nx-task:" + config.id,
+                "document_type": config.target_type,
+                "form_id": form_id,
                 "source_document_id": str(resolved_id),
                 "source_record_id": str(record_id or resolved_id),
                 "source_document_no": str(source_no) if source_no else None,
-                "source_version": source_version, "mapping_version": str(config.version),
-                "dispatch_mode": "sync", "workflow_target": workflow_target, "data": data,
+                "source_version": source_version,
+                "mapping_version": str(config.version),
+                "dispatch_mode": "sync",
+                "workflow_target": workflow_target,
+                "data": data,
             }
             try:
                 command_binding = self._command_binding(config)
                 client = self.targets.dispatch_client(config)
             except ValueError as error:
                 raise KingdeeRequestError(str(error)) from error
-            identity = fingerprint({
-                "source": self.sources.integration_trigger_identity(config),
-                "account": config.target_account, "form": form_id.casefold(),
-                "target_endpoint": {key: command_binding[key] for key in ("system", "base_url", "account_id")},
-                "record_id": str(resolved_id),
-            })
+            identity = fingerprint(
+                {
+                    "source": self.sources.integration_trigger_identity(config),
+                    "account": config.target_account,
+                    "form": form_id.casefold(),
+                    "target_endpoint": {
+                        key: command_binding[key]
+                        for key in ("system", "base_url", "account_id")
+                    },
+                    "record_id": str(resolved_id),
+                }
+            )
             # Configuration edits, a different request key or a copied task must not
             # create another target document for the same source identity.
             payload_hash = fingerprint({"data": data, "workflow": workflow_target})
@@ -799,79 +1011,160 @@ class KingdeeService:
                 # A random trace ID must never be mistaken for a deduplication key.
                 # Hash the complete effective document, not only its RecordID, so
                 # edited data is checked instead of replaying stale success.
-                idempotency_key = "auto:" + fingerprint({
-                    "identity": identity, "payload": payload_hash,
-                    "task_id": config.id, "task_version": config.version,
-                })
+                idempotency_key = "auto:" + fingerprint(
+                    {
+                        "identity": identity,
+                        "payload": payload_hash,
+                        "task_id": config.id,
+                        "task_version": config.version,
+                    }
+                )
                 previous_key = self.store.get_trigger_key(idempotency_key)
                 if previous_key:
                     existing = self.store.get(previous_key["outbox_id"])
-                    if existing is None or previous_key["request_hash"] != selector_hash:
-                        raise KingdeeRequestError("自动幂等记录不完整，需核查原命令。", code="unknown_manual_review")
+                    if (
+                        existing is None
+                        or previous_key["request_hash"] != selector_hash
+                    ):
+                        raise KingdeeRequestError(
+                            "自动幂等记录不完整，需核查原命令。",
+                            code="unknown_manual_review",
+                        )
                     if record_id is not None:
-                        existing = self.store.bind_source_record_id(
-                            existing["outbox_id"], "nx-task:" + config.id, record_id
-                        ) or existing
+                        existing = (
+                            self.store.bind_source_record_id(
+                                existing["outbox_id"], "nx-task:" + config.id, record_id
+                            )
+                            or existing
+                        )
                     existing.update(deduplicated=True, command_id=existing["outbox_id"])
                     return command_status(existing)
             self._assert_trigger_version(config.id, config.version)
             request_claim = "request:" + fingerprint(idempotency_key)
             claimed_request, _ = self.store.claim_trigger(request_claim, selector_hash)
             if not claimed_request:
-                raise KingdeeRequestError("该请求键正在处理或存在未确认结果，请查询原命令，禁止重投。",
-                                          code="unknown_manual_review")
-            created, claim = self.store.claim_trigger(identity, payload_hash)
-            if not created:
-                if claim["payload_hash"] != payload_hash:
-                    raise KingdeeRequestError("该来源单据已投递或正在投递；报文变化必须人工核对目标，禁止自动新建。",
-                                              code="blocked_existing_document")
-                existing = self.store.get(claim["outbox_id"]) if claim["outbox_id"] else None
-                if existing is None:
-                    raise KingdeeRequestError("该来源单据正在处理或上次结果未确认，禁止重投。",
-                                              code="unknown_manual_review")
-                if record_id is not None:
-                    existing = self.store.bind_source_record_id(
-                        existing["outbox_id"], "nx-task:" + config.id, record_id
-                    ) or existing
-                existing.update(command_id=existing["outbox_id"], deduplicated=True)
-                self.store.put_trigger_key(idempotency_key, selector_hash, existing["outbox_id"])
-                self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
-                return command_status(existing)
-            history = self.store.source_history("nx-task:" + config.id, config.target_type, str(resolved_id))
-            if history:
-                # Upgrade safety for outboxes accepted before durable document claims.
-                raise KingdeeRequestError("旧版投递记录已存在，必须人工核对后迁移；禁止自动重新建单。",
-                                          code="blocked_existing_document")
+                stale_before = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(
+                    timespec="seconds"
+                )
+                reclaimed = self.store.reclaim_abandoned_request_claim(
+                    request_claim,
+                    selector_hash,
+                    identity,
+                    created_before=stale_before,
+                )
+                if reclaimed:
+                    claimed_request, _ = self.store.claim_trigger(
+                        request_claim, selector_hash
+                    )
+            if not claimed_request:
+                raise KingdeeRequestError(
+                    "该请求键正在处理或存在未确认结果，请查询原命令，禁止重投。",
+                    code="unknown_manual_review",
+                )
+            identity_claim_created = False
             try:
-                self.targets.ensure_new_record(config, data, form_id)
-                if result.get("unit_snapshot_digest"):
-                    units = self.targets.unit_snapshot(config)
-                    if units is None or units.digest != result["unit_snapshot_digest"]:
-                        raise ValueError("目标物料/单位目录在读取期间变化，禁止使用过期编码。")
-            except Exception as error:
-                raise KingdeeRequestError("目标新建查重未通过；目标已存在或查询失败，需人工核对。",
-                                          code="target_preflight_blocked") from error
-            try:
-                if self.sources.integration_trigger_guard(config, resolved_id) != guard_snapshot:
-                    raise TriggerGuardError("source_changed", "目标检查期间来源状态变化，禁止投递。")
+                created, claim = self.store.claim_trigger(identity, payload_hash)
+                identity_claim_created = created
+                if not created:
+                    if claim["payload_hash"] != payload_hash:
+                        raise KingdeeRequestError(
+                            "该来源单据已投递或正在投递；报文变化必须人工核对目标，禁止自动新建。",
+                            code="blocked_existing_document",
+                        )
+                    existing = (
+                        self.store.get(claim["outbox_id"])
+                        if claim["outbox_id"]
+                        else None
+                    )
+                    if existing is None:
+                        raise KingdeeRequestError(
+                            "该来源单据正在处理或上次结果未确认，禁止重投。",
+                            code="unknown_manual_review",
+                        )
+                    if record_id is not None:
+                        existing = (
+                            self.store.bind_source_record_id(
+                                existing["outbox_id"], "nx-task:" + config.id, record_id
+                            )
+                            or existing
+                        )
+                    existing.update(command_id=existing["outbox_id"], deduplicated=True)
+                    self.store.put_trigger_key(
+                        idempotency_key, selector_hash, existing["outbox_id"]
+                    )
+                    self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
+                    return command_status(existing)
+                history = self.store.source_history(
+                    "nx-task:" + config.id, config.target_type, str(resolved_id)
+                )
+                if history:
+                    # Upgrade safety for outboxes accepted before durable document claims.
+                    raise KingdeeRequestError(
+                        "旧版投递记录已存在，必须人工核对后迁移；禁止自动重新建单。",
+                        code="blocked_existing_document",
+                    )
+                try:
+                    self.targets.ensure_new_record(config, data, form_id)
+                    if result.get("unit_snapshot_digest"):
+                        units = self.targets.unit_snapshot(config)
+                        if (
+                            units is None
+                            or units.digest != result["unit_snapshot_digest"]
+                        ):
+                            raise ValueError(
+                                "目标物料/单位目录在读取期间变化，禁止使用过期编码。"
+                            )
+                except Exception as error:
+                    raise KingdeeRequestError(
+                        "目标新建查重未通过；目标已存在或查询失败，需人工核对。",
+                        code="target_preflight_blocked",
+                    ) from error
+                if (
+                    self.sources.integration_trigger_guard(config, resolved_id)
+                    != guard_snapshot
+                ):
+                    raise TriggerGuardError(
+                        "source_changed", "目标检查期间来源状态变化，禁止投递。"
+                    )
+                self._assert_trigger_version(config.id, config.version)
+                if self._command_binding(config) != command_binding:
+                    raise KingdeeRequestError(
+                        "目标连接在执行期间变化，未执行新的目标写入。",
+                        code="task_changed",
+                    )
             except TriggerGuardError as error:
+                if identity_claim_created:
+                    self.store.release_unbound_trigger_claim(identity, payload_hash)
+                self.store.release_unbound_trigger_claim(request_claim, selector_hash)
                 raise KingdeeRequestError(str(error), code=error.code) from error
-            self._assert_trigger_version(config.id, config.version)
-            if self._command_binding(config) != command_binding:
-                raise KingdeeRequestError("目标连接在执行期间变化，未执行新的目标写入。", code="task_changed")
+            except Exception:
+                if identity_claim_created:
+                    self.store.release_unbound_trigger_claim(identity, payload_hash)
+                self.store.release_unbound_trigger_claim(request_claim, selector_hash)
+                raise
+            # From this point a target operation may begin. Keep both claims on
+            # any submit/dispatch failure because the target outcome may be unknown.
             request["command_target_binding"] = command_binding
             result = self.submit(request, client=client, task_bound=True)
             if record_id is not None:
-                result = self.store.bind_source_record_id(
-                    result["outbox_id"], "nx-task:" + config.id, record_id
-                ) or result
+                result = (
+                    self.store.bind_source_record_id(
+                        result["outbox_id"], "nx-task:" + config.id, record_id
+                    )
+                    or result
+                )
             self.store.bind_trigger_claim(identity, result["outbox_id"])
             self.store.bind_trigger_claim(request_claim, result["outbox_id"])
-            self.store.put_trigger_key(idempotency_key, selector_hash, result["outbox_id"])
-            result.update(command_id=result["outbox_id"], automatic_dispatch=True,
-                          trigger_task_id=config.id,
-                          source_record_id=str(record_id or resolved_id),
-                          source_document_id=str(resolved_id))
+            self.store.put_trigger_key(
+                idempotency_key, selector_hash, result["outbox_id"]
+            )
+            result.update(
+                command_id=result["outbox_id"],
+                automatic_dispatch=True,
+                trigger_task_id=config.id,
+                source_record_id=str(record_id or resolved_id),
+                source_document_id=str(resolved_id),
+            )
             return command_status(result)
 
     def _command_binding(self, config) -> dict[str, Any]:
@@ -894,10 +1187,16 @@ class KingdeeService:
 
     def _assert_trigger_version(self, task_id: str, version: int) -> None:
         current = self.configurations.get(task_id)
-        if (not current or current.get("version") != version or not current.get("enabled")
-                or current.get("status") != "enabled"):
-            raise KingdeeRequestError("执行期间任务配置或启停状态已变化，未执行新的目标写入。",
-                                      code="task_changed")
+        if (
+            not current
+            or current.get("version") != version
+            or not current.get("enabled")
+            or current.get("status") != "enabled"
+        ):
+            raise KingdeeRequestError(
+                "执行期间任务配置或启停状态已变化，未执行新的目标写入。",
+                code="task_changed",
+            )
 
     def query_command(self, command_id: str) -> dict | None:
         """Return delivery history plus a fresh, separately verified target state.
@@ -908,10 +1207,17 @@ class KingdeeService:
         item = self.store.get(command_id)
         if item is None:
             return None
-        result = dict(item, command_id=command_id, kingdee_status_verified=False,
-                      kingdee_document_status=None, kingdee_document_status_name=None,
-                      kingdee_forbid_status=None, kingdee_document_exists=None,
-                      kingdee_query_error_code=None, kingdee_status_checked_at=None)
+        result = dict(
+            item,
+            command_id=command_id,
+            kingdee_status_verified=False,
+            kingdee_document_status=None,
+            kingdee_document_status_name=None,
+            kingdee_forbid_status=None,
+            kingdee_document_exists=None,
+            kingdee_query_error_code=None,
+            kingdee_status_checked_at=None,
+        )
         if not item.get("kingdee_fid"):
             result["kingdee_query_status"] = "pending_identity"
             return command_status(result)
@@ -923,7 +1229,11 @@ class KingdeeService:
         result["kingdee_status_checked_at"] = utc_now()
         try:
             observed = self.targets.command_document_status(
-                binding, item["form_id"], str(item["kingdee_fid"]), item["document_type"])
+                binding,
+                item["form_id"],
+                str(item["kingdee_fid"]),
+                item["document_type"],
+            )
             result.update(observed)
         except Exception:  # noqa: BLE001 - upstream errors can include credentials/business data
             result["kingdee_query_status"] = "query_failed"
@@ -982,7 +1292,9 @@ class KingdeeService:
         return item
 
     @staticmethod
-    def _validate_request(request: dict[str, Any], *, allow_task: bool = False) -> dict[str, Any]:
+    def _validate_request(
+        request: dict[str, Any], *, allow_task: bool = False
+    ) -> dict[str, Any]:
         required = (
             "request_id",
             "source_system",
@@ -1000,22 +1312,29 @@ class KingdeeService:
                 raise KingdeeRequestError(f"字段 {field} 必须是非空字符串。")
             normalized[field] = normalized[field].strip()
         if not isinstance(normalized["data"], dict) or not normalized["data"]:
-            raise KingdeeRequestError("data 必须是非空 JSON 对象，并包含完整主表/明细快照。")
+            raise KingdeeRequestError(
+                "data 必须是非空 JSON 对象，并包含完整主表/明细快照。"
+            )
         forms = dict(KingdeeService._DOCUMENT_FORMS)
         if allow_task:
             forms.update(KingdeeService._TASK_DOCUMENT_FORMS)
         expected_form = forms.get(normalized["document_type"])
         if expected_form is None:
-            raise KingdeeRequestError("当前对象未纳入受控目标系统任务；未知对象或财务单据不在投递范围。")
+            raise KingdeeRequestError(
+                "当前对象未纳入受控目标系统任务；未知对象或财务单据不在投递范围。"
+            )
         if normalized["form_id"] != expected_form:
             raise KingdeeRequestError("document_type 与 form_id 不匹配。")
         # Never allow a Save payload to request its own approval workflow.
         for name, value in normalized["data"].items():
-            if (
-                name.casefold() in {"isautosubmitandaudit", "isautosubmit", "isautoaudit"}
-                and value not in (False, None, "false", "False", "", 0, "0")
-            ):
-                raise KingdeeRequestError("data 不允许开启自动提交/审核，请在工作台配置。")
+            if name.casefold() in {
+                "isautosubmitandaudit",
+                "isautosubmit",
+                "isautoaudit",
+            } and value not in (False, None, "false", "False", "", 0, "0"):
+                raise KingdeeRequestError(
+                    "data 不允许开启自动提交/审核，请在工作台配置。"
+                )
         model = normalized["data"].get("Model")
         if isinstance(model, dict) and any(
             key.casefold() == "fdocumentstatus" and value
@@ -1024,7 +1343,9 @@ class KingdeeService:
             raise KingdeeRequestError("data.Model 不允许直接指定单据审核状态。")
         for field in ("source_document_no", "source_version", "mapping_version"):
             value = normalized.get(field)
-            normalized[field] = str(value).strip() if value is not None and str(value).strip() else None
+            normalized[field] = (
+                str(value).strip() if value is not None and str(value).strip() else None
+            )
         source_record_id = normalized.get("source_record_id")
         normalized["source_record_id"] = (
             str(source_record_id).strip()
@@ -1040,26 +1361,48 @@ class KingdeeService:
             raise KingdeeRequestError("dispatch_mode 只能是 queue 或 sync。")
         normalized["dispatch_mode"] = mode
         options = normalized.get("push_options") or {}
-        if not isinstance(options, dict) or set(options) - {"target_bill_type_id", "target_org_id"}:
+        if not isinstance(options, dict) or set(options) - {
+            "target_bill_type_id",
+            "target_org_id",
+        }:
             raise KingdeeRequestError("下推参数无效。")
-        if options and (not str(options.get("target_org_id", "")).isdigit()
-                        or int(options["target_org_id"]) < 1
-                        or not str(options.get("target_bill_type_id", "")).strip()):
+        if options and (
+            not str(options.get("target_org_id", "")).isdigit()
+            or int(options["target_org_id"]) < 1
+            or not str(options.get("target_bill_type_id", "")).strip()
+        ):
             raise KingdeeRequestError("下推需要目标组织内码与目标单据类型。")
         normalized["push_options"] = options
         normalized["source_system"] = normalized["source_system"] or "nx"
-        for field in ("source_kingdee_fid", "source_kingdee_entry_id", "source_form_id", "target_form_id"):
+        for field in (
+            "source_kingdee_fid",
+            "source_kingdee_entry_id",
+            "source_form_id",
+            "target_form_id",
+        ):
             value = normalized.get(field)
-            normalized[field] = str(value).strip() if value is not None and str(value).strip() else None
-        normalized["source_form_id"] = normalized["source_form_id"] or "PUR_PurchaseOrder"
-        normalized["target_form_id"] = normalized["target_form_id"] or normalized["form_id"]
+            normalized[field] = (
+                str(value).strip() if value is not None and str(value).strip() else None
+            )
+        normalized["source_form_id"] = (
+            normalized["source_form_id"] or "PUR_PurchaseOrder"
+        )
+        normalized["target_form_id"] = (
+            normalized["target_form_id"] or normalized["form_id"]
+        )
         return normalized
 
 
 def _dedupe_key(request: dict[str, Any]) -> str:
     stable = "|".join(
         str(request.get(field) or "")
-        for field in ("source_system", "document_type", "form_id", "source_document_id", "source_version")
+        for field in (
+            "source_system",
+            "document_type",
+            "form_id",
+            "source_document_id",
+            "source_version",
+        )
     )
     return "sha256:" + hashlib.sha256(stable.encode("utf-8")).hexdigest()
 

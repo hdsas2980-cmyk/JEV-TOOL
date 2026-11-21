@@ -24,7 +24,9 @@ class KingdeeStore:
     def __init__(self, path: str | Path = ":memory:") -> None:
         self.path = str(path)
         if self.path != ":memory:":
-            Path(self.path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+            Path(self.path).expanduser().resolve().parent.mkdir(
+                parents=True, exist_ok=True
+            )
         self._connection = sqlite3.connect(self.path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         self._lock = threading.RLock()
@@ -144,7 +146,9 @@ class KingdeeStore:
     def _ensure_columns(self, columns: dict[str, str]) -> None:
         existing = {
             str(row[1])
-            for row in self._connection.execute("PRAGMA table_info(kingdee_outbox)").fetchall()
+            for row in self._connection.execute(
+                "PRAGMA table_info(kingdee_outbox)"
+            ).fetchall()
         }
         for name, declaration in columns.items():
             if name not in existing:
@@ -185,7 +189,8 @@ class KingdeeStore:
             )
             created = cursor.rowcount == 1
             row = self._connection.execute(
-                "SELECT * FROM integration_trigger_claims WHERE identity_key=?", (identity_key,),
+                "SELECT * FROM integration_trigger_claims WHERE identity_key=?",
+                (identity_key,),
             ).fetchone()
         return created, dict(row)
 
@@ -193,8 +198,59 @@ class KingdeeStore:
         with self._lock, self._connection:
             self._connection.execute(
                 "UPDATE integration_trigger_claims SET outbox_id=? "
-                "WHERE identity_key=? AND outbox_id IS NULL", (outbox_id, identity_key),
+                "WHERE identity_key=? AND outbox_id IS NULL",
+                (outbox_id, identity_key),
             )
+
+    def release_unbound_trigger_claim(
+        self, identity_key: str, payload_hash: str
+    ) -> bool:
+        """Release a reservation only when no target command was created.
+
+        Bound claims remain permanent because a target outcome may already exist.
+        Matching the payload prevents one request from clearing another request's
+        reservation.
+        """
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM integration_trigger_claims "
+                "WHERE identity_key=? AND payload_hash=? AND outbox_id IS NULL",
+                (identity_key, payload_hash),
+            )
+        return cursor.rowcount == 1
+
+    def reclaim_abandoned_request_claim(
+        self,
+        request_key: str,
+        request_hash: str,
+        document_identity: str,
+        *,
+        created_before: str,
+    ) -> bool:
+        """Recover an old request-only reservation that cannot have written.
+
+        A document identity is reserved before target dispatch. An old request
+        claim is safe to remove when either no document claim exists, or the
+        document claim is already bound to an outbox (the target command is
+        known and the request-only placeholder cannot be the live operation).
+        A document claim that is still unbound remains protected because a
+        request may be in the preflight window. The age threshold avoids racing
+        a live request in the small interval between reservations.
+        """
+        with self._lock, self._connection:
+            document_claim = self._connection.execute(
+                "SELECT outbox_id FROM integration_trigger_claims WHERE identity_key=?",
+                (document_identity,),
+            ).fetchone()
+            if document_claim is not None and document_claim[0] is None:
+                return False
+            cursor = self._connection.execute(
+                "DELETE FROM integration_trigger_claims "
+                "WHERE identity_key=? AND payload_hash=? AND outbox_id IS NULL "
+                "AND created_at<=?",
+                (request_key, request_hash, created_before),
+            )
+        return cursor.rowcount == 1
 
     def get_trigger_key(self, idempotency_key: str) -> dict[str, Any] | None:
         with self._lock:
@@ -205,7 +261,9 @@ class KingdeeStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def put_trigger_key(self, idempotency_key: str, request_hash: str, outbox_id: str) -> None:
+    def put_trigger_key(
+        self, idempotency_key: str, request_hash: str, outbox_id: str
+    ) -> None:
         with self._lock, self._connection:
             self._connection.execute(
                 "INSERT INTO integration_trigger_keys(idempotency_key, request_hash, outbox_id, created_at) "
@@ -223,11 +281,14 @@ class KingdeeStore:
     def setting(self, name: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._connection.execute(
-                "SELECT value_json FROM kingdee_settings WHERE name=?", (name,),
+                "SELECT value_json FROM kingdee_settings WHERE name=?",
+                (name,),
             ).fetchone()
         return json_loads(row[0], {}) if row else None
 
-    def source_history(self, source_system: str, document_type: str, record_id: str) -> list[dict]:
+    def source_history(
+        self, source_system: str, document_type: str, record_id: str
+    ) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM kingdee_outbox WHERE source_system=? AND document_type=? "
@@ -253,7 +314,9 @@ class KingdeeStore:
             ).fetchall()
         return [self._row(row) for row in rows]
 
-    def bind_source_record_id(self, outbox_id: str, source_system: str, record_id: str) -> dict[str, Any] | None:
+    def bind_source_record_id(
+        self, outbox_id: str, source_system: str, record_id: str
+    ) -> dict[str, Any] | None:
         """Attach the caller-owned NX RecordID without changing the stable source key.
 
         This is safe for deduplicated commands: the task/selector claim has already
@@ -271,10 +334,14 @@ class KingdeeStore:
             if row is None:
                 return None
             if row["source_system"] != source_system:
-                raise ValueError("source record identity does not match the command source")
+                raise ValueError(
+                    "source record identity does not match the command source"
+                )
             existing = str(row["source_record_id"] or "").strip()
             if existing and existing != value:
-                raise ValueError("source record identity is already bound to another RecordID")
+                raise ValueError(
+                    "source record identity is already bound to another RecordID"
+                )
             if not existing:
                 self._connection.execute(
                     "UPDATE kingdee_outbox SET source_record_id=?, updated_at=? WHERE outbox_id=?",
@@ -290,12 +357,15 @@ class KingdeeStore:
                 (name, json_dumps(value)),
             )
 
-    def compare_and_put_setting(self, name: str, expected: dict | None, value: dict) -> None:
+    def compare_and_put_setting(
+        self, name: str, expected: dict | None, value: dict
+    ) -> None:
         """Reject stale configuration editors, including writers in another process."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             row = self._connection.execute(
-                "SELECT value_json FROM kingdee_settings WHERE name=?", (name,),
+                "SELECT value_json FROM kingdee_settings WHERE name=?",
+                (name,),
             ).fetchone()
             current = json_loads(row[0], {}) if row else None
             if current != expected:
@@ -311,26 +381,45 @@ class KingdeeStore:
         with self._lock, self._connection:
             self._connection.execute(
                 "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (summary["run_id"], summary["config_id"], summary["started_at"], json_dumps(summary)),
+                (
+                    summary["run_id"],
+                    summary["config_id"],
+                    summary["started_at"],
+                    json_dumps(summary),
+                ),
             )
 
-    def begin_integration_preview(self, summary: dict, owner: str, *, lease_seconds: float = 120) -> None:
-        if (summary.get("mode") != "preview_only" or summary.get("status") != "running"
-                or summary.get("target_written") is not False or summary.get("dispatch_allowed") is not False
-                or not owner or lease_seconds <= 0):
+    def begin_integration_preview(
+        self, summary: dict, owner: str, *, lease_seconds: float = 120
+    ) -> None:
+        if (
+            summary.get("mode") != "preview_only"
+            or summary.get("status") != "running"
+            or summary.get("target_written") is not False
+            or summary.get("dispatch_allowed") is not False
+            or not owner
+            or lease_seconds <= 0
+        ):
             raise ValueError("无效的只读预览运行记录。")
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             self._connection.execute(
                 "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (summary["run_id"], summary["config_id"], summary["started_at"], json_dumps(summary)),
+                (
+                    summary["run_id"],
+                    summary["config_id"],
+                    summary["started_at"],
+                    json_dumps(summary),
+                ),
             )
             self._connection.execute(
                 "INSERT INTO integration_preview_leases(run_id,owner,expires_at) VALUES (?,?,?)",
                 (summary["run_id"], owner, time.time() + lease_seconds),
             )
 
-    def renew_integration_preview(self, run_id: str, owner: str, *, lease_seconds: float = 120) -> bool:
+    def renew_integration_preview(
+        self, run_id: str, owner: str, *, lease_seconds: float = 120
+    ) -> bool:
         if lease_seconds <= 0:
             raise ValueError("预览租约时长必须大于零。")
         with self._lock, self._connection:
@@ -342,13 +431,32 @@ class KingdeeStore:
             )
             return cursor.rowcount == 1
 
-    def finish_integration_preview(self, run_id: str, owner: str, outcome: dict,
-                                   *, expected_settings: dict | None = None) -> bool:
-        if outcome.get("status") not in {"sample_validated", "empty", "blocked", "failed"}:
+    def finish_integration_preview(
+        self,
+        run_id: str,
+        owner: str,
+        outcome: dict,
+        *,
+        expected_settings: dict | None = None,
+    ) -> bool:
+        if outcome.get("status") not in {
+            "sample_validated",
+            "empty",
+            "blocked",
+            "failed",
+        }:
             raise ValueError("无效的预览终态。")
         # Only non-sensitive counters are accepted; caller cannot replace identity or safety flags.
-        allowed = {"status", "source_count", "matched_count", "document_count", "error_count",
-                   "source_document_count", "has_more", "read_count"}
+        allowed = {
+            "status",
+            "source_count",
+            "matched_count",
+            "document_count",
+            "error_count",
+            "source_document_count",
+            "has_more",
+            "read_count",
+        }
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             row = self._connection.execute(
@@ -359,7 +467,10 @@ class KingdeeStore:
             if row is None:
                 return False
             summary = json_loads(row[0], {})
-            if summary.get("status") != "running" or summary.get("mode") != "preview_only":
+            if (
+                summary.get("status") != "running"
+                or summary.get("mode") != "preview_only"
+            ):
                 return False
             summary.update({key: outcome[key] for key in allowed if key in outcome})
             if expected_settings is not None:
@@ -367,16 +478,30 @@ class KingdeeStore:
 
                 for name, expected_hash in expected_settings.items():
                     current = self._connection.execute(
-                        "SELECT value_json FROM kingdee_settings WHERE name=?", (name,),
+                        "SELECT value_json FROM kingdee_settings WHERE name=?",
+                        (name,),
                     ).fetchone()
-                    if current is None or fingerprint(json_loads(current[0], {})) != expected_hash:
-                        summary.update(status="blocked", error_code="task_configuration_changed",
-                                       document_count=0, matched_count=0, has_more=False, error_count=1)
+                    if (
+                        current is None
+                        or fingerprint(json_loads(current[0], {})) != expected_hash
+                    ):
+                        summary.update(
+                            status="blocked",
+                            error_code="task_configuration_changed",
+                            document_count=0,
+                            matched_count=0,
+                            has_more=False,
+                            error_count=1,
+                        )
                         break
             summary["finished_at"] = utc_now()
-            self._connection.execute("UPDATE integration_runs SET summary_json=? WHERE run_id=?",
-                                     (json_dumps(summary), run_id))
-            self._connection.execute("DELETE FROM integration_preview_leases WHERE run_id=?", (run_id,))
+            self._connection.execute(
+                "UPDATE integration_runs SET summary_json=? WHERE run_id=?",
+                (json_dumps(summary), run_id),
+            )
+            self._connection.execute(
+                "DELETE FROM integration_preview_leases WHERE run_id=?", (run_id,)
+            )
             return True
 
     def recover_integration_previews(self) -> int:
@@ -385,23 +510,39 @@ class KingdeeStore:
             self._connection.execute("BEGIN IMMEDIATE")
             rows = self._connection.execute(
                 "SELECT r.run_id,r.summary_json FROM integration_runs r JOIN integration_preview_leases l "
-                "ON r.run_id=l.run_id WHERE l.expires_at<=?", (time.time(),),
+                "ON r.run_id=l.run_id WHERE l.expires_at<=?",
+                (time.time(),),
             ).fetchall()
             count = 0
             for row in rows:
                 summary = json_loads(row["summary_json"], {})
-                if (summary.get("mode") == "preview_only" and summary.get("status") == "running"
-                        and summary.get("target_written") is False and summary.get("dispatch_allowed") is False):
-                    summary.update(status="interrupted", finished_at=utc_now(),
-                                   error_code="preview_lease_expired", error_count=1,
-                                   message="预览心跳已过期，结果未确认；可手动重新预览，未执行目标投递。")
-                    self._connection.execute("UPDATE integration_runs SET summary_json=? WHERE run_id=?",
-                                             (json_dumps(summary), row["run_id"]))
+                if (
+                    summary.get("mode") == "preview_only"
+                    and summary.get("status") == "running"
+                    and summary.get("target_written") is False
+                    and summary.get("dispatch_allowed") is False
+                ):
+                    summary.update(
+                        status="interrupted",
+                        finished_at=utc_now(),
+                        error_code="preview_lease_expired",
+                        error_count=1,
+                        message="预览心跳已过期，结果未确认；可手动重新预览，未执行目标投递。",
+                    )
+                    self._connection.execute(
+                        "UPDATE integration_runs SET summary_json=? WHERE run_id=?",
+                        (json_dumps(summary), row["run_id"]),
+                    )
                     count += 1
-                self._connection.execute("DELETE FROM integration_preview_leases WHERE run_id=?", (row["run_id"],))
+                self._connection.execute(
+                    "DELETE FROM integration_preview_leases WHERE run_id=?",
+                    (row["run_id"],),
+                )
             return count
 
-    def freeze_integration_preparation(self, snapshot: dict, summary: dict, expected_settings: dict) -> None:
+    def freeze_integration_preparation(
+        self, snapshot: dict, summary: dict, expected_settings: dict
+    ) -> None:
         """Atomically freeze a local review snapshot and its public, redacted receipt.
 
         No overwrite API: a later preparation receives a new run ID. This is not
@@ -411,24 +552,33 @@ class KingdeeStore:
             self._connection.execute("BEGIN IMMEDIATE")
             for name, expected in expected_settings.items():
                 row = self._connection.execute(
-                    "SELECT value_json FROM kingdee_settings WHERE name=?", (name,),
+                    "SELECT value_json FROM kingdee_settings WHERE name=?",
+                    (name,),
                 ).fetchone()
                 if row is None or json_loads(row[0], {}) != expected:
-                    raise ValueError("读取期间配置或连接已改变，请重新保存并预检；未生成冻结批次。")
+                    raise ValueError(
+                        "读取期间配置或连接已改变，请重新保存并预检；未生成冻结批次。"
+                    )
             self._connection.execute(
                 "INSERT INTO integration_preparations(run_id,snapshot_json) VALUES (?,?)",
                 (summary["run_id"], json_dumps(snapshot)),
             )
             self._connection.execute(
                 "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (summary["run_id"], summary["config_id"], summary["started_at"], json_dumps(summary)),
+                (
+                    summary["run_id"],
+                    summary["config_id"],
+                    summary["started_at"],
+                    json_dumps(summary),
+                ),
             )
 
     def integration_preparation(self, run_id: str) -> dict | None:
         """Local-only payload access; never expose this through the status API."""
         with self._lock:
             row = self._connection.execute(
-                "SELECT snapshot_json FROM integration_preparations WHERE run_id=?", (run_id,),
+                "SELECT snapshot_json FROM integration_preparations WHERE run_id=?",
+                (run_id,),
             ).fetchone()
         return json_loads(row[0], {}) if row else None
 
@@ -436,7 +586,8 @@ class KingdeeStore:
         self.recover_integration_previews()
         with self._lock:
             row = self._connection.execute(
-                "SELECT summary_json FROM integration_runs WHERE run_id=?", (run_id,),
+                "SELECT summary_json FROM integration_runs WHERE run_id=?",
+                (run_id,),
             ).fetchone()
         return json_loads(row[0], {}) if row else None
 
@@ -453,7 +604,9 @@ class KingdeeStore:
 
     def delete_setting(self, name: str) -> None:
         with self._lock, self._connection:
-            self._connection.execute("DELETE FROM kingdee_settings WHERE name=?", (name,))
+            self._connection.execute(
+                "DELETE FROM kingdee_settings WHERE name=?", (name,)
+            )
 
     def settings(self, prefix: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -498,7 +651,8 @@ class KingdeeStore:
                 """,
                 {
                     "push_options_json": "{}",
-                    "source_record_id": values.get("source_record_id") or values.get("source_document_id"),
+                    "source_record_id": values.get("source_record_id")
+                    or values.get("source_document_id"),
                     **values,
                 },
             )
