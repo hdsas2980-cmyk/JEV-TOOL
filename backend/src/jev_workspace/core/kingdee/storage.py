@@ -202,6 +202,16 @@ class KingdeeStore:
                 (outbox_id, identity_key),
             )
 
+    def release_bound_trigger_claim(self, identity_key: str, outbox_id: str) -> bool:
+        """Release a claim only after the target command is confirmed absent."""
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM integration_trigger_claims "
+                "WHERE identity_key=? AND outbox_id=?",
+                (identity_key, outbox_id),
+            )
+        return cursor.rowcount == 1
+
     def release_unbound_trigger_claim(
         self, identity_key: str, payload_hash: str
     ) -> bool:
@@ -270,6 +280,16 @@ class KingdeeStore:
                 "VALUES (?, ?, ?, ?)",
                 (idempotency_key, request_hash, outbox_id, utc_now()),
             )
+
+    def delete_trigger_key(self, idempotency_key: str, outbox_id: str) -> bool:
+        """Forget an idempotency pointer only after its target is gone."""
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM integration_trigger_keys "
+                "WHERE idempotency_key=? AND outbox_id=?",
+                (idempotency_key, outbox_id),
+            )
+        return cursor.rowcount == 1
 
     def get_by_dedupe_key(self, dedupe_key: str) -> dict[str, Any] | None:
         with self._lock:

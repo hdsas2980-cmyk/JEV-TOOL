@@ -26,6 +26,7 @@ from jev_workspace.core.integrations.trigger_guard import (
     TriggerGuardError,
     command_status,
 )
+from jev_workspace.core.kingdee.mapping import fingerprint
 from jev_workspace.core.kingdee.source_reader import SourceRecordLookupError
 from jev_workspace.core.kingdee.sources import SourceMappings
 from jev_workspace.core.kingdee.storage import KingdeeStore
@@ -1030,15 +1031,25 @@ class KingdeeService:
                             "自动幂等记录不完整，需核查原命令。",
                             code="unknown_manual_review",
                         )
-                    if record_id is not None:
-                        existing = (
-                            self.store.bind_source_record_id(
-                                existing["outbox_id"], "nx-task:" + config.id, record_id
+                    target_state = self._probe_existing_target(config, existing)
+                    if target_state is not False:
+                        if target_state is None:
+                            raise KingdeeRequestError(
+                                "原投递命令的目标状态无法确认，请查询原命令并核对金蝶，禁止重投。",
+                                code="unknown_manual_review",
                             )
-                            or existing
-                        )
-                    existing.update(deduplicated=True, command_id=existing["outbox_id"])
-                    return command_status(existing)
+                        if record_id is not None:
+                            existing = (
+                                self.store.bind_source_record_id(
+                                    existing["outbox_id"], "nx-task:" + config.id, record_id
+                                )
+                                or existing
+                            )
+                        existing.update(deduplicated=True, command_id=existing["outbox_id"])
+                        return command_status(existing)
+                    self._release_reconciled_command(
+                        config, identity, idempotency_key, existing["outbox_id"]
+                    )
             self._assert_trigger_version(config.id, config.version)
             request_claim = "request:" + fingerprint(idempotency_key)
             claimed_request, _ = self.store.claim_trigger(request_claim, selector_hash)
@@ -1066,11 +1077,6 @@ class KingdeeService:
                 created, claim = self.store.claim_trigger(identity, payload_hash)
                 identity_claim_created = created
                 if not created:
-                    if claim["payload_hash"] != payload_hash:
-                        raise KingdeeRequestError(
-                            "该来源单据已投递或正在投递；报文变化必须人工核对目标，禁止自动新建。",
-                            code="blocked_existing_document",
-                        )
                     existing = (
                         self.store.get(claim["outbox_id"])
                         if claim["outbox_id"]
@@ -1081,28 +1087,39 @@ class KingdeeService:
                             "该来源单据正在处理或上次结果未确认，禁止重投。",
                             code="unknown_manual_review",
                         )
-                    if record_id is not None:
-                        existing = (
-                            self.store.bind_source_record_id(
-                                existing["outbox_id"], "nx-task:" + config.id, record_id
-                            )
-                            or existing
+                    target_state = self._probe_existing_target(config, existing)
+                    if target_state is None:
+                        raise KingdeeRequestError(
+                            "原投递命令的目标状态无法确认，请查询原命令并核对金蝶，禁止重投。",
+                            code="unknown_manual_review",
                         )
-                    existing.update(command_id=existing["outbox_id"], deduplicated=True)
-                    self.store.put_trigger_key(
-                        idempotency_key, selector_hash, existing["outbox_id"]
-                    )
-                    self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
-                    return command_status(existing)
-                history = self.store.source_history(
-                    "nx-task:" + config.id, config.target_type, str(resolved_id)
-                )
-                if history:
-                    # Upgrade safety for outboxes accepted before durable document claims.
-                    raise KingdeeRequestError(
-                        "旧版投递记录已存在，必须人工核对后迁移；禁止自动重新建单。",
-                        code="blocked_existing_document",
-                    )
+                    if target_state is True:
+                        if claim["payload_hash"] != payload_hash:
+                            raise KingdeeRequestError(
+                                "目标系统仍存在原单据；报文变化必须人工核对，禁止自动新建。",
+                                code="blocked_existing_document",
+                            )
+                        if record_id is not None:
+                            existing = (
+                                self.store.bind_source_record_id(
+                                    existing["outbox_id"], "nx-task:" + config.id, record_id
+                                )
+                                or existing
+                            )
+                        existing.update(command_id=existing["outbox_id"], deduplicated=True)
+                        self.store.put_trigger_key(
+                            idempotency_key, selector_hash, existing["outbox_id"]
+                        )
+                        self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
+                        return command_status(existing)
+                    self.store.release_bound_trigger_claim(identity, claim["outbox_id"])
+                    created, claim = self.store.claim_trigger(identity, payload_hash)
+                    identity_claim_created = created
+                    if not created:
+                        raise KingdeeRequestError(
+                            "来源身份刚完成并发变化，请重新查询后重试。",
+                            code="unknown_manual_review",
+                        )
                 try:
                     self.targets.ensure_new_record(config, data, form_id)
                     if result.get("unit_snapshot_digest"):
@@ -1184,6 +1201,44 @@ class KingdeeService:
             "base_url": "",
             "account_id": str(getattr(config, "target_account", "")),
         }
+
+    def _probe_existing_target(self, config, existing: dict[str, Any]) -> bool | None:
+        """Ask the original target account whether a historical command still exists.
+
+        ``True`` means the target is present, ``False`` means it was deleted,
+        and ``None`` means the target state could not be proven. Local outbox
+        history alone is never treated as proof that a target still exists.
+        """
+        fid = str(existing.get("kingdee_fid") or "").strip()
+        if not fid:
+            return None
+        binding = self.store.setting("integration-command-target:" + existing["outbox_id"])
+        if not isinstance(binding, dict):
+            return None
+        try:
+            observed = self.targets.command_document_status(
+                binding,
+                existing.get("form_id") or self._DOCUMENT_FORMS.get(config.target_type, ""),
+                fid,
+                existing.get("document_type") or config.target_type,
+            )
+        except Exception:  # noqa: BLE001 - target probe must fail closed as unknown
+            return None
+        if observed.get("kingdee_document_exists") is True:
+            return True
+        if observed.get("kingdee_document_exists") is False and observed.get("kingdee_query_status") == "not_found":
+            return False
+        return None
+
+    def _release_reconciled_command(
+        self, config, identity: str, idempotency_key: str, outbox_id: str
+    ) -> None:
+        """Remove local dedupe pointers only after live target absence is proven."""
+        self.store.release_bound_trigger_claim(identity, outbox_id)
+        self.store.release_bound_trigger_claim(
+            "request:" + fingerprint(idempotency_key), outbox_id
+        )
+        self.store.delete_trigger_key(idempotency_key, outbox_id)
 
     def _assert_trigger_version(self, task_id: str, version: int) -> None:
         current = self.configurations.get(task_id)

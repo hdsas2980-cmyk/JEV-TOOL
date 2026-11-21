@@ -359,3 +359,124 @@ def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
         )
     finally:
         service.close()
+
+
+def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch):
+    monkeypatch.setattr(
+        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
+    )
+    service = KingdeeService.in_memory()
+    config = IntegrationConfig(
+        id="task-recreate-after-target-delete",
+        name="目标删除后允许重建",
+        target_system="kingdee",
+        target_type="unit_group",
+        source_id="source",
+        source_database="YP",
+        target_account="account",
+        target_profile_id="target",
+        source_entities=[
+            SourceEntity("table", "dbo", "UNITGROUP", "UNITGROUP", "uGroupID")
+        ],
+        mappings=[
+            FieldMapping(
+                "Model.FNumber",
+                ExpressionNode("constant", "UG-RECREATE"),
+                "text",
+                True,
+                "header",
+            )
+        ],
+        target_actions=["Save"],
+        enabled=True,
+        status="enabled",
+        target_options={
+            "route_review": {"form_id": "BD_UNITGROUP"},
+            "trigger_selector": "record_id",
+        },
+    )
+    service.configurations.save(config.to_dict())
+
+    class Source:
+        revision = 0
+
+        @staticmethod
+        def resolve_integration_record(_config, *, record_id=None, business_no=None):
+            assert record_id == "5145" and business_no is None
+            return "UG-RECREATE"
+
+        @staticmethod
+        def integration_trigger_guard(_config, record_key):
+            assert record_key == "UG-RECREATE"
+            return {"revision": Source.revision}
+
+        @staticmethod
+        def integration_trigger_identity(_config):
+            return {"database": "YP", "table": "UNITGROUP"}
+
+        @staticmethod
+        def integration_preview(_config, **kwargs):
+            return {
+                "status": "sample_validated",
+                "errors": [],
+                "has_more": False,
+                "documents": [
+                    {
+                        "data": {
+                            "Model": {
+                                "FNumber": "UG-RECREATE",
+                                "FDescription": f"revision-{Source.revision}",
+                            }
+                        }
+                    }
+                ],
+            }
+
+    class Client:
+        configured = True
+        count = 0
+
+        @staticmethod
+        def save(*, form_id, data):
+            Client.count += 1
+            return KingdeeOperationResult(
+                "save", True, str(9000 + Client.count), "UG-RECREATE", {"ok": True}
+            )
+
+    class Targets:
+        @staticmethod
+        def dispatch_client(_config):
+            return Client()
+
+        @staticmethod
+        def command_binding(_config):
+            return {
+                "profile_id": "target",
+                "system": "kingdee",
+                "base_url": "http://test.invalid/K3Cloud",
+                "account_id": "account",
+            }
+
+        @staticmethod
+        def command_document_status(binding, form_id, fid, document_type):
+            return {
+                "kingdee_query_status": "not_found",
+                "kingdee_status_verified": False,
+                "kingdee_document_exists": False,
+            }
+
+        @staticmethod
+        def ensure_new_record(*_args):
+            return None
+
+    service.sources = Source()
+    service.targets = Targets()
+    try:
+        first = service.trigger_task(config.id, selector={"record_id": "5145"})
+        Source.revision = 1
+        second = service.trigger_task(config.id, selector={"record_id": "5145"})
+        assert first["outbox_id"] != second["outbox_id"]
+        assert Client.count == 2
+        assert service.store.stats()["total"] == 2
+    finally:
+        service.close()
