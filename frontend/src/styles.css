@@ -1436,6 +1436,11 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
   .header-right { gap: 9px; margin-left: 8px; }
 }
 .execution-task-table { min-width: 1060px; }
-.execution-task-table td { vertical-align: top; overflow-wrap: anywhere; }
+.execution-task-table th:nth-child(1) { width: 21%; }
+.execution-task-table th:nth-child(2) { width: 7%; }
+.execution-task-table th:nth-child(3) { width: 31%; }
+.execution-task-table th:nth-child(4) { width: 29%; }
+.execution-task-table th:nth-child(5) { width: 12%; }
+.execution-task-table td { padding-block: 9px; vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
 .execution-task-table td > strong, .execution-task-table td > code, .execution-task-table td > small { display: block; }
-.execution-task-table td > small { margin-top: 5px; line-height: 1.6; }
+.execution-task-table td > small { margin-top: 5px; font-size: 12px; line-height: 1.6; }

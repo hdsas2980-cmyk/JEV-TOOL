@@ -26,6 +26,12 @@ test('执行摘要展示全部来源表别名主键及目标账套动作链', ()
   for (const text of ['金蝶测试', 'kingdee', 'account-1', 'unit_group', 'BD_UNITGROUP', 'Save → Submit']) assert.ok(target.includes(text), text);
 });
 
+test('来源目标长标识可换行且不被状态列挤占', async () => {
+  const css = await readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.execution-task-table th:nth-child(2) { width: 7%; }'));
+  assert.ok(css.includes('white-space: normal; overflow-wrap: anywhere;'));
+});
+
 test('摘要安全转义且明确显示未配置和失效连接', () => {
   const source = executionSourceSummary({source:{id:'<img>', connection_available:false}, source_entities:[{name:'<script>', key:'"ID"'}]});
   assert.doesNotMatch(source, /<img>|<script>/);
