@@ -5,6 +5,7 @@ import { openTaskEditor, openNewTaskEditor } from './task-editor.js';
 import { openConnectionEditor } from './connection-editor.js';
 import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
 import { confirmAction, notify } from './component-library.js';
+import { executionSourceSummary, executionTargetSummary } from './execution-summary.js';
 
 const modules = {
   system: {
@@ -17,7 +18,7 @@ const modules = {
     title: '考勤服务', kicker: '采集与缓存', nav: [['overview', 'API接口'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
   },
   integration: {
-    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true, hidden: true
+    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
   },
   execution: {
     title: '集成执行', kicker: '任务运行与联调', nav: [['tasks', '任务状态'], ['records', '执行记录'], ['evidence', '联调留痕']], requiresAuth: true
@@ -334,12 +335,10 @@ function executionTaskLabel(task) {
 function renderExecutionTasks(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
   if (!items.length) return renderEmpty('暂无可执行任务', '任务配置仍由原集成服务维护。');
-  return '<div class="table-wrap"><table class="data-table task-table"><thead><tr><th>任务</th><th>配置版本</th><th>状态</th><th>来源 / 目标</th><th>操作</th></tr></thead><tbody>' + items.map((task) => {
+  return '<div class="table-wrap"><table class="data-table execution-task-table"><thead><tr><th>任务 / 版本</th><th>状态</th><th>来源信息</th><th>目标信息 / 动作链</th><th>操作</th></tr></thead><tbody>' + items.map((task) => {
     const id = task.id || '';
     const enabled = task.enabled === true || task.status === 'enabled';
-    const source = task.source?.name || task.source?.entity || task.source_entities?.[0]?.name || task.source_entities?.[0]?.entity || '来源配置';
-    const target = task.target?.type || task.target_type || '目标配置';
-    return '<tr><td><strong>' + showValue(executionTaskLabel(task)) + '</strong><code>' + escapeHtml(id) + '</code></td><td>' + showValue(task.version, '—') + '</td><td><span class="state-pill ' + (enabled ? 'state-enabled' : 'state-disabled') + '">' + statusLabel(task.status || enabled) + '</span></td><td>' + escapeHtml(source) + ' → ' + escapeHtml(target) + '</td><td><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="' + (enabled ? 'disable' : 'enable') + '" data-task-id="' + escapeHtml(id) + '" data-task-version="' + escapeHtml(task.version ?? '') + '" title="' + (enabled ? '停用任务' : '启用任务') + '">' + icon(enabled ? 'pause' : 'play', 16) + '</button><button type="button" class="table-action" data-execution-task="' + escapeHtml(id) + '" data-execution-version="' + escapeHtml(task.version ?? '') + '">查看记录</button></div></td></tr>';
+    return '<tr><td><strong>' + showValue(executionTaskLabel(task)) + '</strong><code>' + escapeHtml(id) + '</code><small>配置版本：' + showValue(task.version, '—') + '</small></td><td><span class="state-pill ' + (enabled ? 'state-enabled' : 'state-disabled') + '">' + statusLabel(task.status || enabled) + '</span></td><td>' + executionSourceSummary(task) + '</td><td>' + executionTargetSummary(task) + '</td><td><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="' + (enabled ? 'disable' : 'enable') + '" data-task-id="' + escapeHtml(id) + '" data-task-version="' + escapeHtml(task.version ?? '') + '" title="' + (enabled ? '停用任务' : '启用任务') + '">' + icon(enabled ? 'pause' : 'play', 16) + '</button><button type="button" class="table-action" data-execution-task="' + escapeHtml(id) + '" data-execution-version="' + escapeHtml(task.version ?? '') + '">查看记录</button></div></td></tr>';
   }).join('') + '</tbody></table></div>';
 }
 function renderExecutionRecords(data) {
@@ -364,7 +363,7 @@ function renderExecutionEvidence(data) {
 }
 function renderExecution() {
   if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
-  if (state.context === 'tasks') return pageFrame('任务状态', '只维护启停与运行入口；任务定义仍由原集成服务后台复用', renderExecutionTasks(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'tasks') return pageFrame('任务状态', '与集成服务共用任务；配置和接口在集成服务查看，复测结果在此留痕', renderExecutionTasks(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
   if (state.context === 'records') return pageFrame('执行记录', state.executionTask ? '任务：' + escapeHtml(state.executionTask) : '按任务查看状态、失败原因、耗时与目标查询结果', renderExecutionRecords(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
   return pageFrame('联调留痕', state.executionTask ? '任务：' + escapeHtml(state.executionTask) : '将业务确认、问题和解决过程关联到任务配置版本', renderExecutionEvidence(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
 }

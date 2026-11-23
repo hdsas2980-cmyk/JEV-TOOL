@@ -1435,3 +1435,7 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
   .header-menu-trigger { padding-inline: 11px; }
   .header-right { gap: 9px; margin-left: 8px; }
 }
+.execution-task-table { min-width: 1060px; }
+.execution-task-table td { vertical-align: top; overflow-wrap: anywhere; }
+.execution-task-table td > strong, .execution-task-table td > code, .execution-task-table td > small { display: block; }
+.execution-task-table td > small { margin-top: 5px; line-height: 1.6; }

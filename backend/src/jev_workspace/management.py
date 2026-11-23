@@ -29,7 +29,10 @@ from jev_workspace.core.api.auth import has_valid_query_access_token
 from jev_workspace.core.api.schemas import to_response
 from jev_workspace.core.domain.errors import UnsupportedImageError
 from jev_workspace.core.domain.models import CardSide
-from jev_workspace.core.integrations.business_parameters import COMMON_PARAMETER_SPECS
+from jev_workspace.core.integrations.business_parameters import (
+    COMMON_PARAMETER_SPECS,
+    default_business_parameters,
+)
 from jev_workspace.core.integrations.configuration import IntegrationConfig
 from jev_workspace.core.integrations.expression import (
     format_expression,
@@ -243,8 +246,11 @@ def tasks(request: Request):
 
 @router.get("/v1/integration/execution/tasks")
 def execution_tasks(request: Request):
-    """Operational projection used by the lightweight 集成执行 menu."""
-    items = service(request).configurations.list_available()
+    """Read the same task definitions, projecting only operational metadata."""
+    integration = service(request)
+    items = integration.configurations.list_available()
+    sources = {item["id"]: item for item in integration.sources.sources()}
+    targets = {item["id"]: item for item in integration.targets.list()}
     return {
         "items": [
             {
@@ -253,10 +259,27 @@ def execution_tasks(request: Request):
                 "version": item.get("version"),
                 "enabled": bool(item.get("enabled")),
                 "status": item.get("status"),
-                "source": item.get("source", {}),
-                "source_entities": item.get("source_entities", []),
-                "target": item.get("target", {}),
+                "source": {
+                    "id": item["source_id"],
+                    "name": sources.get(item["source_id"], {}).get("name", ""),
+                    "database": item["source_database"],
+                    "connection_available": item["source_id"] in sources,
+                },
+                "source_entities": [
+                    {key: entity.get(key, "") for key in ("kind", "schema", "name", "alias", "key")}
+                    for entity in item.get("source_entities", [])
+                ],
+                "target": {
+                    "id": item.get("target_profile_id", ""),
+                    "name": targets.get(item.get("target_profile_id"), {}).get("name", ""),
+                    "system": item["target_system"],
+                    "type": item["target_type"],
+                    "account": item["target_account"],
+                    "connection_available": item.get("target_profile_id") in targets,
+                    "form_id": default_business_parameters(IntegrationConfig.from_dict(item))["target"]["form_id"],
+                },
                 "target_type": item.get("target_type"),
+                "target_actions": item.get("target_actions", []),
                 "updated_at": item.get("updated_at"),
             }
             for item in items
