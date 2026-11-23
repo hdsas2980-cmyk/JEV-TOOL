@@ -17,7 +17,10 @@ const modules = {
     title: '考勤服务', kicker: '采集与缓存', nav: [['overview', 'API接口'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
   },
   integration: {
-    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
+    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true, hidden: true
+  },
+  execution: {
+    title: '集成执行', kicker: '任务运行与联调', nav: [['tasks', '任务状态'], ['records', '执行记录'], ['evidence', '联调留痕']], requiresAuth: true
   }
 };
 
@@ -37,7 +40,10 @@ const state = {
   loadSequence: 0,
   apiExample: null,
   settingsOpenGroup: 'system',
-  integrationLogTask: ''
+  integrationLogTask: '',
+  executionTask: '',
+  executionTaskVersion: null,
+  executionQuery: null
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -69,8 +75,8 @@ function navButton(module, key, label) {
   return `<button type="button" role="menuitem" class="header-submenu-item ${active ? 'active' : ''}" data-module="${escapeHtml(module)}" data-context="${escapeHtml(key)}" ${active ? 'aria-current="page"' : ''}>${escapeHtml(label)}</button>`;
 }
 function renderSidebar() {
-  const groups = Object.entries(modules).map(([key, definition]) => {
-    const icons = {system:'⚙', ocr:'▧', attendance:'◷', integration:'⇄'};
+  const groups = Object.entries(modules).filter(([, definition]) => !definition.hidden).map(([key, definition]) => {
+    const icons = {system:'⚙', ocr:'▧', attendance:'◷', integration:'⇄', execution:'▶'};
     const children = definition.nav.map(([context, label]) => navButton(key, context, label)).join('');
     return `<section class="header-menu ${state.module === key ? 'active' : ''}"><button type="button" class="header-menu-trigger" data-module="${escapeHtml(key)}" aria-haspopup="menu" ${definition.disabled ? 'disabled' : ''}><span class="header-menu-icon" aria-hidden="true">${icons[key] || '•'}</span><span>${escapeHtml(definition.title)}</span>${definition.disabled ? '<small>规划中</small>' : ''}<span class="header-menu-chevron" aria-hidden="true">⌄</span></button><div class="header-submenu" role="menu" aria-label="${escapeHtml(definition.title)}">${children}</div></section>`;
   }).join('');
@@ -322,6 +328,46 @@ function renderCatalog(data) {
   if (!types.length && !functions.length && !variables.length) return renderEmpty('暂无集成目录', '服务没有返回目标类型、函数或变量目录。');
   return '<div class="catalog-grid"><article class="panel"><div class="panel-heading"><h2>目标类型</h2><span class="count-badge">' + types.length + '</span></div><div class="catalog-list">' + types.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.code, '未命名') + '</strong><code>' + showValue(item.code, '无 code') + '</code><span>' + (Array.isArray(item.fields) ? item.fields.length : 0) + ' 个字段 · ' + (Array.isArray(item.action_chains) ? item.action_chains.length : 0) + ' 条动作链</span></div>').join('') + '</div></article><article class="panel"><div class="panel-heading"><h2>表达式函数</h2><span class="count-badge">' + functions.length + '</span></div><div class="catalog-list">' + functions.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名函数') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div><div class="panel-heading catalog-subheading"><h2>共享变量</h2><span class="count-badge">' + variables.length + '</span></div><div class="catalog-list">' + variables.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名变量') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div></article></div>';
 }
+function executionTaskLabel(task) {
+  return task?.name || task?.id || '未命名任务';
+}
+function renderExecutionTasks(data) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) return renderEmpty('暂无可执行任务', '任务配置仍由原集成服务维护。');
+  return '<div class="table-wrap"><table class="data-table task-table"><thead><tr><th>任务</th><th>配置版本</th><th>状态</th><th>来源 / 目标</th><th>操作</th></tr></thead><tbody>' + items.map((task) => {
+    const id = task.id || '';
+    const enabled = task.enabled === true || task.status === 'enabled';
+    const source = task.source?.name || task.source?.entity || '来源配置';
+    const target = task.target?.type || task.target_type || '目标配置';
+    return '<tr><td><strong>' + showValue(executionTaskLabel(task)) + '</strong><code>' + escapeHtml(id) + '</code></td><td>' + showValue(task.version, '—') + '</td><td><span class="state-pill ' + (enabled ? 'state-enabled' : 'state-disabled') + '">' + statusLabel(task.status || enabled) + '</span></td><td>' + escapeHtml(source) + ' → ' + escapeHtml(target) + '</td><td><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="' + (enabled ? 'disable' : 'enable') + '" data-task-id="' + escapeHtml(id) + '" data-task-version="' + escapeHtml(task.version ?? '') + '" title="' + (enabled ? '停用任务' : '启用任务') + '">' + icon(enabled ? 'pause' : 'play', 16) + '</button><button type="button" class="table-action" data-execution-task="' + escapeHtml(id) + '" data-execution-version="' + escapeHtml(task.version ?? '') + '">查看记录</button></div></td></tr>';
+  }).join('') + '</tbody></table></div>';
+}
+function renderExecutionRecords(data) {
+  const taskId = state.executionTask;
+  if (!taskId) return renderEmpty('请选择任务', '从“任务状态”进入某个任务后查看执行记录。');
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const query = state.executionQuery;
+  const queryPanel = query ? '<article class="panel execution-query-result"><div class="panel-heading"><h2>查询结果</h2><span class="tag ' + (query.found ? 'tag-success' : 'tag-muted') + '">' + (query.found ? '已找到' : '未找到') + '</span></div><pre class="code-block">' + escapeHtml(JSON.stringify(query.result || query, null, 2)) + '</pre></article>' : '';
+  const table = !items.length ? renderEmpty('暂无执行记录', '该任务尚未产生可查询的JEV投递记录。') : '<div class="table-wrap"><table class="data-table"><thead><tr><th>来源记录</th><th>状态</th><th>目标单据</th><th>耗时 / 错误</th><th>操作</th></tr></thead><tbody>' + items.map((item) => {
+    const timing = item.performance?.total?.ms ?? item.performance?.total_ms ?? '';
+    const failure = item.error_code || item.error_message || '';
+    return '<tr><td><code>' + showValue(item.source_record_id, '—') + '</code><small>' + showValue(item.source_document_no, '') + '</small></td><td><span class="state-pill">' + showValue(item.status, '未知') + '</span><small>' + showValue(item.kingdee_save_status, '') + ' / ' + showValue(item.kingdee_submit_status, '') + '</small></td><td><code>' + showValue(item.kingdee_fid || item.kingdee_bill_no, '—') + '</code></td><td>' + (timing !== '' ? escapeHtml(String(timing)) + ' ms' : '—') + '<small class="error-text">' + escapeHtml(failure) + '</small></td><td><button type="button" class="table-action" data-execution-query="' + escapeHtml(item.source_record_id || '') + '">查询目标状态</button></td></tr>';
+  }).join('') + '</tbody></table></div>';
+  return queryPanel + table;
+}
+function renderExecutionEvidence(data) {
+  const taskId = state.executionTask;
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const rows = items.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>时间 / 版本</th><th>类型</th><th>结论</th><th>内容</th></tr></thead><tbody>' + items.map((item) => '<tr><td>' + showValue(item.created_at, '—') + '<small>v' + showValue(item.task_version, '—') + '</small></td><td>' + escapeHtml(item.kind || '—') + '</td><td><span class="state-pill">' + escapeHtml(item.status || '—') + '</span></td><td><strong>' + escapeHtml(item.title || '') + '</strong><small>' + escapeHtml(item.detail || '') + '</small></td></tr>').join('') + '</tbody></table></div>' : renderEmpty('暂无联调留痕', '每次业务确认、问题和解决结果都应追加记录。');
+  const form = taskId ? '<form id="execution-evidence-form" class="panel form-grid"><input type="hidden" name="task_id" value="' + escapeHtml(taskId) + '"><input type="hidden" name="task_version" value="' + escapeHtml(state.executionTaskVersion ?? '') + '"><label>类型<select name="kind"><option value="test_result">测试结果</option><option value="business_confirmation">业务确认</option><option value="issue">问题</option><option value="resolution">解决结果</option><option value="visualization_gap">可视化缺口</option></select></label><label>状态<select name="status"><option value="open">待跟进</option><option value="verified">已验证</option><option value="blocked">阻塞</option><option value="superseded">已被后续记录替代</option></select></label><label>标题<input name="title" maxlength="200" required></label><label>详细说明<textarea name="detail" maxlength="4000" rows="4" required></textarea></label><button class="button primary" type="submit">追加联调留痕</button></form>' : renderEmpty('请选择任务', '先从“任务状态”选择任务，再记录联调结果。');
+  return form + rows;
+}
+function renderExecution() {
+  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
+  if (state.context === 'tasks') return pageFrame('任务状态', '只维护启停与运行入口；任务定义仍由原集成服务后台复用', renderExecutionTasks(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'records') return pageFrame('执行记录', state.executionTask ? '任务：' + escapeHtml(state.executionTask) : '按任务查看状态、失败原因、耗时与目标查询结果', renderExecutionRecords(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  return pageFrame('联调留痕', state.executionTask ? '任务：' + escapeHtml(state.executionTask) : '将业务确认、问题和解决过程关联到任务配置版本', renderExecutionEvidence(state.data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+}
 function renderIntegration() {
   if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
   const items = Array.isArray(state.data?.items) ? state.data.items : [];
@@ -339,6 +385,7 @@ function renderContent() {
   else if (state.module === 'ocr') target.innerHTML = renderOcr();
   else if (state.module === 'attendance') target.innerHTML = renderAttendance();
   else if (state.module === 'integration') target.innerHTML = renderIntegration();
+  else if (state.module === 'execution') target.innerHTML = renderExecution();
   else target.innerHTML = renderSystem();
 }
 async function loadModule() {
@@ -369,6 +416,11 @@ async function loadModule() {
       else if (context === 'sources') data = await api.integration.sources();
       else if (context === 'targets') data = await api.integration.targets();
       else if (context === 'logs') data = await api.integration.logs();
+    }
+    if (module === 'execution') {
+      if (context === 'tasks') data = await api.integration.executionTasks();
+      else if (context === 'records') data = state.executionTask ? await api.integration.executionRecords(state.executionTask) : {items: []};
+      else if (context === 'evidence') data = await api.integration.executionEvidence(state.executionTask);
     }
     if (sequence !== state.loadSequence || module !== state.module || context !== state.context) return;
     state.data = data; state.loading = false; renderContent(); setStatus('就绪', `${modules[module].title} 已加载`);
@@ -452,6 +504,24 @@ async function handleTaskOperation(button){
   }
 }
 
+async function selectExecutionTask(taskId, version = null, context = 'records') {
+  state.executionTask = taskId;
+  state.executionTaskVersion = version ? Number(version) : state.executionTaskVersion;
+  state.executionQuery = null;
+  state.context = context;
+  setActiveModule('execution');
+  renderContent();
+  return loadModule();
+}
+
+async function queryExecutionRecord(recordId) {
+  if (!state.executionTask || !recordId) return;
+  try {
+    state.executionQuery = await api.integration.executionQuery(state.executionTask, recordId);
+    renderContent();
+  } catch (error) { toast(error.message, 'error'); }
+}
+
 async function handleAction(action, source = null) {
   if (action === 'login') return openLogin();
   if (action === 'logout') { try { await logout(); state.session = {authenticated:false}; state.data = null; renderSidebar();  renderContent(); toast('已退出管理面', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
@@ -483,6 +553,7 @@ document.addEventListener('submit', (event) => {
   if (event.target.id === 'ocr-form') { handleOcrSubmit(event); return; }
   if (event.target.id === 'attendance-sync-form') { event.preventDefault(); const from = $('#sync-from')?.value; const to = $('#sync-to')?.value; if (!from || !to) { toast('请选择同步日期范围。', 'error'); return; } runAttendanceSync('records', {work_date_from: from, work_date_to: to}); return; }
   if (event.target.id === 'attendance-record-filter') { event.preventDefault(); const from = $('#record-from')?.value; const to = $('#record-to')?.value; if (!from || !to) { toast('请选择读取日期范围。', 'error'); return; } const user = $('#record-user')?.value?.trim(); state.attendanceQuery.records = new URLSearchParams({work_date_from: from, work_date_to: to, ...(user ? {ding_userid: user} : {})}).toString(); loadModule(); }
+  if (event.target.id === 'execution-evidence-form') { event.preventDefault(); const form = event.target; const taskId = form.elements.task_id.value; const payload = {task_version: Number(form.elements.task_version.value), kind: form.elements.kind.value, status: form.elements.status.value, title: form.elements.title.value.trim(), detail: form.elements.detail.value.trim()}; api.integration.addExecutionEvidence(taskId, payload).then(() => { toast('联调留痕已追加', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')); }
 });
 document.addEventListener('submit', (event) => {
   if (event.target.id === 'system-settings-form') { event.preventDefault(); const values = {}; event.target.querySelectorAll('[data-setting-key]').forEach((node) => { values[node.dataset.settingKey] = node.value; }); const revision = state.data?.revision; api.saveSettings(revision, values).then((result) => { toast(result.message || '设置已保存，重启后生效', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')); return; }
@@ -494,6 +565,10 @@ document.addEventListener('click', (event) => {
   if (module) { event.preventDefault(); setActiveModule(module.dataset.module); renderContent(); loadModule(); return; }
   const taskAction = event.target.closest('[data-task-action]');
   if (taskAction) { handleTaskOperation(taskAction); return; }
+  const executionTask = event.target.closest('[data-execution-task]');
+  if (executionTask) { selectExecutionTask(executionTask.dataset.executionTask, executionTask.dataset.executionVersion); return; }
+  const executionQuery = event.target.closest('[data-execution-query]');
+  if (executionQuery) { queryExecutionRecord(executionQuery.dataset.executionQuery); return; }
   const action = event.target.closest('[data-action]');
   if (action) { handleAction(action.dataset.action, action); return; }
   const task = event.target.closest('[data-task-id]');

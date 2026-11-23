@@ -106,7 +106,12 @@ export const api = {
     reconciliation: (id, payload) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/reconciliation`, {method: 'POST', body: JSON.stringify(payload)}),
     readonlyRuns: (id, limit = 50) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/readonly-runs?limit=${encodeURIComponent(limit)}`),
     readonlyPlan: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/readonly-plan`),
-    setStatus: (id, status, expected_version) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/status`, {method: 'POST', body: JSON.stringify({status, expected_version})})
+    setStatus: (id, status, expected_version) => request(`/v1/integration/tasks/${encodeURIComponent(id)}/status`, {method: 'POST', body: JSON.stringify({status, expected_version})}),
+    executionTasks: () => request('/v1/integration/execution/tasks'),
+    executionRecords: (id, limit = 100) => request(`/v1/integration/execution/tasks/${encodeURIComponent(id)}/records?limit=${encodeURIComponent(limit)}`),
+    executionQuery: (id, record_id) => request(`/v1/integration/execution/tasks/${encodeURIComponent(id)}/query?record_id=${encodeURIComponent(record_id)}`),
+    executionEvidence: (task_id = '', limit = 100) => request(`/v1/integration/execution/evidence?limit=${encodeURIComponent(limit)}${task_id ? `&task_id=${encodeURIComponent(task_id)}` : ''}`),
+    addExecutionEvidence: (id, payload) => request(`/v1/integration/execution/tasks/${encodeURIComponent(id)}/evidence`, {method: 'POST', body: JSON.stringify(payload)})
   },
   attendance: {
     overview: () => request('/v1/attendance/overview'),

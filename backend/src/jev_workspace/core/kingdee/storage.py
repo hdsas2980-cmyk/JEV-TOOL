@@ -122,6 +122,23 @@ class KingdeeStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_integration_trigger_outbox
                     ON integration_trigger_keys(outbox_id);
+                CREATE TABLE IF NOT EXISTS integration_test_evidence (
+                    evidence_id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    task_version INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    detail TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    source_record_id TEXT,
+                    command_id TEXT,
+                    supersedes_id TEXT,
+                    created_at TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE INDEX IF NOT EXISTS idx_integration_evidence_task
+                    ON integration_test_evidence(task_id, created_at DESC);
                 """
             )
             self._ensure_columns(
@@ -367,6 +384,113 @@ class KingdeeStore:
                 "SELECT COUNT(*) FROM kingdee_outbox WHERE " + where, args,
             ).fetchone()[0]
         return (row[0] if row else None), count
+
+    def integration_execution_records(
+        self, task_id: str, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """Return a redacted, task-scoped execution projection.
+
+        Payload and response bodies deliberately stay inside the store.  The
+        execution menu only needs status, target identifiers, errors and timing.
+        """
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("执行记录查询上限为 1~500。")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT outbox_id, source_record_id, source_document_id, "
+                "source_document_no, document_type, status, attempt_count, "
+                "kingdee_fid, kingdee_bill_no, kingdee_save_status, "
+                "kingdee_submit_status, kingdee_audit_status, error_code, "
+                "error_message, performance_json, created_at, updated_at, finished_at "
+                "FROM kingdee_outbox WHERE source_system=? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                ("nx-task:" + task_id, limit),
+            ).fetchall()
+        return [
+            {
+                "command_id": row["outbox_id"],
+                "source_record_id": row["source_record_id"] or row["source_document_id"],
+                "source_document_no": row["source_document_no"],
+                "document_type": row["document_type"],
+                "status": row["status"],
+                "attempt_count": row["attempt_count"],
+                "kingdee_fid": row["kingdee_fid"],
+                "kingdee_bill_no": row["kingdee_bill_no"],
+                "kingdee_save_status": row["kingdee_save_status"],
+                "kingdee_submit_status": row["kingdee_submit_status"],
+                "kingdee_audit_status": row["kingdee_audit_status"],
+                "error_code": row["error_code"],
+                "error_message": row["error_message"],
+                "performance": json_loads(row["performance_json"], {}),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "finished_at": row["finished_at"],
+            }
+            for row in rows
+        ]
+
+    def add_integration_test_evidence(self, item: dict[str, Any]) -> dict[str, Any]:
+        required = {"evidence_id", "task_id", "task_version", "kind", "title", "detail", "status", "author"}
+        if not required.issubset(item):
+            raise ValueError("联调证据字段不完整。")
+        row = {
+            "evidence_id": str(item["evidence_id"]),
+            "task_id": str(item["task_id"]),
+            "task_version": int(item["task_version"]),
+            "kind": str(item["kind"]),
+            "title": str(item["title"]),
+            "detail": str(item["detail"]),
+            "status": str(item["status"]),
+            "source_record_id": item.get("source_record_id"),
+            "command_id": item.get("command_id"),
+            "supersedes_id": item.get("supersedes_id"),
+            "created_at": item.get("created_at") or utc_now(),
+            "author": str(item["author"]),
+            "snapshot_json": json_dumps(item.get("snapshot") or {}),
+        }
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO integration_test_evidence("
+                "evidence_id,task_id,task_version,kind,title,detail,status,"
+                "source_record_id,command_id,supersedes_id,created_at,author,snapshot_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                tuple(row.values()),
+            )
+        return self._evidence_public(row)
+
+    def integration_test_evidence(
+        self, task_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("联调证据查询上限为 1~500。")
+        query = "SELECT * FROM integration_test_evidence"
+        args: list[Any] = []
+        if task_id:
+            query += " WHERE task_id=?"
+            args.append(task_id)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            rows = self._connection.execute(query, args).fetchall()
+        return [self._evidence_public(dict(row)) for row in rows]
+
+    @staticmethod
+    def _evidence_public(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "evidence_id": row["evidence_id"],
+            "task_id": row["task_id"],
+            "task_version": row["task_version"],
+            "kind": row["kind"],
+            "title": row["title"],
+            "detail": row["detail"],
+            "status": row["status"],
+            "source_record_id": row.get("source_record_id"),
+            "command_id": row.get("command_id"),
+            "supersedes_id": row.get("supersedes_id"),
+            "created_at": row["created_at"],
+            "author": row["author"],
+            "snapshot": json_loads(row.get("snapshot_json") or "{}", {}),
+        }
 
     def bind_source_record_id(
         self, outbox_id: str, source_system: str, record_id: str

@@ -80,6 +80,31 @@ def test_task_roundtrip_and_version_conflicts(admin, config):
     assert admin.post("/v1/integration/tasks/api-roundtrip/status", json={"status": "enabled", "expected_version": 1}).status_code == 409
 
 
+def test_execution_projection_and_versioned_evidence(admin, config):
+    created = admin.put("/v1/integration/tasks/api-roundtrip", json=config)
+    assert created.status_code == 200
+    version = created.json()["version"]
+    tasks = admin.get("/v1/integration/execution/tasks")
+    assert tasks.status_code == 200
+    assert tasks.json()["items"][0]["id"] == "api-roundtrip"
+    records = admin.get("/v1/integration/execution/tasks/api-roundtrip/records")
+    assert records.status_code == 200 and records.json()["items"] == []
+    query = admin.get("/v1/integration/execution/tasks/api-roundtrip/query", params={"record_id": "missing"})
+    assert query.status_code == 200 and query.json()["found"] is False
+    evidence = admin.post(
+        "/v1/integration/execution/tasks/api-roundtrip/evidence",
+        json={"task_version": version, "kind": "issue", "title": "联调入口可追踪", "detail": "验证记录已进入同一任务库。"},
+    )
+    assert evidence.status_code == 200, evidence.text
+    assert evidence.json()["task_version"] == version
+    assert admin.get("/v1/integration/execution/evidence", params={"task_id": "api-roundtrip"}).json()["items"]
+    stale = admin.post(
+        "/v1/integration/execution/tasks/api-roundtrip/evidence",
+        json={"task_version": version + 1, "kind": "issue", "title": "旧版本", "detail": "不应写入"},
+    )
+    assert stale.status_code == 409
+
+
 def test_new_task_cannot_be_enabled_by_put(admin, config):
     payload = config | {"enabled": True, "status": "enabled"}
     assert admin.put("/v1/integration/tasks/api-roundtrip", json=payload).status_code == 409
