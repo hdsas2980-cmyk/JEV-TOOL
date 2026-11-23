@@ -593,7 +593,7 @@ def _integration_logs(store, limit: int) -> list[dict]:
         ).fetchall()
         outbox_rows = store._connection.execute(
             "SELECT outbox_id, source_system, source_document_id, source_document_no, document_type, status, "
-            "kingdee_save_status, kingdee_submit_status, error_code, created_at, updated_at, finished_at "
+            "kingdee_save_status, kingdee_submit_status, error_code, created_at, updated_at, finished_at, performance_json "
             "FROM kingdee_outbox ORDER BY created_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -637,6 +637,7 @@ def _integration_logs(store, limit: int) -> list[dict]:
                 "source_document_no": row["source_document_no"],
                 "kingdee_save_status": row["kingdee_save_status"],
                 "kingdee_submit_status": row["kingdee_submit_status"],
+                "performance": json.loads(row["performance_json"]),
                 "error_code": row["error_code"],
                 "started_at": row["created_at"],
                 "updated_at": row["updated_at"],

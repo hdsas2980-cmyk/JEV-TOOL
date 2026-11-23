@@ -216,7 +216,12 @@ function renderLogTable(data, module) {
     const timestamp = item.timestamp || item.updated_at || item.finished_at || item.created_at || item.started_at;
     const action = item.action || item.kind || item.kind_label || '服务事件';
     const objectId = item.object_id || item.job_id || item.run_id || item.source_document_no || item.source_document_id || '—';
-    const detail = item.detail || item.error_code || (item.result ? JSON.stringify(item.result) : '');
+    const baseDetail = item.detail || item.error_code || (item.result ? JSON.stringify(item.result) : '');
+    const timing = item.performance;
+    const timingDetail = Number.isFinite(timing?.total?.ms)
+      ? `总耗时 ${timing.total.ms.toFixed(1)} ms · 排队 ${['record_lock_wait', 'capacity_wait', 'configuration_wait'].reduce((sum, key) => sum + (timing[key]?.ms || 0), 0).toFixed(1)} ms · 目标投递 ${(timing.target_dispatch?.ms || 0).toFixed(1)} ms`
+      : '';
+    const detail = [baseDetail, timingDetail].filter(Boolean).join('；');
     const status = item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
     return `<tr><td class="log-time"><code>${showValue(timestamp, '未记录')}</code></td><td><strong>${escapeHtml(action)}</strong></td><td><span class="state-pill">${escapeHtml(status)}</span></td><td><code>${showValue(objectId, '—')}</code></td><td>${showValue(detail, '—')}</td></tr>`;
   }).join('');

@@ -7,12 +7,20 @@ import os
 import sys
 import threading
 import uuid
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 from jev_workspace.core.deployment.environment import runtime_root
 from jev_workspace.core.integrations.configuration import IntegrationConfigurations
+from jev_workspace.core.integrations.execution_scope import (
+    ConfigurationGate,
+    KeyedLocks,
+    execution_slot,
+    measured,
+    traced_trigger,
+)
 from jev_workspace.core.integrations.kingdee.client import (
     KingdeeClient,
     KingdeeClientError,
@@ -247,7 +255,12 @@ class KingdeeService:
         self.store = store
         self.client = client or KingdeeClient()
         self._workflow_seed = workflow or KingdeeWorkflow()
-        self._dispatch_lock = threading.RLock()
+        self._dispatch_lock = ConfigurationGate()
+        self._record_locks = KeyedLocks()
+        self._command_locks = KeyedLocks()
+        self._submit_locks = KeyedLocks()
+        self._execution_slots = threading.BoundedSemaphore(4)
+        self._legacy_client_lock = threading.RLock()
         self.sources = SourceMappings(self)
         self.configurations = IntegrationConfigurations(self.store)
         self.targets = TargetProfiles(self.store)
@@ -378,8 +391,10 @@ class KingdeeService:
         client: KingdeeClient | None = None,
         task_bound: bool = False,
     ) -> dict[str, Any]:
-        with self._dispatch_lock:
-            return self._submit(request, client=client, task_bound=task_bound)
+        with self._dispatch_lock.reader():
+            normalized = self._validate_request(request, allow_task=task_bound)
+            with self._submit_locks.hold(_dedupe_key(normalized)):
+                return self._submit(normalized, client=client, task_bound=task_bound)
 
     def _submit(
         self,
@@ -393,7 +408,7 @@ class KingdeeService:
             raise KingdeeRequestError(
                 "当前部署仅允许任务绑定触发；旧版原始报文/手动入口不得绕过归档和状态门禁。"
             )
-        normalized = self._validate_request(request, allow_task=task_bound)
+        normalized = request  # validated by submit before taking the dedupe lock
         if normalized["document_type"] == "material_group" and normalized.get(
             "workflow_target"
         ) in {"submit", "audit"}:
@@ -466,8 +481,6 @@ class KingdeeService:
                 "integration-command-target:" + outbox_id,
                 normalized["command_target_binding"],
             )
-        self.store.update(outbox_id, status="validated")
-        self.store.update(outbox_id, status="mapped")
         self.store.update(outbox_id, status="queued")
 
         if normalized["dispatch_mode"] == "sync" and (client or self.client).configured:
@@ -484,9 +497,12 @@ class KingdeeService:
     def dispatch(
         self, outbox_id: str, *, client: KingdeeClient | None = None
     ) -> dict[str, Any]:
-        with self._dispatch_lock:
+        with self._dispatch_lock.reader(), self._command_locks.hold(outbox_id), (
+            self._legacy_client_lock if client is None else nullcontext()
+        ):
             return self._dispatch(outbox_id, client=client)
 
+    @measured("target_dispatch")
     def _dispatch(
         self, outbox_id: str, *, client: KingdeeClient | None = None
     ) -> dict[str, Any]:
@@ -720,6 +736,7 @@ class KingdeeService:
             "已完成配置范围内的投递；采购入库审核及凭证由目标系统财务人工处理。",
         )
 
+    @traced_trigger
     def trigger_task(
         self,
         task_id: str,
@@ -767,7 +784,9 @@ class KingdeeService:
         if business_no == "":
             business_no = None
 
-        with self._dispatch_lock:
+        with self._record_locks.hold((task_id, record_id, business_no)), execution_slot(
+            self._execution_slots, self._dispatch_lock
+        ):
             config_dict = self.configurations.get(task_id)
             if not config_dict:
                 raise KingdeeRequestError("任务不存在，不能触发。")
@@ -1120,6 +1139,7 @@ class KingdeeService:
                             "来源身份刚完成并发变化，请重新查询后重试。",
                             code="unknown_manual_review",
                         )
+                    self.store.retire_reconciled_dedupe(existing["outbox_id"])
                 try:
                     self.targets.ensure_new_record(config, data, form_id)
                     if result.get("unit_snapshot_digest"):
@@ -1234,6 +1254,7 @@ class KingdeeService:
         self, config, identity: str, idempotency_key: str, outbox_id: str
     ) -> None:
         """Remove local dedupe pointers only after live target absence is proven."""
+        self.store.retire_reconciled_dedupe(outbox_id)
         self.store.release_bound_trigger_claim(identity, outbox_id)
         self.store.release_bound_trigger_claim(
             "request:" + fingerprint(idempotency_key), outbox_id
@@ -1302,18 +1323,18 @@ class KingdeeService:
         validate, or execute the current task and therefore remains available
         after a task version change or disablement.
         """
-        history = self.store.task_record_history(task_id, record_id)
-        if not history:
+        command_id, history_count = self.store.latest_task_record(task_id, record_id)
+        if not command_id:
             return None
-        result = self.query_command(history[0]["outbox_id"])
+        result = self.query_command(command_id)
         if result is None:
             return None
         result.update(
             lookup_mode="task_record",
             trigger_task_id=task_id,
             source_record_id=record_id,
-            history_count=len(history),
-            has_previous_commands=len(history) > 1,
+            history_count=history_count,
+            has_previous_commands=history_count > 1,
         )
         return result
 

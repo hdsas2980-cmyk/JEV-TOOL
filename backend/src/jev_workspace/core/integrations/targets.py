@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
+from time import monotonic
 from urllib.parse import urlsplit
 
 from jev_workspace.core.integrations.configuration import IntegrationConfig, _config_id
@@ -53,6 +55,26 @@ class TargetProfiles:
         self._protect = protector
         self._client = client_factory
         self._lock = threading.RLock()
+        self._clients = threading.local()
+
+    def _profile_client(self, value):
+        # A client/session is never shared concurrently across worker threads.
+        from jev_workspace.core.kingdee.mapping import fingerprint
+        cache = getattr(self._clients, "cache", None)
+        if cache is None:
+            cache = self._clients.cache = OrderedDict()
+        key, now = fingerprint(value), monotonic()
+        entry = cache.pop(key, None)
+        if entry is None or now - entry[0] >= 300:
+            entry = (now, self._client(connection=KingdeeConnection(
+                base_url=_validate_target_base_url(value["base_url"]),
+                account_id=value["account_id"], username=value["username"],
+                password=self._protect(value["password_encrypted"], decrypt=True), timeout=30,
+            )))
+        cache[key] = entry
+        while len(cache) > 8:
+            cache.popitem(last=False)
+        return entry[1]
 
     @staticmethod
     def _public(value):
@@ -198,11 +220,7 @@ class TargetProfiles:
             raise ValueError("正式触发必须绑定独立目标连接，禁止使用全局账套。")
         value = self._get(config.target_profile_id)
         try:
-            return self._client(connection=KingdeeConnection(
-                base_url=_validate_target_base_url(value["base_url"]),
-                account_id=value["account_id"], username=value["username"],
-                password=self._protect(value["password_encrypted"], decrypt=True), timeout=30,
-            ))
+            return self._profile_client(value)
         except Exception:  # noqa: BLE001 - never expose credential-bearing connection errors
             raise ValueError("无法建立任务目标连接，请检查保存的地址、账套、账号和凭据。") from None
 
@@ -218,10 +236,7 @@ class TargetProfiles:
         if value["system"] != config.target_system or value["account_id"] != config.target_account:
             raise ValueError("目标连接已变化，禁止跨账套读取；请重新载入任务。")
         try:
-            client = self._client(connection=KingdeeConnection(
-                base_url=_validate_target_base_url(value["base_url"]),
-                account_id=value["account_id"], username=value["username"],
-                password=self._protect(value["password_encrypted"], decrypt=True), timeout=30))
+            client = self._profile_client(value)
         except Exception:  # noqa: BLE001 - protect credentials at the UI boundary
             raise ValueError("无法建立只读目标连接，请检查已保存的连接和凭据。") from None
         return KingdeeInspection(client), fingerprint(value)

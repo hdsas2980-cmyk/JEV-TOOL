@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from jev_workspace.core.integrations.execution_scope import measured
 from jev_workspace.core.persistence import json_dumps, json_loads, utc_now
 
 
@@ -135,11 +136,21 @@ class KingdeeStore:
                     "workflow_target": "TEXT",
                     "push_options_json": "TEXT NOT NULL DEFAULT '{}'",
                     "source_record_id": "TEXT",
+                    "performance_json": "TEXT NOT NULL DEFAULT '{}'",
                 }
             )
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_task_record "
                 "ON kingdee_outbox(source_system, source_record_id, created_at DESC)"
+            )
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_record_lookup "
+                "ON kingdee_outbox(source_system, "
+                "COALESCE(NULLIF(source_record_id,''), source_document_id), created_at DESC)"
+            )
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_created "
+                "ON kingdee_outbox(created_at DESC)"
             )
         self.recover_integration_previews()
 
@@ -333,6 +344,29 @@ class KingdeeStore:
                 ("nx-task:" + task_id, record_id),
             ).fetchall()
         return [self._row(row) for row in rows]
+
+    def retire_reconciled_dedupe(self, outbox_id: str) -> None:
+        """Keep history intact after live target absence retires its active key."""
+        with self._lock, self._connection:
+            self._connection.execute(
+                "UPDATE kingdee_outbox SET dedupe_key=? WHERE outbox_id=?",
+                ("retired:" + outbox_id, outbox_id),
+            )
+
+    def latest_task_record(self, task_id: str, record_id: str):
+        # Never load/deserialise every historical request to locate one command.
+        where = ("source_system=? AND "
+                 "COALESCE(NULLIF(source_record_id,''), source_document_id)=?")
+        args = ("nx-task:" + task_id, record_id)
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT outbox_id FROM kingdee_outbox WHERE " + where
+                + " ORDER BY created_at DESC, rowid DESC LIMIT 1", args,
+            ).fetchone()
+            count = self._connection.execute(
+                "SELECT COUNT(*) FROM kingdee_outbox WHERE " + where, args,
+            ).fetchone()[0]
+        return (row[0] if row else None), count
 
     def bind_source_record_id(
         self, outbox_id: str, source_system: str, record_id: str
@@ -643,6 +677,7 @@ class KingdeeStore:
             ).fetchone()
         return self._row(row) if row else None
 
+    @measured("outbox_persist")
     def create(self, values: dict[str, Any]) -> dict[str, Any]:
         with self._lock, self._connection:
             self._connection.execute(
@@ -678,6 +713,7 @@ class KingdeeStore:
             )
         return self.get(values["outbox_id"]) or {}
 
+    @measured("outbox_persist")
     def update(self, outbox_id: str, **changes: Any) -> dict[str, Any] | None:
         allowed = {
             "status",
@@ -695,6 +731,7 @@ class KingdeeStore:
             "kingdee_downstream_status",
             "kingdee_voucher_status",
             "response_json",
+            "performance_json",
             "error_code",
             "error_message",
             "finished_at",
@@ -758,6 +795,7 @@ class KingdeeStore:
             "kingdee_downstream_status": row["kingdee_downstream_status"],
             "kingdee_voucher_status": row["kingdee_voucher_status"],
             "response": json_loads(row["response_json"], {}),
+            "performance": json_loads(row["performance_json"], {}),
             "error_code": row["error_code"],
             "error_message": row["error_message"],
             "created_at": row["created_at"],

@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 
+from jev_workspace.core.integrations.execution_scope import measured
 from jev_workspace.core.kingdee.mapping import (
     ENTITIES,
     fingerprint,
@@ -19,6 +22,8 @@ from jev_workspace.core.kingdee.source_reader import (
     identifier,
     protect_secret,
 )
+
+_metadata_scope = ContextVar("source_metadata_scope", default=None)
 
 
 def canonical_source_key(value: str, sql_type: str):
@@ -161,6 +166,25 @@ class SourceMappings:
     def key_candidates(self, source_id: str, schema: str, table: str) -> list[dict]:
         return self.reader.key_candidates(self._source(source_id), schema, table)
 
+    @contextmanager
+    def execution_scope(self):
+        token = _metadata_scope.set({})
+        try:
+            with getattr(self.reader, "execution_scope", nullcontext)():
+                yield
+        finally:
+            _metadata_scope.reset(token)
+
+    def _execution_columns(self, source, schema, table):
+        cache = _metadata_scope.get()
+        if cache is None:
+            return self.reader.columns(source, schema, table)
+        key = (id(self.reader), fingerprint(source), schema, table)
+        if key not in cache:
+            cache[key] = self.reader.columns(source, schema, table)
+        return cache[key]
+
+    @measured("source_resolve")
     def resolve_integration_record(self, config, *, record_id: str | None = None,
                                    business_no: str | None = None) -> str:
         """Resolve a task-bound source header without accepting SQL or table names."""
@@ -191,6 +215,7 @@ class SourceMappings:
                 "database": config.source_database.casefold(),
                 "schema": root.schema.casefold(), "table": root.name.casefold()}
 
+    @measured("source_guard")
     def integration_trigger_guard(self, config, record_key: str) -> dict:
         """Observe only configured source dependencies; never assume table/status names.
 
@@ -229,7 +254,7 @@ class SourceMappings:
         if source["database"].casefold() != config.source_database.casefold():
             raise ValueError("配置库与来源连接绑定库不一致，禁止跨库预览。")
         metadata = {
-            entity.alias or entity.name: self.reader.columns(source, entity.schema, entity.name)
+            entity.alias or entity.name: self._execution_columns(source, entity.schema, entity.name)
             for entity in config.source_entities
         }
         if canonical_record_key:
@@ -241,6 +266,7 @@ class SourceMappings:
         plan = build_read_plan(config, metadata, record_key=record_key, after_key=after_key, row_limit=row_limit)
         return source, plan
 
+    @measured("source_assembly")
     def integration_preview(self, config, *, record_key=None, after_key=None,
                             document_limit=20, row_limit=2000, now=None, evaluation_id="preview",
                             canonical_record_key=False) -> dict:
@@ -323,7 +349,8 @@ class SourceMappings:
 
     def submit(self, mapping_id: str, record_id: str, *, expected_snapshot: str) -> dict:
         # Configuration and policy cannot change between fresh preview and intake.
-        with self._lock, self.delivery._dispatch_lock:
+        # Always acquire the configuration gate before the source lock.
+        with self.delivery._dispatch_lock, self._lock:
             preview = self.preview(mapping_id, record_id)
             if not expected_snapshot or preview["snapshot"] != expected_snapshot:
                 raise ValueError("来源、映射或审批策略已变化，请重新预览后确认投递。")

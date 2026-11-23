@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from jev_workspace.core.integrations.execution_scope import measured
+
 
 class KingdeeClientError(RuntimeError):
     """A classified failure while calling the Kingdee WebAPI."""
@@ -145,6 +147,7 @@ class KingdeeClient:
             response = self._post(self.DATA_CENTER_COMPAT_PATH, {}, None, **request_kwargs)
         return _extract_data_centers(response)
 
+    @measured("target_save")
     def save(self, *, form_id: str, data: dict[str, Any]) -> KingdeeOperationResult:
         """Save one document and return its Kingdee FID/bill number.
 
@@ -159,6 +162,7 @@ class KingdeeClient:
             payload={"formid": form_id, "data": data},
         )
 
+    @measured("target_group_save")
     def group_save(self, *, form_id: str, data: dict[str, Any]) -> KingdeeOperationResult:
         """Material groups use GroupSave, not a guessed BD_MATERIALGROUP form."""
         return self._operation(
@@ -167,6 +171,7 @@ class KingdeeClient:
             form_id=form_id, payload={"formid": form_id, "data": data},
         )
 
+    @measured("target_submit")
     def submit(self, *, form_id: str, fid: str, bill_no: str | None = None) -> KingdeeOperationResult:
         """Submit a saved document by FID."""
         return self._operation(
@@ -187,6 +192,7 @@ class KingdeeClient:
             },
         )
 
+    @measured("target_audit")
     def audit(self, *, form_id: str, fid: str, bill_no: str | None = None) -> KingdeeOperationResult:
         """Audit a submitted document by FID."""
         return self._operation(
@@ -209,6 +215,7 @@ class KingdeeClient:
             },
         )
 
+    @measured("target_push")
     def push(
         self,
         *,
@@ -260,7 +267,7 @@ class KingdeeClient:
                 self._session_id,
             )
         except KingdeeClientError as error:
-            if error.code in {"kingdee_auth_failed", "kingdee_http_error"}:
+            if error.code == "kingdee_auth_failed":
                 self._session_id = self._login()
                 response = self._post(
                     "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.View.common.kdsvc",
@@ -292,7 +299,7 @@ class KingdeeClient:
         try:
             response = self._post(path, payload, self._session_id)
         except KingdeeClientError as error:
-            if error.code in {"kingdee_auth_failed", "kingdee_http_error"}:
+            if error.code == "kingdee_auth_failed":
                 self._session_id = self._login()
                 response = self._post(path, payload, self._session_id)
             else:
@@ -339,6 +346,7 @@ class KingdeeClient:
         self._session_id = self._login()
         return self._session_id
 
+    @measured("target_login")
     def _login(self) -> str:
         response = self._post(
             self.login_path,
@@ -366,6 +374,7 @@ class KingdeeClient:
             raise KingdeeClientError("kingdee_auth_failed", "目标系统登录响应未返回会话标识。")
         return str(session)
 
+    @measured("target_http")
     def _post(
         self,
         path: str,

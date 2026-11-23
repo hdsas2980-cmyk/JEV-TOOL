@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import logging
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from typing import Any
+
+from jev_workspace.core.integrations.execution_scope import measured
 
 
 class SourceRecordLookupError(ValueError):
@@ -70,11 +74,42 @@ def protect_secret(value: str, *, decrypt: bool = False) -> str:
         kernel32.LocalFree(result.data)
 
 
+_read_scope = ContextVar("sql_read_scope", default=None)
+
+
 class SqlServerReader:
-    """One connection per read; paired header/detail reads share a transaction."""
+    """Request-scoped transport reuse; separate reads never share a transaction."""
+
+    @contextmanager
+    def execution_scope(self):
+        with ExitStack() as stack:
+            token = _read_scope.set((stack, {}))
+            try:
+                yield
+            finally:
+                _read_scope.reset(token)
 
     @contextmanager
     def connection(self, source: dict):
+        scope = _read_scope.get()
+        if scope is None:
+            with self._open_connection(source) as connection:
+                yield connection
+            return
+        from jev_workspace.core.kingdee.mapping import fingerprint
+        stack, connections = scope
+        key = (id(self), fingerprint(source))
+        if key not in connections:
+            connections[key] = stack.enter_context(self._open_connection(source))
+        connection = connections[key]
+        try:
+            yield connection
+        finally:
+            # Reuse transport, NOT a transaction snapshot or source locks.
+            connection.rollback()
+
+    @contextmanager
+    def _open_connection(self, source: dict):
         try:
             import pymssql
         except ImportError:
@@ -99,7 +134,12 @@ class SqlServerReader:
             raise ValueError("来源读取失败，请检查网络、只读账号、TDS 版本及表字段配置。") from None
         finally:
             if connection is not None:
-                connection.close()  # rollback only; never commit source transactions
+                try:
+                    connection.close()  # rollback only; never commit source transactions
+                except pymssql.Error:
+                    # Cleanup after a successful target Save must not turn it into
+                    # an apparent delivery failure. Do not log driver diagnostics.
+                    logging.getLogger(__name__).warning("source connection cleanup failed")
 
     def databases(self, source: dict) -> list[str]:
         """Discover accessible online user databases, without accepting SQL input."""
@@ -234,6 +274,7 @@ class SqlServerReader:
         with self.connection(source) as connection, connection.cursor() as cursor:
             return self._rows(cursor, spec, fields, limit=50)
 
+    @measured("source_query")
     def integration_sample(self, source: dict, plan) -> list[dict]:
         """Only accept plans produced by the metadata-validated integration planner."""
         from jev_workspace.core.integrations.preview import ReadPlan

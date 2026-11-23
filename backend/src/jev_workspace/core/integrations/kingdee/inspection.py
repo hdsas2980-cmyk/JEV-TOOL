@@ -44,12 +44,20 @@ class KingdeeInspection:
             raise ValueError("仅允许只读元数据、分组和列表查询。")
         if not self.client._session_id:
             self.client.login()
-        return self.client._post(
-            "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService."
-            + method + ".common.kdsvc", {"data": data}, self.client._session_id,
-            allow_list=method == "ExecuteBillQuery", max_response_bytes=8_388_608,
-            no_redirects=True, preserve_decimals=True,
-        )
+        def request():
+            return self.client._post(
+                "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService."
+                + method + ".common.kdsvc", {"data": data}, self.client._session_id,
+                allow_list=method == "ExecuteBillQuery", max_response_bytes=8_388_608,
+                no_redirects=True, preserve_decimals=True,
+            )
+        try:
+            return request()
+        except KingdeeClientError as error:
+            if error.code != "kingdee_auth_failed":
+                raise
+            self.client.login()
+            return request()
 
     @staticmethod
     def _data(response):
