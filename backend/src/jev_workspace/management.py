@@ -254,7 +254,9 @@ def execution_tasks(request: Request):
                 "enabled": bool(item.get("enabled")),
                 "status": item.get("status"),
                 "source": item.get("source", {}),
+                "source_entities": item.get("source_entities", []),
                 "target": item.get("target", {}),
+                "target_type": item.get("target_type"),
                 "updated_at": item.get("updated_at"),
             }
             for item in items

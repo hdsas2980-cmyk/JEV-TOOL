@@ -337,7 +337,7 @@ function renderExecutionTasks(data) {
   return '<div class="table-wrap"><table class="data-table task-table"><thead><tr><th>任务</th><th>配置版本</th><th>状态</th><th>来源 / 目标</th><th>操作</th></tr></thead><tbody>' + items.map((task) => {
     const id = task.id || '';
     const enabled = task.enabled === true || task.status === 'enabled';
-    const source = task.source?.name || task.source?.entity || '来源配置';
+    const source = task.source?.name || task.source?.entity || task.source_entities?.[0]?.name || task.source_entities?.[0]?.entity || '来源配置';
     const target = task.target?.type || task.target_type || '目标配置';
     return '<tr><td><strong>' + showValue(executionTaskLabel(task)) + '</strong><code>' + escapeHtml(id) + '</code></td><td>' + showValue(task.version, '—') + '</td><td><span class="state-pill ' + (enabled ? 'state-enabled' : 'state-disabled') + '">' + statusLabel(task.status || enabled) + '</span></td><td>' + escapeHtml(source) + ' → ' + escapeHtml(target) + '</td><td><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="' + (enabled ? 'disable' : 'enable') + '" data-task-id="' + escapeHtml(id) + '" data-task-version="' + escapeHtml(task.version ?? '') + '" title="' + (enabled ? '停用任务' : '启用任务') + '">' + icon(enabled ? 'pause' : 'play', 16) + '</button><button type="button" class="table-action" data-execution-task="' + escapeHtml(id) + '" data-execution-version="' + escapeHtml(task.version ?? '') + '">查看记录</button></div></td></tr>';
   }).join('') + '</tbody></table></div>';
