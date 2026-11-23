@@ -6,6 +6,7 @@ param(
     [string]$SourceAttendanceDatabase = "",
     [string]$RealTargetWriteTest = "not_performed",
     [switch]$ActivateVerifiedYPTasks,
+    [switch]$PreserveTaskConfiguration,
     [switch]$ProductionAuth,
     [switch]$DevAutoLogin,
     [string]$CodeSigningThumbprint = "",
@@ -14,6 +15,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+if ($PreserveTaskConfiguration -and $ActivateVerifiedYPTasks) {
+    throw "保留任务配置不能与任务迁移激活同时使用。"
+}
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $Backend = $PSScriptRoot
@@ -132,27 +136,29 @@ try {
     }
     & $Python -m jev_workspace @ImportArguments
     if ($LASTEXITCODE -ne 0) { throw "实际任务快照备份导入失败。" }
-    $RecordIdBackup = Join-Path $Work "pre-nx-record-id-backfill.sqlite.db"
-    & $Python (Join-Path $Project "scripts\backfill_nx_record_ids.py") `
-        --database (Join-Path $Bundle "sqlite.db") --apply --backup $RecordIdBackup
-    if ($LASTEXITCODE -ne 0) { throw "NX来源RecordID历史回填失败。" }
-    $UnitConversionBackup = Join-Path $Work "pre-unit-conversion-backfill.sqlite.db"
-    & $Python (Join-Path $Project "scripts\backfill_unit_conversion_contract.py") `
-        --database (Join-Path $Bundle "sqlite.db") --apply --backup $UnitConversionBackup
-    if ($LASTEXITCODE -ne 0) { throw "计量单位换算契约回填失败。" }
-    $MaterialCategoryBackup = Join-Path $Work "pre-material-category-backfill.sqlite.db"
-    & $Python (Join-Path $Project "scripts\backfill_material_category_contract.py") `
-        --database (Join-Path $Bundle "sqlite.db") --apply --backup $MaterialCategoryBackup
-    if ($LASTEXITCODE -ne 0) { throw "存货类别枚举变量回填失败。" }
-    $SingleUnitBackup = Join-Path $Work "pre-single-unit-backfill.sqlite.db"
-    & $Python (Join-Path $Project "scripts\backfill_single_unit_contract.py") `
-        --database (Join-Path $Bundle "sqlite.db") --apply --backup $SingleUnitBackup
-    if ($LASTEXITCODE -ne 0) { throw "单单位业务契约回填失败。" }
-    if ($ActivateVerifiedYPTasks) {
-        $NewDataTestingBackup = Join-Path $Work "pre-new-data-testing-activation.sqlite.db"
-        & $Python (Join-Path $Project "scripts\activate_new_data_testing.py") `
-            --database (Join-Path $Bundle "sqlite.db") --apply --backup $NewDataTestingBackup
-        if ($LASTEXITCODE -ne 0) { throw "新数据逐项测试任务激活失败。" }
+    if (-not $PreserveTaskConfiguration) {
+        $RecordIdBackup = Join-Path $Work "pre-nx-record-id-backfill.sqlite.db"
+        & $Python (Join-Path $Project "scripts\backfill_nx_record_ids.py") `
+            --database (Join-Path $Bundle "sqlite.db") --apply --backup $RecordIdBackup
+        if ($LASTEXITCODE -ne 0) { throw "NX来源RecordID历史回填失败。" }
+        $UnitConversionBackup = Join-Path $Work "pre-unit-conversion-backfill.sqlite.db"
+        & $Python (Join-Path $Project "scripts\backfill_unit_conversion_contract.py") `
+            --database (Join-Path $Bundle "sqlite.db") --apply --backup $UnitConversionBackup
+        if ($LASTEXITCODE -ne 0) { throw "计量单位换算契约回填失败。" }
+        $MaterialCategoryBackup = Join-Path $Work "pre-material-category-backfill.sqlite.db"
+        & $Python (Join-Path $Project "scripts\backfill_material_category_contract.py") `
+            --database (Join-Path $Bundle "sqlite.db") --apply --backup $MaterialCategoryBackup
+        if ($LASTEXITCODE -ne 0) { throw "存货类别枚举变量回填失败。" }
+        $SingleUnitBackup = Join-Path $Work "pre-single-unit-backfill.sqlite.db"
+        & $Python (Join-Path $Project "scripts\backfill_single_unit_contract.py") `
+            --database (Join-Path $Bundle "sqlite.db") --apply --backup $SingleUnitBackup
+        if ($LASTEXITCODE -ne 0) { throw "单单位业务契约回填失败。" }
+        if ($ActivateVerifiedYPTasks) {
+            $NewDataTestingBackup = Join-Path $Work "pre-new-data-testing-activation.sqlite.db"
+            & $Python (Join-Path $Project "scripts\activate_new_data_testing.py") `
+                --database (Join-Path $Bundle "sqlite.db") --apply --backup $NewDataTestingBackup
+            if ($LASTEXITCODE -ne 0) { throw "新数据逐项测试任务激活失败。" }
+        }
     }
     if ((Get-Content -LiteralPath $Config -ErrorAction Stop) -match '^JEV_ADMIN_PASSWORD_HASH=') {
         throw "候选包配置意外携带管理员密码哈希，拒绝继续打包。"
@@ -217,6 +223,7 @@ try {
         product="JEV工作台"; version=$ProductVersion.Trim(); built_at=(Get-Date -Format o); delivery_state="candidate_not_production_accepted";
         task_snapshot_sha256=(Get-FileHash -LiteralPath (Join-Path $Bundle "sqlite.db") -Algorithm SHA256).Hash;
         yp_new_data_tasks_activated=[bool]$ActivateVerifiedYPTasks;
+        task_configuration_preserved=[bool]$PreserveTaskConfiguration;
         backend_tests="isolated_api_regression_passed"; real_target_write_test=$RealTargetWriteTest;
         distribution_scope="local_upgrade_snapshot_not_public";
         credential_note="SQLite retains existing encrypted connection configuration; jev.env preserves the inherited JEV_API_KEY and contains no admin password. Different Windows user or machine may require re-entry.";

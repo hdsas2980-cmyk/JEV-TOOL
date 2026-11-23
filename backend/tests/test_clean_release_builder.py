@@ -1,6 +1,17 @@
 from pathlib import Path
 
 
+def test_ui_only_release_can_preserve_all_task_configuration():
+    script = (Path(__file__).parents[1] / "build-windows.ps1").read_text(encoding="utf-8-sig")
+    assert "[switch]$PreserveTaskConfiguration" in script
+    assert "if ($PreserveTaskConfiguration -and $ActivateVerifiedYPTasks)" in script
+    guarded = script.split("if (-not $PreserveTaskConfiguration) {", 1)[1].split('if ((Get-Content -LiteralPath $Config', 1)[0]
+    for migration in ("backfill_nx_record_ids.py", "backfill_unit_conversion_contract.py", "backfill_material_category_contract.py", "backfill_single_unit_contract.py", "activate_new_data_testing.py"):
+        assert migration in guarded
+        assert script.count(migration) == 1
+    assert "task_configuration_preserved=[bool]$PreserveTaskConfiguration" in script
+
+
 def test_release_builder_removes_runtime_only_artifacts():
     script = (Path(__file__).parents[1] / "build-windows.ps1").read_text(encoding="utf-8-sig")
     for marker in (
