@@ -65,6 +65,23 @@
   pointer-events: none;
 }
 .jev-notification-layer::backdrop { background: transparent; pointer-events: none; }
-.jev-notification-layer .el-message { pointer-events: auto; max-width: min(680px, calc(100vw - 32px)); }
-.el-message__content { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.jev-notification-layer .el-message {
+  pointer-events: auto;
+  width: 480px;
+  min-width: 0;
+  max-width: calc(100vw - 32px);
+  min-height: 56px;
+  height: auto;
+  align-items: flex-start;
+}
+.jev-notification-layer .el-message .el-message__content {
+  flex: 1;
+  min-width: 0;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.jev-notification-layer .el-message .el-message__icon,
+.jev-notification-layer .el-message .el-message__closeBtn { flex: none; margin-top: 3px; }
 .el-message-box__message { white-space: pre-wrap; overflow-wrap: anywhere; }

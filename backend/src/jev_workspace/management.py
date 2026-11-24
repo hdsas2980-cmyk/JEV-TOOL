@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 from collections import deque
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from functools import wraps
@@ -150,6 +151,10 @@ class ConnectionRequest(StrictModel):
 
 class StatusRequest(StrictModel):
     status: Literal["enabled", "disabled"]
+    expected_version: int = Field(ge=1, strict=True)
+
+
+class CopyTaskRequest(StrictModel):
     expected_version: int = Field(ge=1, strict=True)
 
 
@@ -545,6 +550,25 @@ def delete_task(request: Request, task_id: str, expected_version: int = Query(ge
     log_activity(request, "integration", "删除任务", "success", object_id=task_id)
     return {"task_id": task_id, "deleted": True, "version": expected_version,
             "history_preserved": True, "recovery_snapshot_saved": True, "target_written": False}
+
+
+@router.post("/v1/integration/tasks/{task_id}/copy")
+@serialize_dispatch
+def copy_task(request: Request, task_id: str, payload: CopyTaskRequest):
+    source = get_config(request, task_id)
+    if source["version"] != payload.expected_version:
+        raise HTTPException(409, "原任务版本已改变，请刷新后重新确认复制。")
+    copied = deepcopy(source)
+    copied.update(id="task-" + secrets.token_hex(16), name=source["name"] + "（副本）",
+                  version=1, enabled=False, status="saved")
+    # Configuration is reusable; prior validation/confirmation evidence is not.
+    for key in ("confirmation_records", "confirmation_review_binding", "target_metadata_review"):
+        copied.get("target_options", {}).pop(key, None)
+    copied = preserve_confirmation_audit(None, copied)
+    result = service(request).configurations.save(copied)
+    log_activity(request, "integration", "复制任务", "success", object_id=result["id"],
+                 detail=f"来源任务 {task_id} · 版本 {source['version']}")
+    return result
 
 
 @router.post("/v1/integration/tasks/{task_id}/status")

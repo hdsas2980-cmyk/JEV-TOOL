@@ -55,6 +55,8 @@ export const apiDocs = {
     ['GET','/v1/integration/sources','管理员会话 Cookie','items[]','管理面接口；读取来源连接目录，不接受 NX 短期 Token。'],
     ['GET','/v1/integration/targets','管理员会话 Cookie','items[]','管理面接口；读取目标连接与账套目录，不接受 NX 短期 Token。'],
     ['GET','/v1/integration/tasks','管理员会话 Cookie','items[]','管理面接口；读取任务列表、版本与当前启停状态，不接受 NX 短期 Token。'],
+    ['POST','/v1/integration/tasks/{id}/copy','管理员会话 Cookie + X-JEV-CSRF；{expected_version}','id, name, version, enabled, status','复制配置为新 ID 的独立任务；版本 1、默认停用，不复制执行历史和确认结果，不写来源或目标。'],
+    ['DELETE','/v1/integration/tasks/{id}?expected_version={version}','管理员会话 Cookie + X-JEV-CSRF；当前版本','deleted, history_preserved, recovery_snapshot_saved, target_written','仅删除任务配置并保存恢复快照；执行历史保留，不删除来源记录或金蝶单据。'],
     ['POST','/v1/integration/tasks/validate','管理员会话 Cookie + X-JEV-CSRF；任务配置 JSON','valid, ready_for_enable, issues[], errors[], warnings[]','管理面接口；校验来源、目标、映射和实际配置约束；任务状态是唯一启停控制。'],
     ['POST','/v1/integration/tasks/{id}/preview','管理员会话 Cookie + X-JEV-CSRF；预览请求 JSON','preview_id, rows, warnings[]','管理面只读预览，不写入目标；任务 ID 仍在管理面路径中，不用于 NX 外部接口。'],
     ['POST','/v1/integration/tasks/{id}/inspection','管理员会话 Cookie + X-JEV-CSRF；{"confirm_readonly":true}','inspection_id, checks[]','管理面只读核查；不写入业务数据。'],

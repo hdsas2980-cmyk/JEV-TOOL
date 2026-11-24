@@ -82,6 +82,9 @@ export const api = {
     status: () => request('/v1/integration/status'),
     logs: (limit = 100) => request(`/v1/integration/logs?limit=${encodeURIComponent(limit)}`),
     tasks: () => request('/v1/integration/tasks'),
+    copyTask: (id, expected_version) => request(
+      '/v1/integration/tasks/' + encodeURIComponent(id) + '/copy',
+      {method: 'POST', body: JSON.stringify({expected_version})}),
     deleteTask: (id, expected_version) => request(`/v1/integration/tasks/${encodeURIComponent(id)}?expected_version=${encodeURIComponent(expected_version)}`, {method: 'DELETE'}),
     task: (id) => request(`/v1/integration/tasks/${encodeURIComponent(id)}`),
     createTask: (config) => request('/v1/integration/tasks', {method: 'POST', body: JSON.stringify(config)}),

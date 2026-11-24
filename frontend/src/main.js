@@ -315,7 +315,7 @@ function taskTarget(task) { const value = task?.target_type || task?.target?.typ
 function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
 function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
-  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderSourceList(data, connectionKind = 'source') {
   const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
@@ -488,6 +488,20 @@ async function handleOcrSubmit(event) {
 async function handleTaskOperation(button){
   const action=button.dataset.taskAction,id=button.dataset.taskId;
   if(!id||button.disabled)return;
+  if(action==='copy'){
+    button.disabled=true;
+    try{
+      const task=(state.data?.items||[]).find(item=>item.id===id);
+      if(!await confirmAction({title:'复制集成任务',
+        message:'确认复制“'+(task?.name||id)+'”？将生成独立任务 ID，名称追加“（副本）”，版本从 1 开始且默认停用。保留来源、目标和映射配置，不复制执行历史或已确认核查结果。',
+        confirmText:'确认复制',tone:'info'}))return;
+      const copied=await api.integration.copyTask(id,Number(button.dataset.taskVersion));
+      toast('已复制为“'+copied.name+'”；副本已保存并停用，可点击编辑继续配置。','success');
+      await loadModule();
+    }catch(error){toast(error.message,'error');}
+    finally{button.disabled=false;}
+    return;
+  }
   if(action==='delete'){
     button.disabled=true;
     try{
