@@ -745,13 +745,13 @@ dialog::backdrop { background: var(--color-scrim); }
 .task-table-panel .toolbar { min-height: 34px; padding-inline: 10px; border-radius: 4px 4px 0 0; }
 .task-table-panel .table-wrap { min-height: 0; border-radius: 0 0 4px 4px; }
 .task-table { min-width: 980px; }
-.task-table .task-col-identity { width: 25%; }
+.task-table .task-col-identity { width: 23%; }
 .task-table .task-col-source { width: 17%; }
 .task-table .task-col-target { width: 14%; }
 .task-table .task-col-actions { width: 16%; }
 .task-table .task-col-status { width: 9%; }
 .task-table .task-col-version { width: 7%; }
-.task-table .task-col-operation { width: 12%; }
+.task-table .task-col-operation { width: 14%; }
 .task-table th, .task-table td { height: 42px; padding-inline: 10px; }
 .task-table .task-identity { white-space: normal; }
 .task-table .task-identity strong, .task-table .task-identity code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1444,3 +1444,5 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 .execution-task-table td { padding-block: 9px; vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
 .execution-task-table td > strong, .execution-task-table td > code, .execution-task-table td > small { display: block; }
 .execution-task-table td > small { margin-top: 5px; font-size: 12px; line-height: 1.6; }
+.danger-action { color: var(--color-danger); }
+.danger-action:hover { color: var(--color-danger); background: var(--color-surface-subtle); }

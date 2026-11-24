@@ -130,8 +130,8 @@ function openApiExampleModal(module,index){
   const close=()=>{dlg.close();dlg.remove();};
   dlg.addEventListener('click',async event=>{
     if(event.target.closest('[data-example-close]')) return close();
-    if(event.target.closest('[data-example-templates]')){try{const token=dlg.querySelector('[data-example-token]')?.value;const data=await executeTokenExample('/v1/ocr/templates',{method:'GET'},token);const selector=dlg.querySelector('[data-example-template]');selector.innerHTML='<option value="">请选择模板</option>';for(const item of data.items||[]){if(!['identity','card'].includes(item.kind))continue;const option=document.createElement('option');option.value=item.id;option.textContent=item.name;selector.append(option);}}catch(error){toast(error.message,'error');}return;}
-    if(event.target.closest('[data-example-copy]')){const body=dlg.querySelector('[data-example-body]').value.trim();const headers=dlg.querySelector('.api-example-headers')?.textContent?.trim()||'';const text=[`${method} ${dlg.querySelector('[data-example-url]').value}`,headers&&`Headers:\n${headers}`,body&&`Body:\n${body}`].filter(Boolean).join('\n\n');await navigator.clipboard?.writeText(text);toast('请求已复制','success');return;}
+    if(event.target.closest('[data-example-templates]')){try{const token=dlg.querySelector('[data-example-token]')?.value;const data=await executeTokenExample('/v1/ocr/templates',{method:'GET'},token);const selector=dlg.querySelector('[data-example-template]');selector.innerHTML='<option value="">请选择模板</option>';for(const item of data.items||[]){if(!['identity','card'].includes(item.kind))continue;const option=document.createElement('option');option.value=item.id;option.textContent=item.name;selector.append(option);}toast('模板目录已读取。','success');}catch(error){toast(error.message,'error');}return;}
+    if(event.target.closest('[data-example-copy]')){const body=dlg.querySelector('[data-example-body]').value.trim();const headers=dlg.querySelector('.api-example-headers')?.textContent?.trim()||'';const text=[`${method} ${dlg.querySelector('[data-example-url]').value}`,headers&&`Headers:\n${headers}`,body&&`Body:\n${body}`].filter(Boolean).join('\n\n');try{if(!navigator.clipboard)throw new Error('当前环境不支持剪贴板，请手动复制。');await navigator.clipboard.writeText(text);toast('请求已复制','success');}catch(error){toast('复制失败：'+error.message,'error');}return;}
     if(event.target.closest('[data-example-test]')){
       const btn=event.target.closest('[data-example-test]');btn.disabled=true;const result=dlg.querySelector('[data-example-result]');
       try{
@@ -148,13 +148,13 @@ function openApiExampleModal(module,index){
         const out=queryToken?await executeTokenExample(testUrl,options,dlg.querySelector('[data-example-token]')?.value):await request(testUrl,options);
         const image=out?.image||out?.processing?.normalized_image;
         const shown=JSON.parse(JSON.stringify(out));const shownImage=shown?.image||shown?.processing?.normalized_image;if(shownImage?.data_base64)shownImage.data_base64='[图片已在下方预览，完整接口返回纯Base64]';
-        result.innerHTML='<h3>实际响应</h3><pre class="api-example-code">'+escapeHtml(JSON.stringify(shown,null,2))+'</pre>';
+        result.innerHTML='<h3>实际响应</h3><pre class="api-example-code">'+escapeHtml(JSON.stringify(shown,null,2))+'</pre>';toast('接口响应已返回，请查看实际结果。','success');
         if(image?.data_base64&&image.media_type==='image/jpeg'){
           const preview=document.createElement('img');preview.src='data:image/jpeg;base64,'+image.data_base64;preview.alt='四角裁剪后的规范图片';preview.style.cssText='display:block;max-width:100%;max-height:45vh;object-fit:contain;margin:12px auto';result.append(preview);
           const download=document.createElement('a');download.href=preview.src;download.download='normalized-card.jpg';download.textContent='下载规范图片（1011×638，300DPI）';result.append(download);
         }
       }
-      catch(error){result.innerHTML='<h3>测试失败</h3><pre class="api-example-code">'+escapeHtml(error.message)+'</pre>';}
+      catch(error){result.innerHTML='<h3>测试失败</h3><pre class="api-example-code">'+escapeHtml(error.message)+'</pre>';toast('接口测试失败：'+error.message,'error');}
       finally{btn.disabled=false;}
     }
   });
@@ -268,7 +268,7 @@ function openOcrTemplateEditor(item, onSaved) {
   dialog.querySelectorAll('[data-close]').forEach((node) => node.addEventListener('click', close));
   dialog.querySelector('[data-maximize]')?.addEventListener('click', () => toggleDialogMaximized(dialog));
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
-  dialog.querySelector('[data-reset]')?.addEventListener('click', async () => { try { const saved = await api.ocr.resetTemplateParameters(item.id); onSaved?.(saved); close(); } catch (error) { toast(error.message, 'error'); } });
+  dialog.querySelector('[data-reset]')?.addEventListener('click', async () => { try { const saved = await api.ocr.resetTemplateParameters(item.id); onSaved?.(saved); close(); toast('模板已恢复初始参数。','success'); } catch (error) { toast(error.message, 'error'); } });
   dialog.querySelector('form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const files = [...event.currentTarget.elements.samples.files];
@@ -315,7 +315,7 @@ function taskTarget(task) { const value = task?.target_type || task?.target?.typ
 function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
 function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
-  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>配置版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${showValue(version, '未发布')}</td><td class="task-operation"><div class="task-operation-actions"><button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function renderSourceList(data, connectionKind = 'source') {
   const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
@@ -429,9 +429,11 @@ async function loadModule() {
   }
 }
 async function refresh() {
-  try { state.service = await api.status(); } catch (error) { state.service = { ready: false }; if (state.module === 'system') state.error = error; }
+  let statusError = null;
+  try { state.service = await api.status(); } catch (error) { state.service = { ready: false }; statusError = error; }
   await loadModule();
   updateConnectionIndicator();
+  if (!state.error) toast(statusError ? '服务状态刷新失败：' + statusError.message : '刷新完成。', statusError ? 'error' : 'success');
 }
 function updateConnectionIndicator() {
   const ready = state.service?.ready === true;
@@ -449,10 +451,10 @@ async function submitLogin(event) {
   const form = event.currentTarget;
   const password = $('#login-password').value;
   const errorNode = $('#login-error');
-  if (!password) { errorNode.textContent = '请输入管理员密码。'; errorNode.hidden = false; return; }
+  if (!password) { errorNode.textContent = '请输入管理员密码。'; errorNode.hidden = false; toast(errorNode.textContent,'error'); return; }
   $('#login-submit').disabled = true;
   try { state.session = await login(password); $('#login-dialog').close(); renderSidebar();  await loadModule(); toast('管理会话已建立', 'success'); }
-  catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; }
+  catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; toast(error.message,'error'); }
   finally { $('#login-submit').disabled = false; }
 }
 async function pollAttendanceJob(jobId) {
@@ -460,9 +462,9 @@ async function pollAttendanceJob(jobId) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     try { state.attendanceJob = await api.attendance.job(jobId); renderContent(); if (['completed', 'failed'].includes(state.attendanceJob.status)) { toast(state.attendanceJob.status === 'completed' ? '采集任务已完成' : '采集任务失败', state.attendanceJob.status === 'completed' ? 'success' : 'error'); await loadModule(); return; } }
-    catch (error) { state.attendanceJob = {job_id: jobId, status: 'failed', error_message: error.message}; renderContent(); return; }
+    catch (error) { state.attendanceJob = {job_id: jobId, status: 'failed', error_message: error.message}; renderContent(); toast('采集状态查询失败：'+error.message,'error'); return; }
   }
-  state.attendanceJob = {job_id: jobId, status: 'failed', error: '轮询超时，未确认任务终态'}; renderContent();
+  state.attendanceJob = {job_id: jobId, status: 'failed', error: '轮询超时，未确认任务终态'}; renderContent(); toast('采集状态查询超时，未确认终态；请稍后查看记录，不要重复提交。','warning');
 }
 async function runAttendanceSync(kind, payload = null) {
   try { const job = kind === 'people' ? await api.attendance.syncPeople() : await api.attendance.syncRecords(payload); const jobId = job?.job_id || job?.id; if (!jobId) throw new Error('服务未返回 job_id。'); await pollAttendanceJob(jobId); }
@@ -485,7 +487,23 @@ async function handleOcrSubmit(event) {
 
 async function handleTaskOperation(button){
   const action=button.dataset.taskAction,id=button.dataset.taskId;
-  if(!id)return;
+  if(!id||button.disabled)return;
+  if(action==='delete'){
+    button.disabled=true;
+    try{
+      const task=(state.data?.items||[]).find(item=>item.id===id);
+      const confirmed=await confirmAction({title:'删除集成任务',
+        message:'确认删除“'+(task?.name||id)+'”（'+id+'）？删除后不再接受该任务的新触发。仅删除任务配置，保留执行历史、联调留痕和恢复快照；不会删除来源数据或金蝶单据。页面不能直接撤销。',
+        confirmText:'确认删除任务',tone:'warning'});
+      if(!confirmed)return;
+      await api.integration.deleteTask(id,Number(button.dataset.taskVersion));
+      if(state.executionTask===id){state.executionTask='';state.executionTaskVersion=null;state.executionQuery=null;}
+      toast('任务配置已删除；执行历史与恢复快照已保留。','success');
+      await loadModule();
+    }catch(error){toast(error.message,'error');}
+    finally{button.disabled=false;}
+    return;
+  }
   if(action==='edit')return openTaskEditor(id,()=>loadModule()).catch(error=>toast(error.message,'error'));
   if(action==='logs'){state.integrationLogTask=id;state.context='logs';setActiveModule('integration');renderContent();return loadModule();}
   if(action==='enable'||action==='disable'){
@@ -518,6 +536,8 @@ async function queryExecutionRecord(recordId) {
   try {
     state.executionQuery = await api.integration.executionQuery(state.executionTask, recordId);
     renderContent();
+    const result=state.executionQuery.result;
+    toast(!state.executionQuery.found?'未找到该来源记录的执行历史。':result?.kingdee_status_verified?'目标状态查询完成。':result?.error_message||'查询已返回，但目标实时状态尚未确认；请查看查询详情。', !state.executionQuery.found||!result?.kingdee_status_verified?'warning':'success');
   } catch (error) { toast(error.message, 'error'); }
 }
 
@@ -526,7 +546,7 @@ async function handleAction(action, source = null) {
   if (action === 'logout') { try { await logout(); state.session = {authenticated:false}; state.data = null; renderSidebar();  renderContent(); toast('已退出管理面', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
   if (action === 'refresh') return refresh();
   if (action === 'clear-log-filter') { state.integrationLogTask=''; return loadModule(); }
-  if (action === 'new-task') return openNewTaskEditor(() => loadModule());
+  if (action === 'new-task') return openNewTaskEditor(() => loadModule()).catch(error=>toast(error.message,'error'));
   if (action === 'sync-people') return runAttendanceSync('people');
   if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }
   if (action === 'ocr-template-create') return openOcrTemplateEditor(null, () => loadModule());

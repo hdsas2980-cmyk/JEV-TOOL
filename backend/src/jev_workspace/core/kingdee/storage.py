@@ -786,6 +786,21 @@ class KingdeeStore:
                 "DELETE FROM kingdee_settings WHERE name=?", (name,)
             )
 
+    def archive_and_delete_setting(self, name: str, expected: dict, archive_name: str) -> None:
+        """Atomically keep a recovery snapshot and reject concurrent config changes."""
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            row = self._connection.execute(
+                "SELECT value_json FROM kingdee_settings WHERE name=?", (name,)
+            ).fetchone()
+            if row is None or json_loads(row[0], {}) != expected:
+                raise ValueError("配置已被其他操作修改或删除，请刷新后重试。")
+            self._connection.execute(
+                "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?)",
+                (archive_name, json_dumps({"deleted_at": utc_now(), "config": expected})),
+            )
+            self._connection.execute("DELETE FROM kingdee_settings WHERE name=?", (name,))
+
     def settings(self, prefix: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(

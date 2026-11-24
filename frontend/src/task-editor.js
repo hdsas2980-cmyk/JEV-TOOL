@@ -3,6 +3,7 @@ import { clone, esc, steps, targetPath, expressionText, filterText, hasExpressio
 import { icon, makeDialogWindow, openPicker, suspendParent, toggleDialogMaximized } from './ui.js';
 import { mountExpression, openExpression } from './expression-editor.js';
 import {openSharedContext} from './review-dialogs.js';
+import { notifyFeedback } from './component-library.js';
 
 let dialog, draft, original, catalog={}, connections={sources:[],targets:[]}, sourceTables=[], columns=new Map(), keyCandidates=new Map(), columnErrors=new Map();
 let ui, onSaved=()=>{}, expressionController, openEpoch=0;
@@ -20,7 +21,7 @@ const BASIC_GLOBAL_PARAMETER_KEYS=new Set(['mapping.business_type','mapping.stoc
 const currentType=()=>ui?.targetMetadata?.code===draft?.target_type&&ui.targetMetadata.profile_id===draft.target_profile_id&&ui.targetMetadata.account_id===draft.target_account?ui.targetMetadata:catalog.types?.find(t=>t.code===draft.target_type)||{code:draft.target_type,label:TARGET_TYPES.find(([code])=>code===draft.target_type)?.[1]||draft.target_type,fields:[],action_chains:[]};
 const connectionChoices=(kind)=>connections[kind].map(item=>({value:item.id,label:connections[kind].filter(other=>(other.name||other.id)===(item.name||item.id)).length>1?`${item.name||item.id} · ${item.id}`:item.name||item.id,description:kind==='targets'?`账套ID：${item.account_id||'未配置'}`:`数据库：${item.database||'未配置'}`}));
 const safeExpression=node=>{try{return expressionText(node);}catch{return '[当前节点需人工核对，原值已保留]';}};
-const feedback=(message,error=false)=>{ui.feedback=message;ui.feedbackError=error;const node=$('#editor-feedback');if(node){node.textContent=message;node.title=message;node.classList.toggle('error-text',error);}};
+const feedback=(message,error=false,silent=false)=>{ui.feedback=message;ui.feedbackError=error;const node=$('#editor-feedback');if(node){node.textContent=message;node.title=message;node.classList.toggle('error-text',error);}if(!silent)notifyFeedback(message,error);};
 const backendIssues=result=>Array.isArray(result?.issues)?result.issues.filter(item=>item?.message):[];
 const issueStep=item=>steps.some(([id])=>id===item?.step)?item.step:'preview';
 const issueText=item=>{
@@ -29,7 +30,7 @@ const issueText=item=>{
   return `${label}${field}：${item.message}`;
 };
 function changed(){
-  ui.revision++;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError)feedback('有未保存修改');updateSteps();
+  ui.revision++;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError)feedback('有未保存修改',false,true);updateSteps();
 }
 function field(label,path,value,{readonly=false,required=false,type='text',hint=''}={}){
   return `<label class="editor-field"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}</span><input type="${type}" data-path="${esc(path)}" value="${esc(value)}" ${readonly?'readonly':''} ${required?'required':''}>${hint?`<small>${esc(hint)}</small>`:''}</label>`;
@@ -188,7 +189,7 @@ function render(){
   const innerScroll=sameStep?[...dialog.querySelectorAll('.source-viewport,.mapping-viewport,.table-scroll')].map(node=>({top:node.scrollTop,left:node.scrollLeft})):[];
   const focusedPath=sameStep?document.activeElement?.dataset?.path:null;
   ui.renderedStep=ui.step;
-  shell();updateSteps();feedback(ui.feedback,ui.feedbackError);
+  shell();updateSteps();feedback(ui.feedback,ui.feedbackError,true);
   $('#editor-title').textContent=ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务';
   const index=steps.findIndex(([id])=>id===ui.step);
   $('[data-action="prev"]').disabled=index<=0;
@@ -206,7 +207,7 @@ function render(){
   if(focusedPath)dialog.querySelector(`[data-path="${CSS.escape(focusedPath)}"]`)?.focus({preventScroll:true});
   const scroll=$('.editor-scroll');if(scroll)scroll.scrollTop=oldScroll;
   if(ui.step==='filters')expressionController=mountExpression($('#filter-expression'),{...expressionOptions({filter:true}),text:ui.filterText,filter:true,onChange:text=>{ui.filterText=text;ui.filterDirty=true;ui.filterError='';changed();},onParsed:(node,text)=>{draft.filters=node?[node]:[];ui.filterText=text;ui.filterDirty=false;ui.filterError='';changed();updateSteps();}});
-  if(ui.reviewVisible&&ui.step!=='preview')showIssues(ui.step);
+  if(ui.reviewVisible&&ui.step!=='preview')showIssues(ui.step,true);
 }
 function scheduleSelect(){
   const presets=[['每隔 15 分钟','每隔 15 分钟'],['每隔 2 小时','每隔 2 小时'],['每天 08:30','每天 08:30']];
@@ -305,11 +306,11 @@ async function loadSource(){
   if(!ui.sourceError)await Promise.all(draft.source_entities.map(e=>loadColumns(e,epoch)));
   feedback(ui.sourceError?`来源目录未读取：${ui.sourceError}`:'来源目录已读取',Boolean(ui.sourceError));
 }
-function showIssues(step){
+function showIssues(step,silent=false){
   const errors=issues().filter(i=>i.step===step);
   $('#step-validation-summary')?.remove();
   if(errors.length){const panel=document.createElement('section');panel.id='step-validation-summary';panel.className='step-validation-summary';panel.setAttribute('aria-label','本步检查问题');panel.innerHTML=`<strong>${errors.length} 项需要处理</strong><ul>${errors.map(item=>`<li>${esc(item.message)}</li>`).join('')}</ul>`;$('#editor-content')?.prepend(panel);}if(!errors.length)return false;
-  feedback(errors.map(i=>i.message).join('；'),true);
+  feedback(errors.map(i=>i.message).join('；'),true,silent);
   const first=$(`[data-path="${errors[0].field}"]`);first?.setAttribute('aria-invalid','true');first?.focus();return true;
 }
 async function parseFilters(){
@@ -373,9 +374,9 @@ async function handleClick(event){
   const routeBusiness=event.target.closest('[data-route-business-key]');if(routeBusiness){const root=draft.source_entities?.[0],rootAlias=root?.alias||root?.name,items=sourceFields().filter(item=>item.group===rootAlias);const item=await openPicker({title:'选择来源主表业务编号字段',items,value:sourceBusinessField(draft),parent:dialog,allowEmpty:true,empty:'请先在第二步选择来源主表并读取字段目录。'});if(item){setPath('target_options/business_parameters/source/business_field',item.value);changed();render();}return;}
   const business=event.target.closest('[data-business-pick]');if(business){const item=await openPicker({title:'选择业务参数来源字段',items:sourceFields(),parent:dialog,allowEmpty:true});if(item){setPath(business.dataset.businessPick,item.value);changed();render();}return;}
   const test=event.target.closest('[data-test]');if(test)return testConnection(test.dataset.test);
-  const removeEntity=event.target.closest('[data-remove-entity]');if(removeEntity){const index=Number(removeEntity.dataset.removeEntity),entity=draft.source_entities[index];if(!entity)return;await reviewDependencies();detachEntityReferences(entity);draft.source_entities.splice(index,1);ui.selectedEntity=-1;changed();await reviewDependencies();render();return;}
-  const removeJoin=event.target.closest('[data-remove-join]');if(removeJoin){draft.joins.splice(Number(removeJoin.dataset.removeJoin),1);changed();render();return;}
-  const removeMap=event.target.closest('[data-remove-mapping]');if(removeMap){const row=draft.mappings[Number(removeMap.dataset.removeMapping)];if(requiredMapping(row,currentType()))return feedback('目标适配器必填字段不能删除；请通过填充表达式完成映射。',true);draft.mappings.splice(Number(removeMap.dataset.removeMapping),1);ui.selectedMapping=Math.max(0,Math.min(ui.selectedMapping,draft.mappings.length-1));changed();render();return;}
+  const removeEntity=event.target.closest('[data-remove-entity]');if(removeEntity){const index=Number(removeEntity.dataset.removeEntity),entity=draft.source_entities[index];if(!entity)return;await reviewDependencies();detachEntityReferences(entity);draft.source_entities.splice(index,1);ui.selectedEntity=-1;changed();await reviewDependencies();render();feedback('来源实体已从草稿移除，尚未保存。');return;}
+  const removeJoin=event.target.closest('[data-remove-join]');if(removeJoin){draft.joins.splice(Number(removeJoin.dataset.removeJoin),1);changed();render();feedback('关联已从草稿移除，尚未保存。');return;}
+  const removeMap=event.target.closest('[data-remove-mapping]');if(removeMap){const row=draft.mappings[Number(removeMap.dataset.removeMapping)];if(requiredMapping(row,currentType()))return feedback('目标适配器必填字段不能删除；请通过填充表达式完成映射。',true);draft.mappings.splice(Number(removeMap.dataset.removeMapping),1);ui.selectedMapping=Math.max(0,Math.min(ui.selectedMapping,draft.mappings.length-1));changed();render();feedback('字段映射已从草稿移除，尚未保存。');return;}
   const readonly=event.target.closest('[data-readonly]');if(readonly)return readOnly(readonly.dataset.readonly);
   const action=event.target.closest('[data-action]')?.dataset.action;
   if(action==='close')return closeEditor();

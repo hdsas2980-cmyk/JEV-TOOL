@@ -9,6 +9,7 @@ backed by SQLite, JSON, YAML, or another configuration store.
 from __future__ import annotations
 
 import re
+from uuid import uuid4
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 
@@ -371,5 +372,13 @@ class IntegrationConfigurations:
         self.store.compare_and_put_setting(name, previous, normalized)
         return normalized
 
-    def delete(self, config_id: str) -> None:
-        self.store.delete_setting(self.PREFIX + _config_id(config_id))
+    def delete(self, config_id: str, *, expected_version: int | None = None) -> None:
+        name = self.PREFIX + _config_id(config_id)
+        previous = self.store.setting(name)
+        if previous is None:
+            raise ValueError("任务已被删除，请刷新任务列表。")
+        if expected_version is not None and previous.get("version", 1) != expected_version:
+            raise ValueError("配置版本已改变，请刷新后重新确认删除。")
+        self.store.archive_and_delete_setting(
+            name, previous, f"integration-deleted-config:{config_id}:{uuid4().hex}"
+        )

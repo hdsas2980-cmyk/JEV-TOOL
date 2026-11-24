@@ -517,6 +517,8 @@ def save_task(request: Request, task_id: str, payload: dict):
     if config.id != task_id:
         raise HTTPException(422, "地址任务ID与配置ID不一致。")
     old = service(request).configurations.get(task_id)
+    if old is None and service(request).store.settings(f"integration-deleted-config:{task_id}:"):
+        raise HTTPException(409, "任务已被删除，不能用旧编辑窗口重新保存；如需重建请显式新建任务。")
     normalized = preserve_confirmation_audit(old, config.to_dict())
     if old is None or normalized != old:
         # Saving changes cannot silently modify an active configuration in place.
@@ -527,6 +529,22 @@ def save_task(request: Request, task_id: str, payload: dict):
     result = service(request).configurations.save(normalized)
     log_activity(request, "integration", "保存任务", "success", object_id=task_id)
     return result
+
+
+@router.delete("/v1/integration/tasks/{task_id}")
+@serialize_dispatch
+def delete_task(request: Request, task_id: str, expected_version: int = Query(ge=1)):
+    # Shares the configuration gate with Save/Submit so an accepted run finishes first.
+    value = get_config(request, task_id)
+    if value["version"] != expected_version:
+        raise HTTPException(409, "配置版本已改变，请刷新后重新确认删除。")
+    try:
+        service(request).configurations.delete(task_id, expected_version=expected_version)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    log_activity(request, "integration", "删除任务", "success", object_id=task_id)
+    return {"task_id": task_id, "deleted": True, "version": expected_version,
+            "history_preserved": True, "recovery_snapshot_saved": True, "target_written": False}
 
 
 @router.post("/v1/integration/tasks/{task_id}/status")

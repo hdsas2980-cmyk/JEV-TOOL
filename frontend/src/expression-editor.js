@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { notify } from './component-library.js';
 import { esc } from './editor-model.js';
 import { icon, makeDialogWindow, suspendParent } from './ui.js';
 
@@ -36,11 +37,11 @@ export function mountExpression(root,{text='',fields=[],variables=[],functions=[
   async function parse(){
     if(pending)return null;
     const raw=area.value.trim(),version=revision;
-    if(!raw&&filter){onParsed(null,'');feedback.textContent='无附加条件';feedback.className='';return null;}
-    if(!raw){feedback.textContent='请先输入填充表达式。';feedback.className='error-text';throw new Error(feedback.textContent);}
+    if(!raw&&filter){onParsed(null,'');feedback.textContent='无附加条件';feedback.className='';notify('无附加筛选条件','info');return null;}
+    if(!raw){feedback.textContent='请先输入填充表达式。';feedback.className='error-text';notify(feedback.textContent,'error');throw new Error(feedback.textContent);}
     pending=true;root.querySelector('[data-parse]').disabled=true;feedback.textContent='正在解析…';
-    try{const result=await api.integration.parseExpression(raw);if(disposed||revision!==version)throw new Error('解析期间内容已改变，请重新检查。');onParsed(result.node,raw);feedback.textContent='解析通过 · 仅验证语法和字段引用格式，尚未验证来源数据值或业务结果';feedback.className='success-text';return result.node;}
-    catch(error){if(!disposed){feedback.textContent=error.message;feedback.className='error-text';}throw error;}
+    try{const result=await api.integration.parseExpression(raw);if(disposed||revision!==version)throw new Error('解析期间内容已改变，请重新检查。');onParsed(result.node,raw);feedback.textContent='解析通过 · 仅验证语法和字段引用格式，尚未验证来源数据值或业务结果';feedback.className='success-text';notify(feedback.textContent,'success');return result.node;}
+    catch(error){if(!disposed){feedback.textContent=error.message;feedback.className='error-text';notify(error.message,'error');}throw error;}
     finally{pending=false;if(root.isConnected)root.querySelector('[data-parse]').disabled=false;}
   }
   root.addEventListener('input',event=>{
