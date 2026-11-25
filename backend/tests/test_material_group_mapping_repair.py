@@ -34,17 +34,16 @@ def fixture():
 
 COLUMNS = [{"name": "RecordID", "type": "bigint"}, {"name": "rem", "type": "nvarchar"},
            {"name": "mgID", "type": "nvarchar"}, {"name": "pmgID", "type": "nvarchar"},
-           {"name": "kgCode", "type": "bigint"}]
+           {"name": "kdCode", "type": "bigint"}, {"name": "kdCode2", "type": "bigint"}]
 
 
-def preview(task, remark, *, parent_id=None, parent_kg=None, current_id="0101"):
+def preview(task, remark, *, parent_id=None, parent_fid=None, current_id="0101"):
     config = IntegrationConfig.from_dict(task)
-    plan = build_read_plan(config, {"WMMG": COLUMNS, "parent_group": COLUMNS})
+    plan = build_read_plan(config, {"WMMG": COLUMNS})
     result = preview_rows(config, plan, [{
         "WMMG.RecordID": 1, "WMMG.rem": remark, "WMMG.mgID": current_id,
-        "WMMG.pmgID": parent_id, "WMMG.kgCode": 987654,
-        "parent_group.mgID": parent_id if parent_kg is not None else None,
-        "parent_group.kgCode": parent_kg,
+        "WMMG.pmgID": parent_id, "WMMG.kdCode": 987654,
+        "WMMG.kdCode2": parent_fid,
     }])
     assert result["errors"] == []
     assert result["target_written"] is False
@@ -63,11 +62,12 @@ def test_only_missing_rows_added_and_repeat_is_noop():
     assert task == original
     assert changed["mappings"][:3] == task["mappings"]
     assert len(changed["mappings"]) == 5
-    affected = {"mappings", "source_entities", "joins", "filters"}
+    affected = {"mappings", "filters"}
     assert {k: v for k, v in changed.items() if k not in affected} == {
         k: v for k, v in task.items() if k not in affected}
-    assert changed["source_entities"][:1] == task["source_entities"]
-    assert len(changed["joins"]) == len(changed["filters"]) == 1
+    assert changed["source_entities"] == task["source_entities"]
+    assert "joins" not in changed
+    assert len(changed["filters"]) == 1
     assert module.repair(changed, COLUMNS) == changed
 
 
@@ -100,15 +100,16 @@ def test_missing_or_nontext_remark_is_not_guessed(columns):
         module.repair(task, columns)
 
 
-def test_child_uses_parent_kgcode_not_current_kgcode():
+def test_child_uses_kdcode2_not_current_kdcode_without_self_join():
     task = module.repair(fixture(), COLUMNS)
-    data = payload(task, "Child", parent_id="01", parent_kg=110118)
+    data = payload(task, "Child", parent_id="01", parent_fid=110118)
     assert data["FParentId"] == 110118
     assert "GroupPkId" not in data
     config = IntegrationConfig.from_dict(task)
-    plan = build_read_plan(config, {"WMMG": COLUMNS, "parent_group": COLUMNS})
-    assert "LEFT JOIN [dbo].[WMMG] AS [parent_group]" in plan.sql
-    assert "[WMMG].[pmgID] = [parent_group].[mgID]" in plan.sql
+    plan = build_read_plan(config, {"WMMG": COLUMNS})
+    assert "JOIN" not in plan.sql
+    assert "[WMMG].[kdCode2]" in plan.sql
+    assert "kgCode" not in plan.sql
 
 
 @pytest.mark.parametrize("parent_id", [None, "", "  "])
@@ -117,42 +118,105 @@ def test_blank_parent_means_root(parent_id):
     assert payload(task, None, parent_id=parent_id)["FParentId"] == 0
 
 
-@pytest.mark.parametrize("parent_kg", [None, 0, -1])
-def test_parent_without_positive_fid_is_not_silently_sent_as_root(parent_kg):
+@pytest.mark.parametrize("parent_fid", [None, 0, -1])
+def test_parent_without_positive_fid_is_not_silently_sent_as_root(parent_fid):
     task = module.repair(fixture(), COLUMNS)
-    result = preview(task, None, parent_id="01", parent_kg=parent_kg)
+    result = preview(task, None, parent_id="01", parent_fid=parent_fid)
     assert result["documents"] == []
     assert result["status"] == "empty"
 
 
 def test_self_parent_is_not_sent():
     task = module.repair(fixture(), COLUMNS)
-    assert preview(task, None, parent_id="01", parent_kg=110118, current_id="01")["documents"] == []
+    assert preview(task, None, parent_id="01", parent_fid=110118, current_id="01")["documents"] == []
 
 
-def test_prior_unapplied_placeholder_becomes_parent_lookup():
+def test_prior_unapplied_placeholder_uses_current_rows_parent_fid():
     task = fixture()
     task["mappings"].append({"target": "FParentId", "target_type": "integer",
         "scope": "header", "required": False, "use_target_default": True,
         "expression": {"kind": "constant"}})
     changed = module.repair(task, COLUMNS)
     assert len(changed["mappings"]) == 5
-    assert payload(changed, "note", parent_id="01", parent_kg=110118)["FParentId"] == 110118
+    assert payload(changed, "note", parent_id="01", parent_fid=110118)["FParentId"] == 110118
 
 
-def test_alias_conflict_is_not_overwritten():
+def test_existing_alias_is_untouched_and_no_parent_alias_is_added():
     task = fixture()
     task["source_entities"].append({"name": "AnotherTable", "alias": "parent_group"})
-    with pytest.raises(ValueError, match="alias already exists"):
-        module.repair(task, COLUMNS)
+    task["joins"] = [{"left_entity": "WMMG", "left_field": "RecordID", "join_type": "LEFT",
+                      "right_entity": "parent_group", "right_field": "RecordID"}]
+    changed = module.repair(task, COLUMNS)
+    assert changed["source_entities"] == task["source_entities"]
+    assert changed["joins"] == task["joins"]
 
 
 def test_missing_hierarchy_columns_require_review():
     with pytest.raises(ValueError, match="mgID/pmgID"):
-        module.repair(fixture(), [{"name": "rem", "type": "nvarchar"}])
+        module.repair(fixture(), [c for c in COLUMNS if c["name"] != "pmgID"])
 
 
-def test_save_return_identifies_current_row_for_nx_kgcode_writeback():
+@pytest.mark.parametrize("field_type", [None, "nvarchar", "varchar", "bit", "float"])
+def test_missing_or_incompatible_new_field_never_falls_back_to_legacy(field_type):
+    columns = [c for c in COLUMNS if c["name"] != "kdCode2"]
+    columns.extend({"name": name, "type": "bigint"} for name in ("kgCode", "kgCode2", "pkdCode"))
+    if field_type is not None:
+        columns.append({"name": "kdCode2", "type": field_type})
+    with pytest.raises(ValueError, match=r"WMMG.kdCode2 must exist and be numeric"):
+        module.repair(fixture(), columns)
+
+
+def test_managed_mapping_rechecks_schema_on_second_run():
+    changed = module.repair(fixture(), COLUMNS)
+    with pytest.raises(ValueError, match=r"WMMG.kdCode2"):
+        module.repair(changed, [c for c in COLUMNS if c["name"] != "kdCode2"])
+
+
+@pytest.mark.parametrize("legacy", ["kgCode", "kgCode2", "pkdCode", "KGCODE"])
+@pytest.mark.parametrize("owner", ["WMMG", "parent_group"])
+def test_legacy_parent_mapping_requires_explicit_review(legacy, owner):
+    task = fixture()
+    if owner != "WMMG":
+        task["source_entities"].append({"name": "WMMG", "alias": owner})
+    task["mappings"].append({"target": "FParentId", "target_type": "integer",
+        "scope": "header", "required": False, "use_target_default": False,
+        "expression": {"kind": "field", "value": owner + "." + legacy}})
+    original = deepcopy(task)
+    with pytest.raises(ValueError, match="Legacy WMMG identity field"):
+        module.repair(task, COLUMNS)
+    assert task == original
+
+
+@pytest.mark.parametrize("location", ["filters", "joins"])
+def test_legacy_filter_or_join_is_not_silently_retained(location):
+    task = fixture()
+    if location == "filters":
+        task["filters"] = [module.node("comparison", "gt",
+            module.node("field", "WMMG.kgCode"), module.node("constant", 0))]
+    else:
+        task["source_entities"].append({"name": "WMMG", "alias": "parent_group"})
+        task["joins"] = [{"left_entity": "WMMG", "left_field": "kgCode",
+                          "right_entity": "parent_group", "right_field": "kgCode",
+                          "join_type": "LEFT"}]
+    with pytest.raises(ValueError, match="Legacy WMMG identity field"):
+        module.repair(task, COLUMNS)
+
+
+def test_existing_filters_and_custom_parent_mapping_are_preserved():
+    task = fixture()
+    task["filters"] = [module.node("comparison", "gt",
+        module.node("field", "WMMG.RecordID"), module.node("constant", 0))]
+    changed = module.repair(task, COLUMNS)
+    assert changed["filters"][:-1] == task["filters"]
+    task["mappings"].append({"target": "FParentId", "target_type": "integer",
+        "scope": "header", "required": False, "use_target_default": False,
+        "expression": {"kind": "constant", "value": 110118}})
+    changed = module.repair(task, [c for c in COLUMNS if c["name"] != "kdCode2"])
+    assert changed["mappings"][:-1] == task["mappings"]
+    assert changed["filters"] == task["filters"]
+
+
+def test_save_return_identifies_current_row_for_nx_kdcode_writeback():
     result = _external_writeback_payload({
         "source_system": "nx-task:" + module.TASK_ID, "source_record_id": "9001",
         "source_document_no": "NEW", "document_type": "material_group",

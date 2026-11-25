@@ -196,7 +196,9 @@ def yp_review_drafts(
                 field("FNumber", "mgCode")
                 field("FName", "mgDesc")
                 issues.append(
-                    "分组必须使用mgCode保留点号，不能使用去点号的mgID；父级须按目标账套分组查询解析，不可照搬kgCode。"
+                    "分组编码使用mgCode保留点号，不用去点号的mgID；当前分组内码存WMMG.kdCode，"
+                    "上级分组内码存WMMG.kdCode2并映射FParentId，不能用当前kdCode代替上级。"
+                    "先确认新来源字段、类型及父级映射；新字段缺失时不得回退旧kgCode/pkdCode。"
                 )
             else:
                 field("Model.FNumber", "mID")

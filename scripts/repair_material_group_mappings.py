@@ -9,7 +9,6 @@ import httpx
 
 TASK_ID = "yp-review-20261031-material_group"
 TASK_PATH = "/v1/integration/tasks/" + TASK_ID
-PARENT_ALIAS = "parent_group"
 
 
 def node(kind, value, *args):
@@ -29,7 +28,7 @@ def parent_contract():
     parent_id = function("去空格", function("空值取代", field("WMMG.pmgID"), constant("")))
     current_id = function("去空格", field("WMMG.mgID"))
     root = node("comparison", "eq", parent_id, constant(""))
-    fid = field(PARENT_ALIAS + ".kgCode")
+    fid = field("WMMG.kdCode2")
     valid_parent = function("并且",
         node("comparison", "ne", parent_id, current_id),
         node("comparison", "gt", function("空值取代", fid, constant(0)), constant(0)))
@@ -38,35 +37,60 @@ def parent_contract():
     return predicate, expression
 
 
+def reject_legacy_identity_references(task):
+    """Do not silently retain old mappings or remove user-owned joins."""
+    aliases = {str(s.get("alias") or s["name"]).casefold()
+               for s in task.get("source_entities", [])
+               if s.get("name", "").casefold() == "wmmg"}
+    legacy = {"kgcode", "kgcode2", "pkdcode"}
+
+    def check(owner, name):
+        if owner.casefold() in aliases and name.casefold() in legacy:
+            raise ValueError(
+                f"Legacy WMMG identity field {owner}.{name}; review the old mapping/join "
+                "before applying kdCode (current FID) / kdCode2 (parent FID).")
+
+    def visit(value):
+        if isinstance(value, dict):
+            if value.get("kind") == "field" and isinstance(value.get("value"), str):
+                owner, _, name = value["value"].rpartition(".")
+                check(owner, name)
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    for key in ("mappings", "filters"):
+        visit(task.get(key, []))
+    for join in task.get("joins", []):
+        for side in ("left", "right"):
+            check(join.get(side + "_entity", ""), join.get(side + "_field", ""))
+
+
 def repair(task, columns):
     if task.get("id") != TASK_ID or task.get("target_type") != "material_group":
         raise ValueError("Only the named material-group task is in scope.")
     if not any(s.get("name") == "WMMG" and s.get("alias", s["name"]) == "WMMG"
                for s in task.get("source_entities", [])):
         raise ValueError("Expected the existing WMMG source binding.")
+    reject_legacy_identity_references(task)
     result = deepcopy(task)
     existing = {row["target"] for row in result["mappings"]}
     parent = next((m for m in result["mappings"] if m["target"] == "FParentId"), None)
     placeholder = parent is not None and parent.get("use_target_default") and (
         parent.get("expression", {}).get("kind") == "constant"
         and parent["expression"].get("value") is None)
-    if parent is None or placeholder:
+    predicate, expression = parent_contract()
+    if parent is None or placeholder or parent.get("expression") == expression:
         types = {c["name"]: c.get("type", "").lower() for c in columns}
+        if types.get("kdCode2") not in {"bigint", "int", "numeric", "decimal"}:
+            raise ValueError("WMMG.kdCode2 must exist and be numeric; update YP first. "
+                             "No fallback to kgCode, kgCode2 or pkdCode is allowed.")
         if (types.get("mgID") not in {"varchar", "nvarchar", "char", "nchar"}
-                or types.get("pmgID") != types["mgID"]
-                or types.get("kgCode") not in {"bigint", "int", "numeric", "decimal"}):
-            raise ValueError("WMMG mgID/pmgID must be matching text keys; kgCode must be numeric.")
-        entity = {"kind": "table", "schema": "dbo", "name": "WMMG",
-                  "alias": PARENT_ALIAS, "key": "mgID", "version_column": ""}
-        aliases = {s.get("alias") or s["name"] for s in result["source_entities"]}
-        if PARENT_ALIAS in aliases:
-            raise ValueError("parent_group alias already exists; review it instead of overwriting.")
-        result["source_entities"].append(entity)
-        result.setdefault("joins", []).append({
-            "left_entity": "WMMG", "left_field": "pmgID", "join_type": "LEFT",
-            "right_entity": PARENT_ALIAS, "right_field": "mgID",
-        })
-        predicate, expression = parent_contract()
+                or types.get("pmgID") != types["mgID"]):
+            raise ValueError("WMMG mgID/pmgID must be matching text keys.")
+    if parent is None or placeholder:
         result.setdefault("filters", []).append(predicate)
         mapping = {
             "target": "FParentId", "target_type": "integer", "scope": "header",
