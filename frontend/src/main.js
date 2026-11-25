@@ -1,4 +1,5 @@
-import {apiDocs, apiExample, apiEntries, apiAudience, apiCredential, executeTokenExample, integrationTriggerFields, integrationCommandFields} from './api-docs.js';
+import {apiDocs, apiEntries, apiAudience, authDescription} from './api-docs.js';
+import {openApiReference} from './api-reference-dialog.js';
 import './auth-dialog.js';
 import { api, ApiError, login, logout, request } from './api.js';
 import { openTaskEditor, openNewTaskEditor } from './task-editor.js';
@@ -111,63 +112,13 @@ function pageFrame(title, subtitle, body, actions = '', pageClass = '') {
   return `<section class="page ${escapeHtml(pageClass)}"><header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${subtitle ? `<span class="page-subtitle">${escapeHtml(subtitle)}</span>` : ''}</div><div class="page-actions">${actions}</div></header>${body}</section>`;
 }
 function openApiExampleModal(module,index){
-  const doc=apiDocs[module]; const selected=doc?.entries?.[index]; if(!selected) return;
-  const [method,url,requestShape,responseShape,note]=selected;
-  const example=apiExample(selected); const queryToken=example.credential==='query-token'; const safe=method==='GET' && !url.includes('/workspace/settings') && !url.includes('{');
-  const imageTest=method==='POST' && ['/v1/ocr/recognitions','/v1/ocr/images/normalize'].includes(url);
-  const dlg=document.createElement('dialog'); dlg.className='json-preview-dialog api-example-dialog'; makeDialogWindow(dlg);
-  dlg.innerHTML=`<div class="json-preview-shell"><header class="editor-head"><h2>接口调用</h2><button type="button" class="icon-close" data-example-close aria-label="关闭接口调用">×</button></header><div class="api-example-body"><section class="api-example-description"><strong>${escapeHtml(method)} ${escapeHtml(url)}</strong><p>${escapeHtml(note)}</p></section>${url === '/v1/nx/integration/external-executions' ? `<section class="api-parameter-help" aria-label="触发参数"><h3>请求参数</h3><dl>${integrationTriggerFields.map(field => `<div><dt><code>${escapeHtml(field.name)}</code></dt><dd>${escapeHtml(field.description)}<small>参考值：${escapeHtml(field.example)}</small></dd></div>`).join('')}</dl><p>超时后可按 task_id + record_id 重试或查询最新结果；command_id 用于追溯单次执行。delivery_status 仅表示 JEV 投递状态。</p></section>` : ''}${url === '/v1/nx/integration/commands' ? `<section class="api-parameter-help" aria-label="查询参数与返回字段"><h3>查询参数与返回字段</h3><dl>${integrationCommandFields.map(field => `<div><dt><code>${escapeHtml(field.name)}</code></dt><dd>${escapeHtml(field.description)}<small>参考值：${escapeHtml(field.example)}</small></dd></div>`).join('')}</dl></section>` : ''}<div class="api-example-grid"><label class="editor-field"><span>请求 URL</span><input data-example-url value="${escapeHtml(example.request.url)}"></label><label class="editor-field"><span>请求方法</span><input value="${escapeHtml(method)}" readonly></label></div><label class="editor-field"><span>请求头</span><pre class="api-example-code api-example-headers">${escapeHtml(JSON.stringify(example.request.headers||{},null,2))}</pre></label><label class="editor-field"><span>请求体（JSON）</span><textarea data-example-body rows="8" spellcheck="false" placeholder="无请求体">${escapeHtml(example.request.body == null ? '' : typeof example.request.body === 'string' ? example.request.body : JSON.stringify(example.request.body,null,2))}</textarea></label>${queryToken?'<label class="editor-field"><span>短期 access_token（Query）</span><input type="password" autocomplete="off" data-example-token placeholder="输入 access_token"></label>':''}<div class="api-test-warning ${safe?'safe':'warning'}">${queryToken?(safe?'只读调用使用 Query access_token，不携带管理员 Cookie。也可在 外部调试工具 中使用 Authorization: Bearer。':example.disclaimer):(safe?'内部管理查询使用管理员会话。':example.disclaimer)}</div><div class="api-example-actions"><button type="button" class="button secondary" data-example-copy>复制请求</button>${safe?'<button type="button" class="button primary" data-example-test>执行只读调用</button>':''}</div><section class="api-example-result" data-example-result><h3>响应格式</h3><pre class="api-example-code">${escapeHtml(JSON.stringify(example.response,null,2))}</pre></section></div><footer class="editor-foot"><span class="muted">按接口调用顺序排列</span><button type="button" class="button primary" data-example-close>关闭</button></footer></div>`;
-  if(imageTest){
-    dlg.querySelector('[data-example-url]').readOnly=true;
-    dlg.querySelector('.api-test-warning').textContent='仅处理本次图片，不写入业务库、不训练模板。请选择模板和样本；四角自动检测失败时可在 fields 中填入 corners 数组。';
-    const input=document.createElement('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.dataset.exampleImage='';input.setAttribute('aria-label','选择待处理图片');
-    dlg.querySelector('.api-example-actions').prepend(input);
-    const selector=document.createElement('select');selector.dataset.exampleTemplate='';selector.setAttribute('aria-label','选择识别模板');
-    selector.innerHTML='<option value="">请选择模板</option>';dlg.querySelector('.api-example-actions').prepend(selector);
-    const load=document.createElement('button');load.type='button';load.className='button secondary';load.dataset.exampleTemplates='';load.textContent='用 Token 读取模板';dlg.querySelector('.api-example-actions').append(load);
-    const button=document.createElement('button');button.type='button';button.className='button primary';button.dataset.exampleTest='';button.textContent='执行图片测试';dlg.querySelector('.api-example-actions').append(button);
-  }
-  const close=()=>{dlg.close();dlg.remove();};
-  dlg.addEventListener('click',async event=>{
-    if(event.target.closest('[data-example-close]')) return close();
-    if(event.target.closest('[data-example-templates]')){try{const token=dlg.querySelector('[data-example-token]')?.value;const data=await executeTokenExample('/v1/ocr/templates',{method:'GET'},token);const selector=dlg.querySelector('[data-example-template]');selector.innerHTML='<option value="">请选择模板</option>';for(const item of data.items||[]){if(!['identity','card'].includes(item.kind))continue;const option=document.createElement('option');option.value=item.id;option.textContent=item.name;selector.append(option);}toast('模板目录已读取。','success');}catch(error){toast(error.message,'error');}return;}
-    if(event.target.closest('[data-example-copy]')){const body=dlg.querySelector('[data-example-body]').value.trim();const headers=dlg.querySelector('.api-example-headers')?.textContent?.trim()||'';const text=[`${method} ${dlg.querySelector('[data-example-url]').value}`,headers&&`Headers:\n${headers}`,body&&`Body:\n${body}`].filter(Boolean).join('\n\n');try{if(!navigator.clipboard)throw new Error('当前环境不支持剪贴板，请手动复制。');await navigator.clipboard.writeText(text);toast('请求已复制','success');}catch(error){toast('复制失败：'+error.message,'error');}return;}
-    if(event.target.closest('[data-example-test]')){
-      const btn=event.target.closest('[data-example-test]');btn.disabled=true;const result=dlg.querySelector('[data-example-result]');
-      try{
-        let options={method:'GET'};
-        if(imageTest){
-          const file=dlg.querySelector('[data-example-image]').files[0];if(!file)throw new Error('请选择图片文件。');
-          if(file.size>12*1024*1024)throw new Error('图片不能超过12MB。');
-          const templateId=dlg.querySelector('[data-example-template]').value;if(!templateId)throw new Error('请选择识别模板。');
-          const parsed=JSON.parse(dlg.querySelector('[data-example-body]').value);const fields=parsed.fields||parsed;
-          const form=new FormData();for(const [key,value] of Object.entries(fields)){if(['image','template_id','output_type'].includes(key))continue;form.set(key,typeof value==='object'?JSON.stringify(value):String(value));}
-          form.set('template_id',templateId);form.set('image',file);if(url.endsWith('/normalize'))form.set('output_type','base64');options={method:'POST',body:form};
-        }
-        const testUrl=imageTest?url:dlg.querySelector('[data-example-url]').value;
-        const out=queryToken?await executeTokenExample(testUrl,options,dlg.querySelector('[data-example-token]')?.value):await request(testUrl,options);
-        const image=out?.image||out?.processing?.normalized_image;
-        const shown=JSON.parse(JSON.stringify(out));const shownImage=shown?.image||shown?.processing?.normalized_image;if(shownImage?.data_base64)shownImage.data_base64='[图片已在下方预览，完整接口返回纯Base64]';
-        result.innerHTML='<h3>实际响应</h3><pre class="api-example-code">'+escapeHtml(JSON.stringify(shown,null,2))+'</pre>';toast('接口响应已返回，请查看实际结果。','success');
-        if(image?.data_base64&&image.media_type==='image/jpeg'){
-          const preview=document.createElement('img');preview.src='data:image/jpeg;base64,'+image.data_base64;preview.alt='四角裁剪后的规范图片';preview.style.cssText='display:block;max-width:100%;max-height:45vh;object-fit:contain;margin:12px auto';result.append(preview);
-          const download=document.createElement('a');download.href=preview.src;download.download='normalized-card.jpg';download.textContent='下载规范图片（1011×638，300DPI）';result.append(download);
-        }
-      }
-      catch(error){result.innerHTML='<h3>测试失败</h3><pre class="api-example-code">'+escapeHtml(error.message)+'</pre>';toast('接口测试失败：'+error.message,'error');}
-      finally{btn.disabled=false;}
-    }
-  });
-  dlg.addEventListener('cancel',event=>{event.preventDefault();close();}); document.body.append(dlg); dlg.showModal();
+  const selected = apiDocs[module]?.entries?.[index];
+  if (selected) openApiReference(selected, {toast, makeDialogWindow});
 }
 function apiTable(module, entries, title, subtitle) {
   if (!entries.length) return '';
-  const rows = entries.map(({entry, index}) => {
-    const [method, url, request, response, note] = entry;
-    const credential=apiCredential(entry);const auth={'query-token':'短期 access_token（Query 或 Bearer Header）', 'service-key':'JEV-API-KEY（仅换 Token）', admin:method==='GET'?'管理员 Cookie':'管理员 Cookie + X-JEV-CSRF', public:'无需登录'}[credential];
-    return '<tr><td><span class="api-method api-method-' + escapeHtml(method.toLowerCase()) + '">' + escapeHtml(method) + '</span></td><td><code>' + escapeHtml(url) + '</code></td><td>' + escapeHtml(auth) + '</td><td>' + escapeHtml(request) + '</td><td>' + escapeHtml(response) + '</td><td>' + escapeHtml(note) + '</td><td><button type="button" class="table-action" data-action="api-example" data-api-module="' + escapeHtml(module) + '" data-api-index="' + index + '">查看</button></td></tr>';
-  }).join('');
-  return '<article class="panel api-table-panel"><div class="panel-heading"><h2>' + escapeHtml(title) + '</h2><span class="tag tag-muted">' + escapeHtml(subtitle) + '</span></div><div class="table-wrap"><table class="data-table api-table"><thead><tr><th>方法</th><th>URL</th><th>鉴权要求</th><th>业务参数 / 请求头</th><th>传出字段</th><th>说明</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></article>';
+  const rows = entries.map(({entry, index}) => '<tr><td><strong>'+escapeHtml(entry.name)+'</strong><small>'+escapeHtml(entry.summary)+'</small></td><td><span class="api-method api-method-'+entry.method.toLowerCase()+'">'+escapeHtml(entry.method)+'</span><code>'+escapeHtml(entry.path)+'</code></td><td>'+escapeHtml(authDescription(entry))+'</td><td><button type="button" class="table-action" data-action="api-example" data-api-module="'+escapeHtml(module)+'" data-api-index="'+index+'">查看</button></td></tr>').join('');
+  return '<article class="panel api-table-panel"><div class="panel-heading"><h2>'+escapeHtml(title)+'</h2><span class="tag tag-muted">'+escapeHtml(subtitle)+'</span></div><div class="table-wrap"><table class="data-table api-table"><thead><tr><th>接口 / 用途</th><th>方法 / 路径</th><th>鉴权</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div></article>';
 }
 function renderApiDocs(module, extraContent = '') {
   const doc = apiDocs[module];

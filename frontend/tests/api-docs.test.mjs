@@ -1,51 +1,130 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {apiDocs, apiExample, apiAudience, apiCredential, integrationTriggerFields, integrationCommandFields, executeTokenExample} from '../src/api-docs.js';
+import {apiDocs, apiExample, apiAudience, apiCredential, integrationTriggerFields, integrationCommandFields, executeTokenExample, fieldRows, canDebug} from '../src/api-docs.js';
+import {renderRequestReference, renderResponseReference} from '../src/api-reference-dialog.js';
+const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
+const get = id => entries.find(entry => entry.id === id);
+const origin = 'http://127.0.0.1:8766';
 
-test('NX 示例用固定 URL 且业务入参严格收敛为 task_id + record_id', () => {
-  const entry = apiDocs.integration.entries.find(row => row[1] === '/v1/nx/integration/external-executions');
-  const {request} = apiExample(entry);
-  assert.equal(request.url, '/v1/nx/integration/external-executions?access_token={{access_token}}');
-  assert.equal(request.headers.Authorization, undefined);
-  assert.deepEqual(request.body, {task_id: '{{task_id}}', record_id: '{{record_id}}'});
-  assert.equal(JSON.stringify(request).includes('request_id'), false);
-  assert.equal(JSON.stringify(request).includes('idempotency_key'), false);
-  assert.equal(JSON.stringify(request).includes('expected_task_version'), false);
-  assert.equal(JSON.stringify(request).includes('$timestamp'), false);
+test('覆盖35个唯一接口，单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 35);
+  for (const entry of entries) {
+    assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
+    assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
+    assert.equal(entry.path.includes('?'), false);
+    for (const field of entry.requestFields) assert.ok(['path','query','body','form'].includes(field.location), entry.id+':'+field.name);
+    assert.ok(entry.responseFields.every(field => field.location === undefined));
+    for (const scene of entry.scenarios) {
+      const ex = apiExample(entry, scene.id);
+      assert.ok(ex.curl.startsWith('curl --request '+entry.method));
+      for (const res of ex.responses) if (!res.binary) assert.deepEqual(JSON.parse(JSON.stringify(res.body)), res.body);
+      if (ex.request.body) assert.deepEqual(JSON.parse(JSON.stringify(ex.request.body)), ex.request.body);
+    }
+  }
 });
-
-test('参数说明覆盖两参数实际契约并区分 JEV 投递状态与目标实时状态', () => {
-  assert.deepEqual(integrationTriggerFields.map(row => row.name), ['task_id', 'record_id']);
-  assert.match(integrationTriggerFields.find(row => row.name === 'record_id').description, /字符串/);
-  assert.match(integrationTriggerFields.find(row => row.name === 'task_id').description, /自动/);
-  assert.match(integrationCommandFields.find(row => row.name === 'delivery_status').description, /不是目标对象/);
-  assert.match(integrationCommandFields.find(row => row.name === 'kingdee_fid').description, /FID/);
-  assert.match(integrationCommandFields.find(row => row.name === 'kingdee_status_verified').description, /false/);
+test('NX触发只要求两个字符串业务参数，鉴权单独描述', () => {
+  const ex = apiExample(get('integration-execute'));
+  assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});
+  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id']);
+  assert.ok(integrationTriggerFields.every(x => x.type === 'string'));
+  assert.match(integrationTriggerFields[0].description, /自动/);
+  assert.match(integrationCommandFields.find(x => x.name === 'delivery_status').description, /不是目标对象/);
+  assert.match(integrationCommandFields.find(x => x.name === 'kingdee_status_verified').description, /false/);
 });
-
-test('外部目录只含换 Token、触发、查询，不混入管理目录', () => {
-  const entries = apiDocs.integration.entries.filter(entry => apiAudience('integration', entry) === 'external');
-  assert.deepEqual(entries.map(row => row[1]), ['/v1/auth/tokens', '/v1/nx/integration/external-executions', '/v1/nx/integration/commands']);
-  const sources = apiDocs.integration.entries.find(row => row[1] === '/v1/integration/sources');
-  assert.equal(apiCredential(sources), 'admin');
-  assert.equal(apiAudience('integration', sources), 'management');
+test('commands四场景互斥，切换时没有遗留参数', () => {
+  const entry = get('integration-query');
+  const keys = {task_record:['task_id','record_id'],command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
+  for (const [mode, expected] of Object.entries(keys)) {
+    const ex = apiExample(entry, mode), url = new URL(ex.request.url, origin);
+    assert.deepEqual([...url.searchParams.keys()].filter(k => k !== 'access_token'), expected);
+    assert.equal(ex.responses[0].body.lookup_mode, mode);
+    const request = renderRequestReference(entry, ex);
+    for (const name of expected) assert.match(request,new RegExp('<code>'+name+'</code>'));
+    for (const name of Object.keys(keys).filter(x => !expected.includes(x))) assert.equal(request.includes('<code>'+name+'</code>'),false);
+    assert.doesNotMatch(request, /<code>delivery_status<\/code>|<code>target_data_json<\/code>/);
+  }
+  assert.match(renderResponseReference(entry), /target_data_json/);
+  assert.match(renderResponseReference(entry), /HTTP状态/);
 });
-
-test('示例测试不能借用管理员 Cookie，也不能触发业务写入', async () => {
+test('独立读取的缺失与失败不是同一种结果，保持来源身份边界', () => {
+  const ex = apiExample(get('integration-query'),'target_number');
+  assert.equal(ex.responses[0].body.command_id,null);
+  assert.equal(ex.responses[0].body.command_history_queried,false);
+  assert.equal(ex.responses[0].body.delivery_status,'not_applicable');
+  assert.equal(ex.responses[1].status,200);assert.equal(ex.responses[1].body.kingdee_document_exists,false);
+  assert.equal(ex.responses[1].body.target_data_json,null);
+  assert.ok(ex.responses.some(x => x.status === 502));
+  assert.match(get('integration-query').notes.join(' '), /没有JEV历史不等于金蝶没有数据/);
+});
+test('鉴权Query/Bearer可切换，请求示例只含占位符', () => {
+  for (const module of ['integration','ocr','attendance']) {
+    assert.match(apiDocs[module].auth,/Query/);assert.match(apiDocs[module].auth,/Authorization: Bearer/);
+  }
+  const ex=apiExample(get('integration-query'),'target_number','bearer');
+  assert.equal(new URL(ex.request.url,origin).searchParams.get('access_token'),null);
+  assert.equal(ex.request.headers.Authorization,'Bearer {{access_token}}');
+  assert.match(ex.curl,/Authorization: Bearer/);assert.doesNotMatch(ex.curl,/Cookie/);
+});
+test('真实契约修正：版本、字段、日志上限与异步状态', () => {
+  assert.deepEqual(apiExample(get('integration-copy')).request.body,{expected_version:12});
+  assert.equal(apiExample(get('integration-delete')).request.body,null);
+  assert.equal(new URL(apiExample(get('integration-delete')).request.url,origin).searchParams.get('expected_version'),'12');
+  assert.equal(apiExample(get('logout')).responses[0].body.authenticated,false);
+  assert.equal(apiExample(get('login')).responses[0].body.expires_at,undefined);
+  for (const id of ['ocr-logs','ocr-template-logs','attendance-logs']) {
+    assert.match(get(id).requestFields[0].description,/1–500/);
+    assert.equal(get(id).requestFields[0].defaultValue,100);
+  }
+  assert.ok(get('integration-preview').responseFields.some(x=>x.name==='run_id'));
+  assert.ok(get('integration-inspection').responseFields.every(x=>!x.name.includes('inspection_id')));
+  assert.equal(apiExample(get('attendance-sync-people')).responses[0].status,202);
+  assert.equal(apiExample(get('attendance-sync-records')).responses[0].status,202);
+});
+test('OCR文件/Base64表单与binary响应明确区分', () => {
+  const file = apiExample(get('ocr-recognize'),'file');
+  assert.equal(file.request.body,null);assert.equal(file.request.headers['Content-Type'],undefined);
+  assert.match(file.curl,/--form 'image=@sample.jpg'/);assert.match(file.curl,/--form-string/);
+  const b64=apiExample(get('ocr-recognize'),'base64');
+  assert.equal(b64.request.headers['Content-Type'],'application/x-www-form-urlencoded');
+  assert.match(b64.curl,/--data-urlencode 'image=/);
+  const binary=apiExample(get('ocr-normalize'),'binary');
+  assert.equal(binary.responses[0].binary,true);assert.match(binary.curl,/--output 'normalized.jpg'/);
+  assert.equal((apiExample(get('ocr-samples')).curl.match(/--form 'samples=@/g)||[]).length,2);
+  assert.match(apiExample(get('integration-validate')).curl,/--data-binary '@task-config.json'/);
+});
+test('目录保持外部和管理员边界，管理写入无调试按钮', () => {
+  assert.deepEqual(apiDocs.integration.entries.filter(e=>apiAudience('integration',e)==='external').map(e=>e.id),['token','integration-execute','integration-query']);
+  assert.equal(apiCredential(get('integration-sources')),'admin');
+  for (const e of entries.filter(e=>e.auth!=='token' || (e.method!=='GET' && e.debug!=='image'))) assert.equal(canDebug(e),false);
+  assert.equal(canDebug(get('ocr-recognize')),true);
+  assert.equal(canDebug(get('integration-query')),true);
+  assert.equal(fieldRows([{name:'a / b',type:'string / integer',description:'sample'}])[1].type,'integer');
+});
+test('调试严控路径及方法，不发送Cookie/密钥/CSRF或重定向', async () => {
   let sent;
-  await executeTokenExample('/v1/nx/integration/commands?task_id=sample-task&record_id=123', {method:'GET', headers:{'X-JEV-CSRF':'not-for-external'}}, 'sample-token', async (url, options) => {
-    sent = {url, options}; return {ok:true, json:async () => ({status:'accepted'})};
-  }, 'http://127.0.0.1:8766');
-  assert.equal(sent.options.credentials, 'omit');
-  assert.equal(sent.options.headers.get('X-JEV-CSRF'), null);
-  assert.equal(sent.options.headers.get('Authorization'), null);
-  assert.equal(new URL(sent.url).searchParams.get('access_token'), 'sample-token');
-  await assert.rejects(executeTokenExample('/v1/nx/integration/external-executions', {}, 'sample-token', () => assert.fail('不得发起写请求'), 'http://127.0.0.1:8766'));
+  const mock=async(url,options)=>{sent={url,options};return {ok:true,json:async()=>({ok:true})};};
+  await executeTokenExample('/v1/nx/integration/commands?access_token=old&task_id=t&record_id=1',{method:'GET',headers:{Authorization:'old',Cookie:'admin','JEV-API-KEY':'key','X-JEV-CSRF':'csrf'}},'new',mock,origin);
+  assert.equal(new URL(sent.url).searchParams.get('access_token'),'new');
+  for(const h of ['Authorization','Cookie','JEV-API-KEY','X-JEV-CSRF']) assert.equal(sent.options.headers.get(h),null);
+  assert.equal(sent.options.credentials,'omit');assert.equal(sent.options.redirect,'error');
+  await executeTokenExample('/v1/nx/integration/commands?access_token=old',{method:'GET'},'new',mock,origin,'bearer');
+  assert.equal(new URL(sent.url).searchParams.has('access_token'),false);
+  assert.equal(sent.options.headers.get('Authorization'),'Bearer new');
+  for(const [url,method] of [['/v1/nx/integration/external-executions','POST'],['/v1/nx/integration/commands','POST'],['/v1/ocr/status','DELETE'],['/v1/ocr/template-samples/test','POST'],['https://elsewhere.invalid/v1/ocr/status','GET']]) await assert.rejects(executeTokenExample(url,{method},'token',()=>assert.fail('不应调用'),origin));
+  await executeTokenExample('/v1/nx/attendance/sync-jobs/job-example',{method:'GET'},'token',mock,origin);
 });
-
+test('接口目录不再混排大段请求响应，详情具备四个分区', async () => {
+  const main=await readFile(new URL('../src/main.js',import.meta.url),'utf8');
+  const ui=await readFile(new URL('../src/api-reference-dialog.js',import.meta.url),'utf8');
+  const css=await readFile(new URL('../src/styles.css',import.meta.url),'utf8');
+  assert.doesNotMatch(main, /<th>传出字段<\/th>|<th>业务参数 \/ 请求头<\/th>/);
+  assert.doesNotMatch(css,/min-width: 1460px/);
+  for(const label of ['请求','响应','示例','调试']) assert.ok(ui.includes("'"+label+"'"));
+  assert.match(ui,/复制cURL/);assert.match(ui,/data-example-scenario/);
+});
 test('所有编辑/详情/选择弹窗标题区只有一个标题，不堆叠模块标签和说明', async () => {
-  const names = ['main.js','task-editor.js','connection-editor.js','review-dialogs.js','expression-editor.js','ui.js'];
+  const names = ['main.js','api-reference-dialog.js','task-editor.js','connection-editor.js','review-dialogs.js','expression-editor.js','ui.js'];
   let total = 0;
   for (const name of names) {
     const text = await readFile(new URL('../src/' + name, import.meta.url), 'utf8');
@@ -74,66 +153,4 @@ test('OCR 接口测试与目录共用同一滚动页，不能在有界页后拼�
 });
 
 
-test('接口说明同时列出Query和Bearer，命令查询示例保留两个独立参数', () => {
-  for (const module of ['integration', 'ocr']) {
-    assert.match(apiDocs[module].auth, /Authorization: Bearer/);
-    assert.match(apiDocs[module].auth, /Query/);
-  }
-  const entry = apiDocs.integration.entries.find(row => row[1] === '/v1/nx/integration/commands');
-  const {request} = apiExample(entry);
-  const url = new URL(request.url, 'http://127.0.0.1:8766');
-  assert.equal(url.searchParams.get('access_token'), '{{access_token}}');
-  assert.equal(url.searchParams.get('task_id'), '{{task_id}}');
-  assert.equal(url.searchParams.get('record_id'), '{{record_id}}');
-  assert.equal(url.searchParams.get('command_id'), null);
-  assert.equal((request.url.match(/\?/g)||[]).length, 1);
-});
 
-test('考勤目录区分管理采集与 NX 只读缓存接口', () => {
-  const external = apiDocs.attendance.entries.filter(entry => apiAudience('attendance', entry) === 'external');
-  assert.deepEqual(external.map(row => row[1]), [
-    '/v1/auth/tokens',
-    '/v1/nx/attendance/health',
-    '/v1/nx/attendance/people?limit=100',
-    '/v1/nx/attendance/records?work_date_from=2026-11-01&work_date_to=2026-11-01',
-    '/v1/nx/attendance/sync-jobs/{job_id}',
-  ]);
-  const records = external.find(row => row[1].startsWith('/v1/nx/attendance/records'));
-  const request = apiExample(records).request;
-  const url = new URL(request.url, 'http://127.0.0.1:8766');
-  assert.equal(url.searchParams.get('work_date_from'), '2026-11-01');
-  assert.equal(url.searchParams.get('work_date_to'), '2026-11-01');
-  assert.equal(url.searchParams.get('access_token'), '{{access_token}}');
-  assert.equal((request.url.match(/\?/g) || []).length, 1);
-  assert.match(apiDocs.attendance.entries.find(row => row[1].startsWith('/v1/attendance/logs'))[2], /1-500/);
-});
-
-test('考勤接口页面按外部调用和管理采集分组', async () => {
-  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(main, /\['integration','ocr','attendance','system'\]\.includes\(module\)/);
-});
-
-test('命令查询说明默认使用业务键且保留 command_id 精确追溯', async () => {
-  const entry = apiDocs.integration.entries.find(row => row[1] === '/v1/nx/integration/commands');
-  assert.match(entry[2], /task_id \+ record_id/);
-  assert.match(entry[2], /command_id/);
-  assert.match(entry[4], /不重读、校验或触发当前任务/);
-  const example = apiExample(entry);
-  assert.equal(example.response.body.lookup_mode, 'task_record');
-  assert.equal(example.response.body.history_count, 1);
-  const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(main, /超时后可按 task_id \+ record_id 重试或查询最新结果/);
-  assert.doesNotMatch(main, /command_id 来自实际触发响应/);
-});
-
-test('目标独立读取明确区分来源身份与目标编码并说明只读边界', () => {
-  const entry = apiDocs.integration.entries.find(row => row[1] === '/v1/nx/integration/commands');
-  assert.match(entry[2], /task_id \+ target_id/);
-  assert.match(entry[2], /task_id \+ target_number/);
-  assert.match(entry[3], /target_data_json/);
-  assert.match(entry[4], /不读取来源、不写入业务、不写回 NX/);
-  assert.match(entry[4], /编码歧义409、读取失败502/);
-  const example = apiExample(entry);
-  assert.match(example.response.note, /不要同时传入/);
-  assert.match(example.response.note, /delivery_status=not_applicable/);
-});
