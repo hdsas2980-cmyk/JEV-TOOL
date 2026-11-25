@@ -9,6 +9,33 @@ import httpx
 
 TASK_ID = "yp-review-20261031-material_group"
 TASK_PATH = "/v1/integration/tasks/" + TASK_ID
+PARENT_ALIAS = "parent_group"
+
+
+def node(kind, value, *args):
+    return {"kind": kind, "value": value, **({"args": list(args)} if args else {})}
+
+
+def parent_contract():
+    def field(path):
+        return node("field", path)
+
+    def constant(value):
+        return node("constant", value)
+
+    def function(name, *args):
+        return node("function", name, *args)
+
+    parent_id = function("去空格", function("空值取代", field("WMMG.pmgID"), constant("")))
+    current_id = function("去空格", field("WMMG.mgID"))
+    root = node("comparison", "eq", parent_id, constant(""))
+    fid = field(PARENT_ALIAS + ".kgCode")
+    valid_parent = function("并且",
+        node("comparison", "ne", parent_id, current_id),
+        node("comparison", "gt", function("空值取代", fid, constant(0)), constant(0)))
+    predicate = function("或者", root, valid_parent)
+    expression = function("条件取值", root, constant(0), fid)
+    return predicate, expression
 
 
 def repair(task, columns):
@@ -19,12 +46,37 @@ def repair(task, columns):
         raise ValueError("Expected the existing WMMG source binding.")
     result = deepcopy(task)
     existing = {row["target"] for row in result["mappings"]}
-    if "FParentId" not in existing:
-        result["mappings"].append({
-            "target": "FParentId", "target_type": "integer", "scope": "header",
-            "required": False, "use_target_default": True,
-            "expression": {"kind": "constant", "value": None},
+    parent = next((m for m in result["mappings"] if m["target"] == "FParentId"), None)
+    placeholder = parent is not None and parent.get("use_target_default") and (
+        parent.get("expression", {}).get("kind") == "constant"
+        and parent["expression"].get("value") is None)
+    if parent is None or placeholder:
+        types = {c["name"]: c.get("type", "").lower() for c in columns}
+        if (types.get("mgID") not in {"varchar", "nvarchar", "char", "nchar"}
+                or types.get("pmgID") != types["mgID"]
+                or types.get("kgCode") not in {"bigint", "int", "numeric", "decimal"}):
+            raise ValueError("WMMG mgID/pmgID must be matching text keys; kgCode must be numeric.")
+        entity = {"kind": "table", "schema": "dbo", "name": "WMMG",
+                  "alias": PARENT_ALIAS, "key": "mgID", "version_column": ""}
+        aliases = {s.get("alias") or s["name"] for s in result["source_entities"]}
+        if PARENT_ALIAS in aliases:
+            raise ValueError("parent_group alias already exists; review it instead of overwriting.")
+        result["source_entities"].append(entity)
+        result.setdefault("joins", []).append({
+            "left_entity": "WMMG", "left_field": "pmgID", "join_type": "LEFT",
+            "right_entity": PARENT_ALIAS, "right_field": "mgID",
         })
+        predicate, expression = parent_contract()
+        result.setdefault("filters", []).append(predicate)
+        mapping = {
+            "target": "FParentId", "target_type": "integer", "scope": "header",
+            "required": False, "use_target_default": False, "expression": expression,
+        }
+        if parent is None:
+            result["mappings"].append(mapping)
+        else:
+            parent.clear()
+            parent.update(mapping)
     if "FDescription" not in existing:
         if not any(c.get("name") == "rem" and c.get("type", "").lower()
                    in {"nvarchar", "varchar", "ntext", "text", "nchar", "char"}
