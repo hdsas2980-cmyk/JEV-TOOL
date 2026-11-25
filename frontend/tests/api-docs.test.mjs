@@ -151,6 +151,3 @@ test('OCR 接口测试与目录共用同一滚动页，不能在有界页后拼�
   assert.match(main, /return renderApiDocs\('ocr', renderOcrUpload\(data\)\);/);
   assert.doesNotMatch(main, /renderApiDocs\('ocr'\)\s*\+\s*pageFrame/);
 });
-
-
-

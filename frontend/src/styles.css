@@ -1479,3 +1479,7 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
   .api-reference-tabs { padding: 0 12px; }
   .api-fields-table { min-width: 520px; }
 }
+
+.api-example-dialog .editor-head { flex: 0 0 54px; height: 54px; }
+.api-example-dialog .editor-foot { flex: 0 0 56px; height: 56px; }
+.api-example-dialog .api-example-body { flex-basis: 0; }

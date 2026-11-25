@@ -3,7 +3,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&
 const display = value => typeof value === 'object' ? JSON.stringify(value) : String(value ?? 'null');
 function fieldsTable(fields, request = false) {
   if (!fields.length) return '<p class="muted">无'+(request ? '业务请求参数' : 'JSON字段')+'。</p>';
-  const rows = fieldRows(fields).map(field => '<tr><td><code>'+escape(field.name)+'</code></td><td>'+escape(field.type)+'</td>'+(request ? '<td>'+escape(field.required === true ? '是' : field.required === false ? '否' : field.required)+'</td>' : '')+'<td>'+escape(field.description)+(request ? '<small class="api-field-example">默认：'+escape(display(field.defaultValue))+' · 示例：'+escape(display(field.example))+'</small>' : '')+'</td></tr>').join('');
+  const rows = fieldRows(fields).map(field => '<tr><td><code>'+escape(field.name)+'</code>'+(request?'<small class="api-field-example">'+escape({header:'Header',query:'Query',path:'Path',body:'JSON',form:'Form'}[field.location]||'')+'</small>':'')+'</td><td>'+escape(field.type)+'</td>'+(request ? '<td>'+escape(field.required === true ? '是' : field.required === false ? '否' : field.required)+'</td>' : '')+'<td>'+escape(field.description)+(request ? '<small class="api-field-example">默认：'+escape(display(field.defaultValue))+' · 示例：'+escape(display(field.example))+'</small>' : '')+'</td></tr>').join('');
   return '<div class="api-fields-wrap"><table class="data-table api-fields-table"><thead><tr><th>字段</th><th>类型</th>'+(request?'<th>必填</th>':'')+'<th>说明'+(request?' / 默认 / 示例':'')+'</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 export function renderRequestReference(entry, example) {
@@ -15,13 +15,15 @@ export function renderResponseReference(entry) {
   return '<h3>HTTP状态</h3><div class="api-status-list">'+entry.statuses.map(item => '<div><code>'+item.code+'</code><span>'+escape(item.description)+'</span></div>').join('')+'</div><h3>响应字段</h3><p class="muted">字段说明与请求参数分开。对象内的点号表示层级；错误响应见示例，不假定所有接口使用同一种错误外壳。</p>'+fieldsTable(entry.responseFields)+(entry.responseGroups||[]).map(group => '<h3>'+escape(group.title)+'</h3>'+fieldsTable(group.fields)).join('');
 }
 export function openApiReference(entry, {toast, makeDialogWindow}) {
-  let selected = entry.scenarios[0].id, transport = 'query', active = 'request', busy = false;
+  let selected = entry.scenarios[0].id, transport = 'query', active = 'request', busy = false, debugToken = '';
   const dlg = document.createElement('dialog'), controller = new AbortController();
   dlg.className = 'json-preview-dialog api-example-dialog'; makeDialogWindow(dlg);
   dlg.innerHTML = '<div class="json-preview-shell"><header class="editor-head"><h2>接口说明</h2><button type="button" class="icon-close" data-example-close aria-label="关闭接口说明">×</button></header><div class="api-reference-toolbar"><strong>'+escape(entry.name)+'</strong><code>'+escape(entry.method+' '+entry.path)+'</code><p>'+escape(entry.summary)+'</p><div class="api-reference-selectors"><label>调用场景<select data-example-scenario aria-label="调用场景">'+entry.scenarios.map(item => '<option value="'+escape(item.id)+'">'+escape(item.label)+'</option>').join('')+'</select></label>'+(entry.auth === 'token' ? '<label>Token传递方式<select data-example-transport aria-label="Token传递方式"><option value="query">Query access_token</option><option value="bearer">Authorization: Bearer</option></select></label>' : '')+'</div></div><div class="api-reference-tabs" role="tablist" aria-label="接口说明分区">'+[['request','请求'],['response','响应'],['examples','示例'],['debug','调试']].map(([id,name]) => '<button type="button" role="tab" id="api-tab-'+id+'" aria-controls="api-reference-panel" data-reference-tab="'+id+'" aria-selected="'+(id === active)+'">'+name+'</button>').join('')+'</div><div class="api-example-body" id="api-reference-panel" role="tabpanel" aria-labelledby="api-tab-request" tabindex="0"></div><footer class="editor-foot"><span class="muted">示例占位符需替换；不会自动执行。</span><button type="button" class="button primary" data-example-close>关闭</button></footer></div>';
   const pane = dlg.querySelector('[role="tabpanel"]');
   const example = () => apiExample(entry, selected, transport, window.location.origin);
   const render = () => {
+    const previousToken = dlg.querySelector('[data-example-token]');
+    if (previousToken) debugToken = previousToken.value;
     const data = example();
     dlg.querySelectorAll('[data-reference-tab]').forEach(button => {button.setAttribute('aria-selected', String(button.dataset.referenceTab === active));button.tabIndex = button.dataset.referenceTab === active ? 0 : -1;});
     pane.setAttribute('aria-labelledby', 'api-tab-'+active);
@@ -33,9 +35,11 @@ export function openApiReference(entry, {toast, makeDialogWindow}) {
       const image = entry.debug === 'image';
       pane.innerHTML = '<p class="notice">'+(image?'仅处理你选择的本次图片，不保存原图、不训练模板；规范图片测试固定返回Base64以便预览。':'只读查询；不会触发任务或写入业务数据。')+' 不携带管理员Cookie。Token仅在当前窗口使用，不持久化。</p><label class="editor-field"><span>请求URL（请替换占位符）</span><input data-example-url aria-label="调试请求URL" value="'+escape(data.request.url)+'" '+(image?'readonly':'')+'></label><label class="editor-field"><span>短期access_token</span><input type="password" autocomplete="off" data-example-token aria-label="短期access_token"></label>'+(image?'<label class="editor-field"><span>额外表单字段（编辑器JSON，发送时转为表单；不是JSON请求体）</span><textarea data-example-body rows="6" aria-label="图片表单字段">'+escape(JSON.stringify(Object.fromEntries(Object.entries(data.request.form||{}).filter(([key]) => !['template_id','image','output_type'].includes(key))), null, 2))+'</textarea></label><div class="api-example-actions"><select data-example-template aria-label="选择识别模板"><option value="">请先读取模板</option></select><input type="file" accept="image/jpeg,image/png,image/webp" data-example-image aria-label="选择待处理图片"><button type="button" class="button secondary" data-example-templates>用Token读取模板</button></div>':'')+'<div class="api-example-actions"><button type="button" class="button primary" data-example-test>'+(image?'执行图片测试':'执行只读调用')+'</button></div><section data-example-result aria-live="polite"><p class="muted">尚未执行；这里仅显示实际调用结果。</p></section>';
     }
+    const tokenInput = dlg.querySelector('[data-example-token]');
+    if (tokenInput) tokenInput.value = debugToken;
     pane.scrollTop = 0;
   };
-  const close = () => {controller.abort();dlg.close();dlg.remove();};
+  const close = () => {debugToken='';controller.abort();dlg.close();dlg.remove();};
   dlg.addEventListener('change', event => {
     if (event.target.matches('[data-example-scenario], [data-example-transport]')) {
       selected = dlg.querySelector('[data-example-scenario]').value;
@@ -99,4 +103,3 @@ export function openApiReference(entry, {toast, makeDialogWindow}) {
   dlg.addEventListener('cancel', event => {event.preventDefault();close();});
   render();document.body.append(dlg);dlg.showModal();
 }
-
