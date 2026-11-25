@@ -148,26 +148,48 @@ def get_command(
     command_id: str | None = Query(default=None, min_length=1, max_length=128),
     task_id: str | None = Query(default=None, min_length=1, max_length=64),
     record_id: str | None = Query(default=None, min_length=1, max_length=128),
+    target_id: str | None = Query(default=None, min_length=1, max_length=128),
+    target_number: str | None = Query(default=None, min_length=1, max_length=128),
     access_token: str | None = Query(default=None),
 ) -> JSONResponse:
     del access_token
     if not has_valid_query_access_token(request):
         return invalid_access_token_response("命令查询需要有效的 access_token；可放在查询参数或 Authorization: Bearer 请求头。")
-    allowed = {"command_id", "task_id", "record_id", "access_token"}
+    allowed = {"command_id", "task_id", "record_id", "target_id", "target_number", "access_token"}
     unknown = set(request.query_params) - allowed
     repeated = [name for name in allowed if len(request.query_params.getlist(name)) > 1]
-    command_id = command_id.strip() if command_id else None
-    task_id = task_id.strip() if task_id else None
-    record_id = record_id.strip() if record_id else None
-    command_lookup = command_id is not None and task_id is None and record_id is None
-    source_lookup = command_id is None and task_id is not None and record_id is not None
-    if unknown or repeated or not (command_lookup or source_lookup):
+    values = [command_id, task_id, record_id, target_id, target_number]
+    invalid_value = any(value is not None and (not value.strip()
+                        or any(ord(c) < 32 or ord(c) == 127 for c in value)) for value in values)
+    command_id, task_id, record_id, target_id, target_number = [
+        value.strip() if value is not None else None for value in values]
+    no_target = target_id is None and target_number is None
+    command_lookup = command_id is not None and task_id is None and record_id is None and no_target
+    source_lookup = command_id is None and task_id is not None and record_id is not None and no_target
+    target_lookup = (command_id is None and task_id is not None and record_id is None
+                     and ((target_id is None) != (target_number is None)))
+    if unknown or repeated or invalid_value or not (command_lookup or source_lookup or target_lookup):
         return JSONResponse(status_code=422, headers=NO_STORE, content={
             "error": "invalid_command_lookup",
-            "message": "查询参数必须二选一：仅 command_id，或 task_id + record_id；禁止混用、缺项或重复参数。",
+            "message": "查询参数必须四选一：command_id；task_id + record_id（JEV历史）；"
+                       "task_id + target_id（金蝶内码）；task_id + target_number（金蝶编码/单号）。禁止混用、缺项或重复参数。",
             "details": {},
         })
     service = request.app.state.kingdee_service
+    if target_lookup:
+        try:
+            result = service.query_target(task_id, target_id=target_id, target_number=target_number)
+        except KingdeeRequestError as error:
+            code = {"integration_task_not_found": 404, "target_identity_ambiguous": 409,
+                    "target_query_binding_invalid": 409}.get(error.code, 502)
+            return JSONResponse(status_code=code, headers=NO_STORE, content={
+                "error": error.code, "message": str(error),
+                "details": {"task_id": task_id, "new_dispatch_started": False,
+                            "nx_writeback_persisted": False, "kingdee_document_exists": None,
+                            "kingdee_query_status": "query_failed"},
+            })
+        result["responseJson"] = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        return JSONResponse(headers=NO_STORE, content=result)
     if source_lookup:
         result = service.query_command_by_task_record(task_id, record_id)
     else:
@@ -177,7 +199,8 @@ def get_command(
     if result is None:
         return JSONResponse(status_code=404, headers=NO_STORE, content={
             "error": "integration_command_not_found",
-            "message": "未找到对应的集成命令历史。",
-            "details": {},
+            "message": "未找到对应的 JEV 集成命令历史；本次未查询金蝶，不能据此判定目标不存在。"
+                       "读取金蝶现存数据请使用 task_id + target_id 或 task_id + target_number。",
+            "details": {"target_queried": False},
         })
     return JSONResponse(headers=NO_STORE, content=_external_writeback_payload(result))

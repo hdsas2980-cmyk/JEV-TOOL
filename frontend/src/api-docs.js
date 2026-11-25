@@ -4,12 +4,18 @@ export const integrationTriggerFields = [
   {name: 'record_id', description: 'NX 当前单据主表的真实 RecordID，必须按字符串传递，避免大整数精度丢失。任务需配置 RecordID 定位；JEV 自行读取主表和明细、执行任务筛选。', example: '"123456789012345678"'},
 ];
 export const integrationCommandFields = [
-  {name: 'lookup_mode', description: '查询方式。task_record 表示按 task_id + record_id 找到最新历史；command_id 表示按 JEV 技术追踪号精确查询。', example: 'task_record'},
+  {name: 'record_id', description: '请求参数：NX 来源 RecordID，仅用于 task_id + record_id 查询 JEV 命令历史。没有历史不代表金蝶没有数据；不会把该值当作金蝶内码。', example: '1'},
+  {name: 'target_number', description: '请求参数：与 task_id 搭配，精确查询金蝶现存编码/单据编号，不依赖 JEV 历史或来源连接。与 record_id、target_id、command_id 互斥。编码命中多条时返回409，需改用内码。', example: '?task_id=yp-review-20261031-warehouse&target_number=01'},
+  {name: 'target_id', description: '请求参数：与 task_id 搭配，按金蝶内码读取。使用当前保存任务的目标连接和物理对象；停用任务也可读，删除任务不可用于独立目标查询。', example: '?task_id=yp-review-20261031-warehouse&target_id=<金蝶仓库内码>'},
+  {name: 'lookup_mode', description: '查询方式。task_record/command_id 为命令追溯；target_id/target_number 为独立目标读取，后者不查询或创建命令历史。', example: 'target_number'},
+  {name: 'target_data_json', description: '仅独立目标读取返回：金蝶 View 业务模型的 JSON 字符串，含接口提供的明细，使用金蝶原生属性名，不等同 Save 请求格式；Decimal 数值按字符串保精度。未找到为 null。读取不会向 NX 回填。', example: '{"Id":120590,"Number":"01","DocumentStatus":"C",...}'},
+  {name: 'target_data_format', description: 'kingdee_view 表示单据/基础资料的查看数据；kingdee_group 表示物料组目录数据。不会把组内码当物料内码。', example: 'kingdee_view'},
+  {name: 'command_history_queried', description: '独立目标读取固定 false，command_id、record_id 为 null，delivery_status 为 not_applicable；不伪造投递成功或历史数量。', example: 'false'},
   {name: 'history_count', description: '同一 task_id + record_id 已保存的历史命令数量；大于 1 时默认响应仍是最新一条，旧执行用 command_id 精确追溯。', example: '2'},
   {name: 'delivery_status', description: 'JEV 命令执行状态，不是目标对象的实时业务状态，不能映射到 NX 审核状态或作为锁定依据。', example: 'submitted 表示 JEV 曾执行提交，不保证目标对象现在仍处于该状态'},
   {name: 'failed_operation', description: '执行失败或结果不确定的步骤：push/save/submit/audit；与目标对象实时状态分开。错误由 error_code 和已脱敏的 error_message 说明。', example: 'audit'},
-  {name: 'kingdee_fid', description: '兼容字段：保存得到的目标对象内码。业务单据通常为 FID；主数据对应各自内码字段。', example: '9001（不是 NX RecordID，也不是单据编号）'},
-  {name: 'kingdee_document_status', description: '按命令原目标账套、表单和内码，实时查询 FDocumentStatus 的原始值；显示名称来自该账套元数据，不从投递结果推算。', example: 'C；kingdee_document_status_name=已审核'},
+  {name: 'kingdee_fid', description: '目标对象内码：追溯模式来自保存结果，独立目标查询来自本次实际读取。业务单据通常为 FID；主数据对应各自内码字段。', example: '9001（不是 NX RecordID，也不是单据编号）'},
+  {name: 'kingdee_document_status', description: '实时审核状态；追溯模式使用命令原目标快照，独立查询使用当前任务目标和本次 View 模型。名称来自目标元数据，不从投递结果推算。', example: 'C；kingdee_document_status_name=已审核'},
   {name: 'kingdee_status_verified', description: '兼容字段：只有 true 才表示本次查询核实了目标状态；false 时状态为空，NX 不应拿投递状态补空或固化业务单据。', example: 'true / false'},
   {name: 'kingdee_document_exists', description: '兼容字段：本次按目标内码查询是否找到对象；查询失败时为空。', example: 'true / false / null'},
   {name: 'kingdee_forbid_status', description: '兼容字段：目标对象当前禁用状态（如元数据提供）；与单据审核状态分开。', example: 'A / null'},
@@ -50,7 +56,7 @@ export const apiDocs = {
     ['GET','/v1/nx/attendance/records?work_date_from=2026-11-01&work_date_to=2026-11-01','短期 Token；日期、ding_userid、limit、cursor','items[], next_cursor, source','按日期和人员读取考勤缓存；日期格式错误或开始日期晚于结束日期时返回 422。'],
     ['GET','/v1/nx/attendance/sync-jobs/{job_id}','短期 Token','job_id, kind, status, result, error_code, error_message','读取已有采集任务状态；NX 不能通过该接口创建采集任务。']
   ]},
-  integration: {title:'集成服务接口', intro:'外部调用方只使用下方接口：换 Token → 触发任务 → 查询结果。来源/目标目录及任务编辑属于工作台内部管理，不是换 Token 后的下一步。', flow:'准备工作：在工作台配置并启用任务，记录任务 ID。外部调用：① 换短期 Token → ② 仅传 task_id + record_id 触发同步 → ③ 仍用 task_id + record_id 查询该来源的最新 JEV 命令和目标实时状态。调用方无需固化 command_id；command_id 只用于精确追溯某次旧执行。任务动作可选择保存 → 提交 → 审核；追踪号、幂等及任务版本由 JEV 管理。', auth:'来源目录、目标目录、任务配置、校验、预览和对账属于管理面，只接受管理员会话；外部调用统一使用短期 Token 的 Query 参数 access_token 或 Authorization: Bearer <access_token> 调用固定触发地址。JEV 内部使用目标连接会话执行操作。', entries:[
+  integration: {title:'集成服务接口', intro:'外部调用支持任务投递、命令追溯和独立目标读取。历史导入或金蝶原有数据无需先经 JEV 提交；本接口不做金蝶到 NX 自动回填。', flow:'准备工作：在工作台配置并启用任务，记录任务 ID。外部调用：① 换短期 Token → ② 仅传 task_id + record_id 触发同步 → ③ 仍用 task_id + record_id 查询该来源的最新 JEV 命令和目标实时状态。调用方无需固化 command_id；command_id 只用于精确追溯某次旧执行。直接读取目标：换 Token 后用 task_id + target_id 或 target_number，不需要触发任务，也不要求任务启用。任务动作可选择保存 → 提交 → 审核；追踪号、幂等及任务版本由 JEV 管理。', auth:'来源目录、目标目录、任务配置、校验、预览和对账属于管理面，只接受管理员会话；外部调用统一使用短期 Token 的 Query 参数 access_token 或 Authorization: Bearer <access_token> 调用固定触发地址。JEV 内部使用目标连接会话执行操作。', entries:[
     ['POST','/v1/auth/tokens','Header: JEV-API-KEY: <长期服务间密钥>','access_token, token_type, expires_in','① 通用换 Token 接口；无请求体、无登录 Cookie。成功后将原始 access_token 放入 Query，或使用 Authorization: Bearer <access_token> Header；过期或服务重启后重新换取。'],
     ['GET','/v1/integration/sources','管理员会话 Cookie','items[]','管理面接口；读取来源连接目录，不接受 NX 短期 Token。'],
     ['GET','/v1/integration/targets','管理员会话 Cookie','items[]','管理面接口；读取目标连接与账套目录，不接受 NX 短期 Token。'],
@@ -62,7 +68,7 @@ export const apiDocs = {
     ['POST','/v1/integration/tasks/{id}/inspection','管理员会话 Cookie + X-JEV-CSRF；{"confirm_readonly":true}','inspection_id, checks[]','管理面只读核查；不写入业务数据。'],
     ['POST','/v1/integration/tasks/{id}/reconciliation','管理员会话 Cookie + X-JEV-CSRF；对账条件 JSON','run_id, summary','管理面对账接口，默认不改变业务数据。'],
     ['POST','/v1/nx/integration/external-executions','Query: access_token=<access_token> 或 Header: Authorization: Bearer <access_token>；JSON Body 仅 {task_id, record_id}，均为字符串','command_id, request_id, delivery_status, kingdee_fid, kingdee_bill_no, kingdee_status_verified, responseJson','② 固定 URL；只传任务 ID 和 NX RecordID。JEV 自动生成追踪号，按完整来源报文防重复并固定执行版本。触发返回仅证明命令执行情况，目标实时状态须通过第三步查询，不能据此锁定 NX 单据。'],
-    ['GET','/v1/nx/integration/commands','默认：task_id + record_id；精确追溯：command_id。两种方式二选一；Token 可放 Query access_token 或 Authorization: Bearer Header','lookup_mode, history_count, has_previous_commands, command_id, delivery_status, kingdee_fid, kingdee_bill_no, kingdee_document_status, kingdee_document_status_name, kingdee_forbid_status, kingdee_document_exists, kingdee_status_verified, kingdee_query_status, kingdee_query_error_code, kingdee_status_checked_at, nx_writeback_persisted, responseJson','③ NX 默认继续用 task_id + record_id 查询最新历史，无需保存 command_id。查询直接读取 JEV outbox，不重读、校验或触发当前任务；任务停用、改版或删除后历史仍可查。command_id 仅用于精确查看某次旧执行。'],
+    ['GET','/v1/nx/integration/commands','四选一：task_id + record_id（追溯）；command_id（单次命令）；task_id + target_id（金蝶内码）；task_id + target_number（金蝶编码/单号）。Token 可放 Query access_token 或 Authorization: Bearer Header','lookup_mode, target_data_json, target_data_format, command_history_queried, history_count, has_previous_commands, command_id, delivery_status, kingdee_fid, kingdee_bill_no, kingdee_document_status, kingdee_document_status_name, kingdee_forbid_status, kingdee_document_exists, kingdee_status_verified, kingdee_query_status, kingdee_query_error_code, kingdee_status_checked_at, nx_writeback_persisted, responseJson','③ 命令追溯仍用 task_id + record_id 或 command_id：不重读、校验或触发当前任务，任务停用、改版或删除后历史仍可查。④ 独立目标读取使用当前任务的目标连接和对象，不读取来源、不写入业务、不写回 NX。成功查询无结果为200 + kingdee_document_exists=false；编码歧义409、读取失败502、任务不存在404。没有 JEV 历史不等于金蝶无数据。'],
   ]}
 };
 
@@ -125,7 +131,7 @@ export function apiExample(entry) {
       kingdee_bill_no: '<目标单号或主数据编码>', kingdee_document_status: 'C', kingdee_document_status_name: '已审核',
       kingdee_forbid_status: null, kingdee_document_exists: true, kingdee_status_verified: true, kingdee_query_status: 'verified', kingdee_query_error_code: null, kingdee_status_checked_at: '<本次查询 UTC 时间>',
       nx_writeback_persisted: false},
-    note: '默认按 task_id + record_id 返回最新命令；history_count 大于 1 时，可改用 command_id 精确追溯旧执行。查询不会重新触发任务。提交记录与目标实时状态分层。',
+    note: '默认示例保留 task_id + record_id 追溯。要查金蝶原有数据，把 URL 的 record_id 换为 target_number=<目标编码> 或 target_id=<目标内码>，不要同时传入。独立读取返回 target_data_json，command_id=null、delivery_status=not_applicable；不触发任务、不自动回填 NX。',
   };
   return {credential, request: {method, url: requestUrl, headers, body}, response: result, note,
     disclaimer: url.endsWith('/external-executions') ? '该接口会写入业务数据，本窗口不执行。请求参数为 task_id + record_id。' : '请求头与请求体分开填写。'};

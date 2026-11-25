@@ -40,14 +40,15 @@ class KingdeeInspection:
         self.client = client
 
     def _request(self, method, data):
-        if method not in {"QueryBusinessInfo", "QueryGroupInfo", "ExecuteBillQuery"}:
-            raise ValueError("仅允许只读元数据、分组和列表查询。")
+        if method not in {"QueryBusinessInfo", "QueryGroupInfo", "ExecuteBillQuery", "View"}:
+            raise ValueError("仅允许只读元数据、分组、列表和单据查看。")
         if not self.client._session_id:
             self.client.login()
         def request():
             return self.client._post(
                 "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService."
-                + method + ".common.kdsvc", {"data": data}, self.client._session_id,
+                + method + ".common.kdsvc",
+                data if method == "View" else {"data": data}, self.client._session_id,
                 allow_list=method == "ExecuteBillQuery", max_response_bytes=8_388_608,
                 no_redirects=True, preserve_decimals=True,
             )

@@ -1274,6 +1274,62 @@ class KingdeeService:
                 code="task_changed",
             )
 
+    def query_target(self, task_id: str, *, target_id=None, target_number=None) -> dict:
+        """Use the current saved task's account, not its source or outbox history.
+
+        Disabled tasks remain readable. Deleted tasks cannot locate new target
+        reads; existing command lookups still use their original binding snapshot.
+        """
+        from jev_workspace.core.integrations.configuration import IntegrationConfig
+        from jev_workspace.core.integrations.kingdee.target_query import (
+            read_target_document,
+        )
+
+        try:
+            saved = self.configurations.get(task_id)
+            if saved is None:
+                raise KingdeeRequestError("任务不存在；目标查询需要当前保存的任务。",
+                                          code="integration_task_not_found")
+            config = IntegrationConfig.from_dict(saved)
+            default_form = self._DOCUMENT_FORMS.get(config.target_type) or self._TASK_DOCUMENT_FORMS.get(config.target_type)
+            route = config.target_options.get("route_review") or {}
+            form_id = str(route.get("form_id") or default_form or "").strip()
+            forms = {default_form} if default_form else set()
+            if config.target_type == "production_return":
+                forms.add("PRD_ReturnMtrl")
+            if (config.target_system != "kingdee" or not config.target_profile_id
+                    or form_id.casefold() not in {f.casefold() for f in forms}):
+                raise ValueError("目标连接或物理对象未受控绑定。")
+            inspection, _ = self.targets.readonly_inspection(config)
+        except KingdeeRequestError:
+            raise
+        except Exception:  # noqa: BLE001 - credentials must not escape the public read boundary
+            raise KingdeeRequestError("任务的目标连接、账套或对象绑定无效，请在集成服务中核查。",
+                                      code="target_query_binding_invalid") from None
+        try:
+            observed = read_target_document(inspection, form_id, config.target_type,
+                                            target_id=target_id, target_number=target_number)
+        except KingdeeClientError as error:
+            if error.code == "target_identity_ambiguous":
+                raise KingdeeRequestError("目标编码命中多条数据；请改用金蝶 target_id 精确查询。",
+                                          code="target_identity_ambiguous") from None
+            raise KingdeeRequestError("金蝶只读查询失败或返回数据无法核实；不能据此判定目标不存在。",
+                                      code="target_query_failed") from None
+        except Exception:  # noqa: BLE001 - transport/metadata errors can contain private upstream data
+            raise KingdeeRequestError("金蝶只读查询失败或目标元数据不兼容；不能据此判定目标不存在。",
+                                      code="target_query_failed") from None
+        return {"task_id": config.id, "task_version": config.version,
+                "target_system": config.target_system, "target_type": config.target_type,
+                "target_form_id": form_id, "target_profile_id": config.target_profile_id,
+                "lookup_mode": "target_id" if target_id is not None else "target_number",
+                "target_id": target_id, "target_number": target_number,
+                "record_id": None, "command_id": None, "delivery_status": "not_applicable",
+                "command_history_queried": False, "nx_writeback_persisted": False,
+                "kingdee_status_checked_at": utc_now(), "kingdee_query_error_code": None,
+                "kingdee_fid": None, "kingdee_bill_no": None,
+                "kingdee_document_status": None, "kingdee_document_status_name": None,
+                "kingdee_forbid_status": None, **observed}
+
     def query_command(self, command_id: str) -> dict | None:
         """Return delivery history plus a fresh, separately verified target state.
 

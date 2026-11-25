@@ -125,3 +125,15 @@ test('命令查询说明默认使用业务键且保留 command_id 精确追溯',
   assert.match(main, /超时后可按 task_id \+ record_id 重试或查询最新结果/);
   assert.doesNotMatch(main, /command_id 来自实际触发响应/);
 });
+
+test('目标独立读取明确区分来源身份与目标编码并说明只读边界', () => {
+  const entry = apiDocs.integration.entries.find(row => row[1] === '/v1/nx/integration/commands');
+  assert.match(entry[2], /task_id \+ target_id/);
+  assert.match(entry[2], /task_id \+ target_number/);
+  assert.match(entry[3], /target_data_json/);
+  assert.match(entry[4], /不读取来源、不写入业务、不写回 NX/);
+  assert.match(entry[4], /编码歧义409、读取失败502/);
+  const example = apiExample(entry);
+  assert.match(example.response.note, /不要同时传入/);
+  assert.match(example.response.note, /delivery_status=not_applicable/);
+});
