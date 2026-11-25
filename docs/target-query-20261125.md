@@ -77,4 +77,16 @@ Authorization: Bearer <access_token>
 不迁移或激活任务；API Key 保持不变，JEV_DEV_AUTO_LOGIN=true，说明仅存源码docs。
 先8767验证，再正常停旧服务、比较最新两套SQLite逐表逐行和quick_check，通过后切换8766。
 保留原release-20261124-102943候选。若新候选已经产生数据，回滚必须保存并核对最新数据库，不能直接切回旧快照丢弃新数据。
-构建、全量回归、候选验证和切换结果将在完成后补记。
+### 构建和切换结果
+
+- 代码提交07c260a；修改前节点checkpoint/20261125-target-query-before，代码节点checkpoint/20261125-target-query-code。
+- 新候选：backend/dist/release-20261125-091524/jev-workspace；构建再次通过后端366项、前端86项、ESLint/Vite及依赖审计。
+- 8767真实HTTP抽查11类对象全部成功；核验仓库编码/内码两种定位、目标无匹配、混参422，以及原command_id和task_id+record_id追溯一致。读取前后候选数据库完全不变。
+- 本次实际快照12任务、10启用/2停用；仓库任务v11。与旧会话记录不同的现有状态原样保留，没有根据旧记忆覆盖。
+- 切换前、两服务正常停止后、切换8766后：集成9表和考勤4表逐表逐行一致，双方quick_check全部ok。
+- 8766已运行新候选，验证时PID17032；8767测试实例已正常停止，旧release-20261124-102943完整保留。
+- 8766验证仓库01→120590，DocumentStatus=C/已审核，60个顶层属性，Bearer和Query两种Token方式均成功。
+- API Key与原候选一致，JEV_DEV_AUTO_LOGIN=true。服务重启后短期access_token需要按原Key重新换取，不涉及Key轮换。
+- 浏览器验收：自动登录、双菜单、12任务、新查询参数说明弹窗和关闭正常，无控制台错误。
+- 发布包没有docs目录，仅根README和第三方许可Markdown；接口说明和验证文档留在源码docs。
+- 未执行来源写入、金蝶Save/Submit/Audit/Delete或NX自动回填；真实抽查和回归不替代全部业务场景验收。
