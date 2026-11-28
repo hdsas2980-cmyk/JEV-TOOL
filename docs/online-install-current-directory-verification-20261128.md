@@ -20,10 +20,26 @@
 - 前端：276 项通过。
 - Python 后端：847 项通过，1 项第三方弃用警告。
 - WPF Launcher：95 项通过，未启动服务。
-- NativeAOT Bootstrap：12 项通过。
+- NativeAOT Bootstrap：新增当前目录、更新源、地址安全、重定向 Range 保留和状态持久化测试；19 项通过。
 - 完整包首次安装、健康失败恢复、更新失败回滚：通过。
 - 六组件组装安装：通过。
+- GitHub 真机续测确认：大组件经 GitHub 302 跳转后，开放范围的完整响应没有首字节，`.partial` 长期保持 0 bytes。下载器改为显式处理安全重定向、保留 Range，并按 4 MiB 有界分段续传；连续 45 秒无数据时明确失败，不再无限显示“正在下载 gui”。
+- 修复后使用 GitHub 默认源完成真实首次部署，六个组件全部下载并校验，GUI 组件 76,360,470 bytes、视觉运行时组件 86,182,891 bytes 均完成，不再卡在 0 bytes。
+- 使用 `--update-server http://127.0.0.1:18081/` 本机镜像完成真实首次部署：入口目录生成 `Jev.Launcher.exe`、`downloads`、`store`、`launcher.settings.json`、`bootstrap-state.json`；受管参数读取成功，返回 30 个设置项；停服后 8766 无监听。
+- 已验证 `Jev.Launcher.exe --update-server default` 将持久化更新源恢复为 `null`（GitHub 默认），当前 release 身份保持不变。
 - 新候选：`backend/dist/release-20261128-164843/jev-workspace`。
 - 完整包名称保持：`release-20261128-143214-portable.zip`。
+
+## 自定义下载服务器
+
+```powershell
+.\remote-Jev.Launcher.exe --update-server https://download.example.com/jev/
+```
+
+该目录需提供 `jev-release-manifest.json` 和清单中列出的同名 ZIP。地址验证通过后写入 `bootstrap-state.json`，后续直接运行规范入口继续使用该服务器。恢复 GitHub：
+
+```powershell
+.\Jev.Launcher.exe --update-server default
+```
 
 上述验证不等同于真实 NX -> JEV -> 金蝶 Save/Submit/Audit 业务验收。

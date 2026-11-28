@@ -3,32 +3,46 @@ using System.Text.RegularExpressions;
 
 namespace Jev.Bootstrap;
 
-public sealed record BootstrapOptions(bool Startup, string? ConfigFile)
+public sealed record BootstrapOptions(bool Startup, string? ConfigFile, string? UpdateServer=null, bool UpdateServerExplicit=false)
 {
  public static BootstrapOptions Parse(string[] args)
  {
-  var startup=false;string? config=null;
+  var startup=false;string? config=null;string? updateServer=null;var updateServerExplicit=false;
   for(var i=0;i<args.Length;i++)
   {
    if(args[i]=="--startup")startup=true;
    else if(args[i]=="--config"&&i+1<args.Length&&config==null)config=Path.GetFullPath(args[++i]);
-   else throw new InvalidOperationException("仅支持 --startup 与 --config <配置文件>。");
+   else if(args[i]=="--update-server"&&i+1<args.Length&&!updateServerExplicit){updateServerExplicit=true;var value=args[++i];updateServer=value.Equals("default",StringComparison.OrdinalIgnoreCase)?null:UpdateSource.Normalize(value).AbsoluteUri;}
+   else throw new InvalidOperationException("仅支持 --startup、--config <配置文件> 与 --update-server <地址|default>。");
   }
-  return new BootstrapOptions(startup,config);
+  return new BootstrapOptions(startup,config,updateServer,updateServerExplicit);
  }
- public string[] ForwardArguments()=>ConfigFile==null?(Startup?["--startup"]:[]):Startup?["--startup","--config",ConfigFile]:["--config",ConfigFile];
+ public string[] ForwardArguments(){var values=new List<string>();if(Startup)values.Add("--startup");if(ConfigFile!=null){values.Add("--config");values.Add(ConfigFile);}if(UpdateServerExplicit){values.Add("--update-server");values.Add(UpdateServer??"default");}return values.ToArray();}
+}
+
+public static class UpdateSource
+{
+ public static Uri Normalize(string value)
+ {
+  if(!Uri.TryCreate(value,UriKind.Absolute,out var uri)||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))throw new InvalidOperationException("更新服务器必须是无账号、查询参数和片段的绝对地址。");
+  var loopback=uri.IsLoopback; if(uri.Scheme!=Uri.UriSchemeHttps&&!(loopback&&uri.Scheme==Uri.UriSchemeHttp))throw new InvalidOperationException("更新服务器必须使用HTTPS；仅本机回环测试允许HTTP。");
+  var builder=new UriBuilder(uri);if(!builder.Path.EndsWith('/'))builder.Path+="/";return builder.Uri;
+ }
+ public static Uri Manifest(Uri server)=>new(server,"jev-release-manifest.json");
+ public static Uri Asset(Uri server,string name)=>new(server,name);
 }
 
 public sealed record OnlineAsset(string Name,Uri Url,long Bytes,string Sha256,string? Component=null)
 {
- public static OnlineAsset Parse(JsonElement value,string? component=null)
+ public static OnlineAsset Parse(JsonElement value,string? component=null,Uri? updateServer=null)
  {
   var name=value.GetProperty("name").GetString()??"";
   var urlText=value.GetProperty("url").GetString()??"";
   var sha=value.GetProperty("sha256").GetString()?.ToLowerInvariant()??"";
   var bytes=value.GetProperty("bytes").GetInt64();
   if(!Regex.IsMatch(name,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")||!name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("发布资产名称无效。");
-  if(!Uri.TryCreate(urlText,UriKind.Absolute,out var url)||url.Scheme!="https"||url.Host is not ("github.com" or "objects.githubusercontent.com"))throw new InvalidOperationException("发布资产必须来自GitHub HTTPS。");
+  Uri url;if(updateServer!=null)url=UpdateSource.Asset(updateServer,name);
+  else if(!Uri.TryCreate(urlText,UriKind.Absolute,out url!)||url.Scheme!="https"||url.Host is not ("github.com" or "objects.githubusercontent.com"))throw new InvalidOperationException("默认发布资产必须来自GitHub HTTPS。");
   if(bytes<=0||!Regex.IsMatch(sha,"^[0-9a-f]{64}$"))throw new InvalidOperationException("发布资产大小或SHA-256无效。");
   return new OnlineAsset(name,url,bytes,sha,component);
  }
@@ -36,7 +50,7 @@ public sealed record OnlineAsset(string Name,Uri Url,long Bytes,string Sha256,st
 
 public sealed record OnlineManifest(string Version,string ReleaseId,string Profile,int Port,string MinimumBootstrapVersion,OnlineAsset FullPackage,IReadOnlyList<OnlineAsset> Components)
 {
- public static OnlineManifest Parse(string json)
+ public static OnlineManifest Parse(string json,Uri? updateServer=null)
  {
   using var doc=JsonDocument.Parse(json,new JsonDocumentOptions{MaxDepth=16});var root=doc.RootElement;
   if(root.GetProperty("format").GetString()!="jev-online-channel-v1"||root.GetProperty("channel").GetString()!="stable")throw new InvalidOperationException("在线发布清单格式无效。");
@@ -46,31 +60,31 @@ public sealed record OnlineManifest(string Version,string ReleaseId,string Profi
   if(!Regex.IsMatch(version,@"^\d+\.\d+\.\d+$")||!Regex.IsMatch(minimum,@"^\d+\.\d+\.\d+$"))throw new InvalidOperationException("在线版本号无效。");
   if(!Regex.IsMatch(release,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||release.Contains(".."))throw new InvalidOperationException("发布版本标识无效。");
   if(!Regex.IsMatch(profile,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||profile.Contains("..")||port<1024||port>65535)throw new InvalidOperationException("安装配置无效。");
-  var full=OnlineAsset.Parse(root.GetProperty("full_package"));var components=new List<OnlineAsset>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  var full=OnlineAsset.Parse(root.GetProperty("full_package"),updateServer:updateServer);var components=new List<OnlineAsset>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   if(root.TryGetProperty("components",out var rows))foreach(var row in rows.EnumerateArray())
   {
    var component=row.GetProperty("component").GetString()??"";
    if(!Regex.IsMatch(component,@"^[a-z][a-z0-9-]{0,39}$")||!names.Add(component)||row.TryGetProperty("required",out var required)&&!required.GetBoolean())throw new InvalidOperationException("组件清单无效。");
-   components.Add(OnlineAsset.Parse(row,component));
+   components.Add(OnlineAsset.Parse(row,component,updateServer));
   }
   if(components.Count>16)throw new InvalidOperationException("组件数量超出限制。");
   return new OnlineManifest(version,release,profile,port,minimum,full,components);
  }
 }
 
-public sealed record BootstrapState(string CurrentReleaseId,string? PreviousReleaseId,string Profile,string ConfigFile)
+public sealed record BootstrapState(string CurrentReleaseId,string? PreviousReleaseId,string Profile,string ConfigFile,string? UpdateServer=null)
 {
  public static BootstrapState? Load(string path)
  {
   if(!File.Exists(path))return null;
   using var doc=JsonDocument.Parse(File.ReadAllText(path));var root=doc.RootElement;
   if(root.GetProperty("format").GetString()!="jev-bootstrap-state-v1")throw new InvalidOperationException("本机安装状态格式无效。");
-  return new BootstrapState(root.GetProperty("current_release_id").GetString()!,root.TryGetProperty("previous_release_id",out var p)&&p.ValueKind!=JsonValueKind.Null?p.GetString():null,root.GetProperty("profile").GetString()!,Path.GetFullPath(root.GetProperty("config_file").GetString()!));
+  return new BootstrapState(root.GetProperty("current_release_id").GetString()!,root.TryGetProperty("previous_release_id",out var p)&&p.ValueKind!=JsonValueKind.Null?p.GetString():null,root.GetProperty("profile").GetString()!,Path.GetFullPath(root.GetProperty("config_file").GetString()!),root.TryGetProperty("update_server",out var u)&&u.ValueKind==JsonValueKind.String?UpdateSource.Normalize(u.GetString()!).AbsoluteUri:null);
  }
  public void Save(string path)
  {
   Directory.CreateDirectory(Path.GetDirectoryName(path)!);var temp=path+".tmp";
-  File.WriteAllText(temp,$$"""{"format":"jev-bootstrap-state-v1","current_release_id":{{Json(CurrentReleaseId)}},"previous_release_id":{{(PreviousReleaseId==null?"null":Json(PreviousReleaseId))}},"profile":{{Json(Profile)}},"config_file":{{Json(ConfigFile)}}}""");
+  File.WriteAllText(temp,$$"""{"format":"jev-bootstrap-state-v1","current_release_id":{{Json(CurrentReleaseId)}},"previous_release_id":{{(PreviousReleaseId==null?"null":Json(PreviousReleaseId))}},"profile":{{Json(Profile)}},"config_file":{{Json(ConfigFile)}},"update_server":{{(UpdateServer==null?"null":Json(UpdateSource.Normalize(UpdateServer).AbsoluteUri))}}}""");
   File.Move(temp,path,true);
  }
  internal static string Json(string value)=>'"'+JsonEncodedText.Encode(value).ToString()+'"';

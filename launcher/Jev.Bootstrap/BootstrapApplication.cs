@@ -5,14 +5,15 @@ using System.Text.Json.Nodes;
 
 namespace Jev.Bootstrap;
 
-public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IProgressSink progress,Uri manifestUri,Action<string,BootstrapOptions>? launch=null,TimeSpan? healthTimeout=null)
+public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IProgressSink progress,Uri manifestUri,Action<string,BootstrapOptions>? launch=null,TimeSpan? healthTimeout=null,Uri? updateServer=null)
 {
  public async Task RunAsync(BootstrapOptions options,CancellationToken token=default)
  {
   Directory.CreateDirectory(layout.Root);var state=BootstrapState.Load(layout.StateFile);OnlineManifest? manifest=null;
-  try{progress.Report("正在检查稳定渠道…",2);manifest=OnlineManifest.Parse(await http.GetStringAsync(manifestUri,token));}
+  try{progress.Report("正在检查稳定渠道…",2);manifest=OnlineManifest.Parse(await HttpRedirects.GetStringAsync(http,manifestUri,token),updateServer);}
   catch when(state!=null){LaunchGui(state.CurrentReleaseId,options);return;}
   if(manifest==null)throw new InvalidOperationException("无法读取在线发布清单，且本机尚无可启动版本。");
+  if(state!=null&&options.UpdateServerExplicit&&!string.Equals(state.UpdateServer,options.UpdateServer,StringComparison.OrdinalIgnoreCase)){state=state with {UpdateServer=options.UpdateServer};state.Save(layout.StateFile);}
   if(Version.Parse(manifest.MinimumBootstrapVersion)>Version.Parse("0.1.0"))throw new InvalidOperationException("在线版本需要更新的JEV引导程序。");
   if(state!=null&&IsRunning(state)){LaunchGui(state.CurrentReleaseId,options);return;}
   if(state==null||state.CurrentReleaseId!=manifest.ReleaseId)
@@ -47,14 +48,14 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
     controller.Call(new JsonObject{{"action","start"},{"profile",selected.Name},{"revision",selected.Revision}},180);
     await WaitHealthy(selected.Port,token);
     var healthy=controller.ProfileFromStatus(selected.Name);controller.WriteLauncherConfig(healthy);
-    new BootstrapState(healthy.ReleaseId,healthy.PreviousReleaseId,healthy.Name,layout.ConfigFile).Save(layout.StateFile);
+    new BootstrapState(healthy.ReleaseId,healthy.PreviousReleaseId,healthy.Name,layout.ConfigFile,options.UpdateServer).Save(layout.StateFile);
     var keep=new JsonArray((JsonNode?)JsonValue.Create(healthy.ReleaseId));if(healthy.PreviousReleaseId!=null)keep.Add((JsonNode?)JsonValue.Create(healthy.PreviousReleaseId));
     controller.Call(new JsonObject{{"action","prune"},{"keep",keep}},300);
     progress.Report("JEV 已就绪，正在打开主界面…",100);CleanupStaging();
    }
    catch
    {
-    if(previous!=null&&selected!=null)TryRollback(previous,selected.Name);else if(selected!=null)TryStopFailed(selected);
+    if(previous!=null&&selected!=null)TryRollback(previous,selected.Name,options.UpdateServer);else if(selected!=null)TryStopFailed(selected);
     throw;
    }
   }
@@ -83,14 +84,14 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
   var url=new Uri($"http://127.0.0.1:{port}/v1/workspace/status");var deadline=DateTime.UtcNow.Add(healthTimeout??TimeSpan.FromSeconds(45));
   while(DateTime.UtcNow<deadline){try{using var response=await http.GetAsync(url,token);if(response.IsSuccessStatusCode){using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));if(json.RootElement.TryGetProperty("product",out var product)&&product.GetString()=="JEV工作台"&&json.RootElement.TryGetProperty("ready",out var ready)&&ready.GetBoolean())return;}}catch(HttpRequestException){}await Task.Delay(500,token);}throw new InvalidOperationException("新版本服务未通过HTTP健康检查。");
  }
- private void TryRollback(string previous,string profile)
+ private void TryRollback(string previous,string profile,string? updateServer)
  {
   try
   {
    var controller=new ManagedController(layout,layout.Controller(previous));var current=controller.ProfileFromStatus(profile);
    try{if(controller.Status(profile).GetProperty("status").GetString()!="stopped")controller.Call(new JsonObject{{"action","stop"},{"profile",profile},{"revision",current.Revision}},90);}catch{}
    current=controller.ProfileFromStatus(profile);var rolled=controller.Call(new JsonObject{{"action","rollback"},{"profile",profile},{"revision",current.Revision}},300);var selected=ManagedProfile.Parse(rolled.GetProperty("profile")) with {DataRoot=Path.Combine(layout.Store,"profiles",profile,"data")};
-   controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));controller.WriteLauncherConfig(selected);controller.Call(new JsonObject{{"action","start"},{"profile",profile},{"revision",selected.Revision}},180);new BootstrapState(selected.ReleaseId,selected.PreviousReleaseId,profile,layout.ConfigFile).Save(layout.StateFile);
+   controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));controller.WriteLauncherConfig(selected);controller.Call(new JsonObject{{"action","start"},{"profile",profile},{"revision",selected.Revision}},180);new BootstrapState(selected.ReleaseId,selected.PreviousReleaseId,profile,layout.ConfigFile,updateServer).Save(layout.StateFile);
   }catch{}
  }
  private void TryStopFailed(ManagedProfile selected)

@@ -19,10 +19,16 @@ var entryDirectory=Path.Combine(root,"entry");Directory.CreateDirectory(entryDir
 Case("layout-installs-beside-remote-entry",()=>{if(entryLayout.Root!=entryDirectory||entryLayout.BootstrapExecutable!=Path.Combine(entryDirectory,"Jev.Launcher.exe")||entryLayout.Store!=Path.Combine(entryDirectory,"store")||entryLayout.Downloads!=Path.Combine(entryDirectory,"downloads"))throw new Exception();});
 Case("layout-rejects-relative-entry",()=>InstallLayout.ForExecutable("remote-Jev.Launcher.exe"),true);
 Case("arguments",()=>{var value=BootstrapOptions.Parse(["--startup","--config",Path.Combine(root,"x.json")]);if(!value.Startup||value.ConfigFile==null)throw new Exception();});
+Case("arguments-update-server",()=>{var value=BootstrapOptions.Parse(["--update-server","https://downloads.example.com/jev"]);if(!value.UpdateServerExplicit||value.UpdateServer!="https://downloads.example.com/jev/")throw new Exception(value.UpdateServer);});
+Case("arguments-reset-update-server",()=>{var value=BootstrapOptions.Parse(["--update-server","default"]);if(!value.UpdateServerExplicit||value.UpdateServer!=null)throw new Exception();});
+Case("arguments-reject-insecure-remote",()=>BootstrapOptions.Parse(["--update-server","http://downloads.example.com/jev/"]),true);
+Case("arguments-allow-loopback-http",()=>BootstrapOptions.Parse(["--update-server","http://127.0.0.1:18080/jev/"]));
 Case("arguments-reject-unknown",()=>BootstrapOptions.Parse(["--candidate"]),true);
+Case("state-persists-update-server",()=>{var path=Path.Combine(root,"state.json");new BootstrapState("r1",null,"production",Path.Combine(root,"config.json"),"https://downloads.example.com/jev/").Save(path);var value=BootstrapState.Load(path);if(value?.UpdateServer!="https://downloads.example.com/jev/")throw new Exception(value?.UpdateServer);});
 var assetBytes=System.Text.Encoding.UTF8.GetBytes("asset");var sha=Convert.ToHexString(SHA256.HashData(assetBytes)).ToLowerInvariant();
 var manifest=$$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"release-20261128-143214","profile":"production","port":8766,"minimum_bootstrap_version":"0.1.0","full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/v0.3.0/release-20261128-143214-portable.zip","bytes":5,"sha256":"{{sha}}"},"components":[]}""";
 Case("manifest-valid",()=>{var value=OnlineManifest.Parse(manifest);if(value.ReleaseId!="release-20261128-143214"||value.FullPackage.Name!="release-20261128-143214-portable.zip")throw new Exception();});
+Case("manifest-custom-server-overrides-assets",()=>{var server=UpdateSource.Normalize("https://downloads.example.com/jev/");var value=OnlineManifest.Parse(manifest,server);if(value.FullPackage.Url.AbsoluteUri!="https://downloads.example.com/jev/release-20261128-143214-portable.zip")throw new Exception(value.FullPackage.Url.AbsoluteUri);});
 Case("manifest-reject-http",()=>OnlineManifest.Parse(manifest.Replace("https://","http://")),true);
 Case("manifest-reject-path-name",()=>OnlineManifest.Parse(manifest.Replace("release-20261128-143214-portable.zip","../bad.zip")),true);
 string Zip(string name,Dictionary<string,string> files){var path=Path.Combine(root,name);using var zip=ZipFile.Open(path,ZipArchiveMode.Create);foreach(var row in files){var e=zip.CreateEntry(row.Key);using var w=new StreamWriter(e.Open());w.Write(row.Value);}return path;}
@@ -31,6 +37,7 @@ Case("archive-reject-traversal",()=>SafeArchive.Extract(Zip("bad.zip",new(){{"..
 Case("archive-reject-duplicates",()=>{var written=new HashSet<string>();SafeArchive.Extract(Zip("one.zip",new(){{"jev-workspace/a.txt","one"}}),Path.Combine(root,"merge"),written);SafeArchive.Extract(Zip("two.zip",new(){{"jev-workspace/a.txt","two"}}),Path.Combine(root,"merge"),written);},true);
 var handler=new RangeHandler(assetBytes);using var http=new HttpClient(handler);var downloader=new AssetDownloader(http);var online=new OnlineAsset("asset.zip",new Uri("https://github.com/a/b/releases/download/v/asset.zip"),assetBytes.Length,sha);
 File.WriteAllBytes(Path.Combine(root,sha+".zip.partial"),assetBytes[..2]);var downloaded=await downloader.DownloadAsync(online,root);if(File.ReadAllBytes(downloaded).SequenceEqual(assetBytes)&&handler.SawRange)passed++;else throw new Exception("resume");Console.WriteLine("PASS download-resume");
+var redirectHandler=new RedirectRangeHandler(assetBytes);using(var redirectHttp=new HttpClient(redirectHandler)){var redirectAsset=online with {Sha256=sha,Url=new Uri("https://github.com/a/b/releases/download/v/redirect.zip")};var redirectFolder=Path.Combine(root,"redirect");var redirectDownloaded=await new AssetDownloader(redirectHttp).DownloadAsync(redirectAsset,redirectFolder);if(File.ReadAllBytes(redirectDownloaded).SequenceEqual(assetBytes)&&redirectHandler.SawRangeAfterRedirect)passed++;else throw new Exception("redirect range");Console.WriteLine("PASS download-redirect-preserves-range");}
 var wrong=online with {Sha256=new string('0',64)};try{await downloader.DownloadAsync(wrong,Path.Combine(root,"wrong"));throw new Exception("hash accepted");}catch(InvalidOperationException){passed++;Console.WriteLine("PASS download-hash-reject");}
 Directory.Delete(root,true);Console.WriteLine($"{passed} bootstrap cases passed");
 
@@ -81,6 +88,16 @@ sealed class RangeHandler(byte[] bytes):HttpMessageHandler
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
  {
   var offset=request.Headers.Range?.Ranges.FirstOrDefault()?.From??0;SawRange|=offset>0;var body=bytes[(int)offset..];var response=new HttpResponseMessage(offset>0?HttpStatusCode.PartialContent:HttpStatusCode.OK){Content=new ByteArrayContent(body)};response.Content.Headers.ContentLength=body.Length;if(offset>0)response.Content.Headers.ContentRange=new ContentRangeHeaderValue(offset,bytes.Length-1,bytes.Length);return Task.FromResult(response);
+ }
+}
+
+sealed class RedirectRangeHandler(byte[] bytes):HttpMessageHandler
+{
+ public bool SawRangeAfterRedirect{get;private set;}
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+ {
+  if(request.RequestUri!.Host=="github.com")return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Found){Headers={Location=new Uri("https://release-assets.githubusercontent.com/test/asset.zip")}});
+  SawRangeAfterRedirect=request.Headers.Range?.Ranges.FirstOrDefault()?.From==0;var response=new HttpResponseMessage(HttpStatusCode.PartialContent){Content=new ByteArrayContent(bytes)};response.Content.Headers.ContentLength=bytes.Length;response.Content.Headers.ContentRange=new ContentRangeHeaderValue(0,bytes.Length-1,bytes.Length);return Task.FromResult(response);
  }
 }
 

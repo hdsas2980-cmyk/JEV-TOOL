@@ -53,6 +53,8 @@ JEV\
 
 完整离线包固定命名为 `release-20261128-143214-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；后续版本按组件 SHA-256 复用本地缓存。程序版本进入不可变 Release Store，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
 
+默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
+
 生产目录落位后，由管理员明确指定实际运行服务的Windows账号并收紧ACL：
 
 ```powershell
