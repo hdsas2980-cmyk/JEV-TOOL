@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -17,6 +18,7 @@ from jev_workspace.core.api.nx_recognition import nx_recognition_router
 from jev_workspace.core.api.routes import auth_router
 from jev_workspace.core.domain.errors import RecognitionError
 
+from .dashboard import CallMetrics, business_module, router as dashboard_router
 from .config import Settings
 from .management import ActivityLog
 from .management import router as management_router
@@ -49,15 +51,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.ready = False
     app.state.activity_log = ActivityLog()
+    app.state.call_metrics = CallMetrics()
 
     @app.middleware("http")
     async def response_policy(request: Request, call_next):
+        started = time.monotonic()
         try:
             response = await call_next(request)
         except Exception as error:  # noqa: BLE001 - final HTTP boundary sanitizes all unexpected errors
             # Do not log exception text/locals: upstream errors may contain credentials.
             logger.error("请求失败: %s", type(error).__name__)
             response = JSONResponse(status_code=500, content={"detail": "服务内部错误，请检查本机服务状态。"})
+        app.state.call_metrics.record(business_module(request.url.path, request.method),
+                                      response.status_code, (time.monotonic() - started) * 1000)
         response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache",
             "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
@@ -132,11 +138,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def no_key_export():
         raise HTTPException(404, "接口不存在。")
 
+    app.include_router(dashboard_router)
     app.include_router(management_router)
     app.include_router(settings_router)
     # Keep the installed NX contracts; no old UI/review or raw Kingdee write routes.
     for router in (auth_router, nx_recognition_router, attendance_router, integration_router, trigger_router):
         app.include_router(router)
+
+    # Optional gateway imports/registration must never prevent core app startup.
+    try:
+        from .gateway.api import install as install_gateway
+        install_gateway(app, settings)
+    except Exception:
+        logger.warning("Gateway module could not load; core application remains available")
+        @app.api_route("/v1/gateway/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+        @app.api_route("/g/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+        async def gateway_unavailable(path: str):
+            return JSONResponse(status_code=503, content={"detail": "网关模块加载失败；其他模块仍可使用。", "code": "gateway_unavailable"})
 
     # Explicit API miss prevents an HTML fallback disguising an absent backend route.
     @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])

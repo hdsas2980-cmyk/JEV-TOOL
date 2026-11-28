@@ -73,11 +73,17 @@ def test_dependency_report_explicitly_limits_gui_audit_scope(tmp_path, monkeypat
     from types import SimpleNamespace
 
     audit = load_audit_module()
-    (tmp_path / "_internal").mkdir()
-    monkeypatch.setattr(audit, "ZlibArchiveReader", lambda path: SimpleNamespace(toc={}))
+    (tmp_path / "Runtime" / "_internal" / "pymssql").mkdir(parents=True)
+    (tmp_path / "Runtime" / "jev-runtime.exe").touch()
+    (tmp_path / "Runtime" / "_internal" / "pymssql" / "_mssql.pyd").touch()
+    (tmp_path / "frontend").mkdir()
+    for name in ("workspace", "sql-editor", "sql-format"):
+        (tmp_path / "frontend" / (name + "-hash.js")).touch()
+    modules = {"jev_workspace.gateway." + name for name in ("api", "host", "models", "service", "storage", "sql", "database")}
+    monkeypatch.setattr(audit, "ZlibArchiveReader", lambda path: SimpleNamespace(toc=modules))
     audit.audit(tmp_path, tmp_path / "unused.pyz")
     report = json.loads((tmp_path / "RUNTIME-CONTENTS.json").read_text(encoding="utf-8"))
-    assert report["scope"] == ["_internal", "Python PYZ modules", "frontend printing markers"]
+    assert report["scope"] == ["Runtime/_internal", "Python PYZ modules", "frontend printing markers"]
     assert report["not_audited"] == ["frontend transitive browser capabilities beyond explicit printing markers"]
     assert report["printing_payload_present"] is False
     assert report["frontend_printing_markers"] == []
@@ -89,7 +95,8 @@ def test_runtime_audit_rejects_embedded_frontend_printing_code(tmp_path, monkeyp
     from types import SimpleNamespace
 
     audit = load_audit_module()
-    (tmp_path / "_internal").mkdir()
+    (tmp_path / "Runtime" / "_internal").mkdir(parents=True)
+    (tmp_path / "Runtime" / "jev-runtime.exe").touch()
     frontend = tmp_path / "frontend"
     frontend.mkdir()
     (frontend / "index.js").write_text(marker, encoding="utf-8")

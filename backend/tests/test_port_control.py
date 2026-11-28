@@ -133,6 +133,21 @@ def test_same_filename_without_matching_state_is_not_enough(cross):
         control.control_service(settings, "force-stop", confirm_pid=4242)
 
 
+def test_runtime_subdirectory_listener_resolves_package_root(tmp_path, monkeypatch):
+    package = tmp_path / "candidate"
+    image = package / "Runtime" / "jev-runtime.exe"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"fixture")
+    settings = Settings(root=tmp_path / "controller", host="127.0.0.1", port=47894)
+    state = {"pid": 4244, "port": 47894, "root": str(package), "executable": str(image)}
+    seen = []
+    monkeypatch.setattr(windows, "tcp_listeners", lambda port: [{"pid": 4244, "host": "127.0.0.1", "port": port}])
+    monkeypatch.setattr(control, "_process_identity", lambda pid: {"executable": str(image), "created": "1"})
+    monkeypatch.setattr(control, "_read_state", lambda root, expected_executable=None: seen.append((Path(root), expected_executable)) or state)
+    assert control._port_instances(settings) == [state]
+    assert seen == [(package, str(image))]
+
+
 def test_cross_restart_preserves_active_executable_root_and_environment(cross, monkeypatch):
     settings, state, _ = cross
     calls = []

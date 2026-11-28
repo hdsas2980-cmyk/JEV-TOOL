@@ -46,7 +46,7 @@ $DriveRoot = [System.IO.Path]::GetPathRoot($ResolvedRoot).TrimEnd('\')
 if ($ResolvedRoot.TrimEnd('\') -eq $DriveRoot) {
     throw 'Refusing to apply JEV ACLs to a drive root.'
 }
-foreach ($Marker in @('jev-workspace.exe', 'jev.env')) {
+foreach ($Marker in @('Runtime\jev-runtime.exe', 'jev.env')) {
     if (-not (Test-Path -LiteralPath (Join-Path $ResolvedRoot $Marker) -PathType Leaf)) {
         throw "Required deployment marker is missing: $Marker"
     }
@@ -93,7 +93,7 @@ if (-not $AuditOnly) {
 $Unexpected = [System.Collections.Generic.List[object]]::new()
 $Sensitive = @(
     $ResolvedRoot,
-    (Join-Path $ResolvedRoot 'jev-workspace.exe'),
+    (Join-Path $ResolvedRoot 'Runtime\jev-runtime.exe'),
     (Join-Path $ResolvedRoot 'jev.env'),
     (Join-Path $ResolvedRoot 'sqlite.db'),
     (Join-Path $ResolvedRoot 'attendance.sqlite3')

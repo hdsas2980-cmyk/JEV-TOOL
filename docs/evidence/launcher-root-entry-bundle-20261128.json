@@ -1,0 +1,133 @@
+{
+  "checked_at": "2026-11-28T06:01:58.459361+00:00",
+  "source": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\release-20261128-093001\\jev-workspace",
+  "bundle": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\release-20261128-135350\\jev-workspace",
+  "release_id": "release-20261128-135350",
+  "runtime_env_byte_equal": true,
+  "databases": {
+    "sqlite.db": {
+      "integrity": "ok",
+      "all_tables_equal": true,
+      "row_counts": {
+        "_jev_sequence_counters": 4,
+        "_jev_storage_layout": 1,
+        "attendance_sync_jobs": 0,
+        "gateway_logs": 10,
+        "gateway_objects": 4,
+        "integration_preparations": 0,
+        "integration_preview_leases": 0,
+        "integration_readonly_tasks": 0,
+        "integration_runs": 52,
+        "integration_test_evidence": 0,
+        "integration_trigger_claims": 10,
+        "integration_trigger_keys": 5,
+        "kingdee_outbox": 5,
+        "kingdee_settings": 25
+      }
+    },
+    "cache.db": {
+      "integrity": "ok",
+      "all_tables_equal": true,
+      "row_counts": {
+        "attendance_people": 0,
+        "attendance_records": 0
+      }
+    }
+  },
+  "tasks": [
+    {
+      "id": "apifox-test-supplier-20261107",
+      "version": 15,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-material",
+      "version": 24,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-material_group",
+      "version": 16,
+      "enabled": true,
+      "revision": 17,
+      "has_draft": true
+    },
+    {
+      "id": "yp-review-20261031-other_out_stock",
+      "version": 20,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-production_return",
+      "version": 21,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_in_stock",
+      "version": 20,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_order",
+      "version": 19,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_return",
+      "version": 19,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-supplier",
+      "version": 19,
+      "enabled": true,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-unit",
+      "version": 10,
+      "enabled": false,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-unit_group",
+      "version": 14,
+      "enabled": true,
+      "revision": null,
+      "has_draft": false
+    },
+    {
+      "id": "yp-review-20261031-warehouse",
+      "version": 10,
+      "enabled": true,
+      "revision": null,
+      "has_draft": false
+    }
+  ],
+  "hashes_verified": 725,
+  "source_hash": "d42fcfa10bf5381478f28a6f99de29dfd5d100d895821f9b33b88808946c722e",
+  "source_fingerprint_equal": true,
+  "release_store": {
+    "release_id": "release-20261128-135350",
+    "verified": true,
+    "files": 712,
+    "content_hash": "4a03f2d01acffe26dc5e7b7513cae0abd2718c3b8d35773138acb7d0a3753ccb"
+  },
+  "launch_files_present": true
+}

@@ -1,0 +1,103 @@
+{
+  "release": "release-20261128-080936",
+  "port": 18891,
+  "source": "packaged_executable_with_isolated_qa_root",
+  "status_codes": [
+    200,
+    404
+  ],
+  "initial_summary": {
+    "calls": 0,
+    "errors": 0,
+    "error_rate": null,
+    "avg_ms": null
+  },
+  "summary_after_two_requests": {
+    "calls": 2,
+    "errors": 1,
+    "error_rate": 50.0,
+    "avg_ms": 28.0
+  },
+  "poll_does_not_count": true,
+  "module_states": {
+    "system": "ready",
+    "ocr": "idle",
+    "attendance": "idle",
+    "integration": "ready",
+    "gateway": "ready",
+    "execution": "ready"
+  },
+  "module_resources": {
+    "system": [
+      {
+        "label": "版本",
+        "value": "0.2.0"
+      }
+    ],
+    "ocr": [
+      {
+        "label": "模型",
+        "value": "RapidOCR"
+      }
+    ],
+    "attendance": [
+      {
+        "label": "人员",
+        "value": 0
+      },
+      {
+        "label": "缓存记录",
+        "value": 0
+      },
+      {
+        "label": "采集任务",
+        "value": 0
+      }
+    ],
+    "integration": [
+      {
+        "label": "任务",
+        "value": 12
+      },
+      {
+        "label": "来源",
+        "value": 2
+      },
+      {
+        "label": "目标",
+        "value": 2
+      }
+    ],
+    "gateway": [
+      {
+        "label": "API",
+        "value": 1
+      },
+      {
+        "label": "已上线",
+        "value": 1
+      },
+      {
+        "label": "数据源",
+        "value": 1
+      }
+    ],
+    "execution": [
+      {
+        "label": "投递总数",
+        "value": 3
+      },
+      {
+        "label": "待处理",
+        "value": 0
+      },
+      {
+        "label": "失败",
+        "value": 0
+      }
+    ]
+  },
+  "ready": true,
+  "startup_resets_count": true,
+  "passed": true
+}

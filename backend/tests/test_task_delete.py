@@ -47,16 +47,16 @@ def test_delete_removes_only_config_and_archives_for_recovery(admin, config, ena
 
 def test_delete_waits_for_active_execution_gate(admin, config):
     service = admin.app.state.kingdee_service
-    assert admin.put('/v1/integration/tasks/api-roundtrip', json=config).status_code == 200
+    saved = admin.put('/v1/integration/tasks/api-roundtrip', json=config).json()
     started = threading.Event()
     def delete():
         started.set()
-        return admin.delete('/v1/integration/tasks/api-roundtrip', params={'expected_version': 1})
+        return admin.delete('/v1/integration/tasks/api-roundtrip', params={'expected_version': saved['version'], 'expected_revision': saved['revision']})
     with ThreadPoolExecutor(max_workers=1) as pool:
         with service._dispatch_lock.reader():
             future = pool.submit(delete)
             assert started.wait(2)
-            assert service.configurations.get(config['id']) is not None
+            assert service.configurations.get_draft(config['id']) is not None
             assert not future.done()
         assert future.result(timeout=5).status_code == 200
 

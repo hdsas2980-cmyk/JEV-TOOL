@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -13,6 +12,7 @@ from urllib.parse import quote
 from jev_workspace.core.deployment.environment import load_environment_file
 
 from .config import Settings
+from .db_drivers import sqlite_connect
 
 
 def import_database(source: Path, destination: Path) -> None:
@@ -26,16 +26,39 @@ def import_database(source: Path, destination: Path) -> None:
     with destination.open("xb"):
         pass
     try:
-        with closing(sqlite3.connect("file:" + quote(source.as_posix(), safe="/:") + "?mode=ro", uri=True)) as reader:
+        with closing(sqlite_connect("file:" + quote(source.as_posix(), safe="/:") + "?mode=ro", uri=True)) as reader:
             if reader.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("来源数据库完整性检查未通过。")
-            with closing(sqlite3.connect(destination)) as writer:
+            with closing(sqlite_connect(destination)) as writer:
                 reader.backup(writer)
                 if writer.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise ValueError("导入后的数据库完整性检查未通过。")
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
+
+
+def _upgrade_imported_unified_schema(root: Path, database: Path) -> None:
+    """Apply current additive schemas to a new unified snapshot only.
+
+    The source snapshot remains untouched.  Legacy layouts keep their existing
+    startup migration path; unified candidates must pass the current contract
+    before a service is ever started.
+    """
+    if database.resolve().parent != root.resolve():
+        raise ValueError("导入数据库必须位于明确的部署目录。")
+    with closing(sqlite_connect(database)) as connection:
+        marker = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_jev_storage_layout'"
+        ).fetchone()
+    if not marker:
+        return
+    from .core.kingdee.storage import KingdeeStore
+    from .gateway.storage import GatewayStore
+
+    kingdee = KingdeeStore(database)
+    kingdee.close()
+    GatewayStore(database)
 
 
 def main(argv: list[str] | None = None):
@@ -51,11 +74,34 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--port", type=int, help="监听端口，默认8766")
     parser.add_argument("--import-database", type=Path, metavar="SOURCE", help="只导入既有任务 SQLite 到尚不存在的新库，不启动服务")
     parser.add_argument("--import-attendance-database", type=Path, metavar="SOURCE", help="同时导入既有考勤缓存 SQLite，不启动服务")
+    parser.add_argument("--import-cache-database", type=Path, metavar="SOURCE", help="导入双库布局的cache.db，不启动服务")
     parser.add_argument("--control", choices=("start", "stop", "restart", "status", "force-stop"), help="管理本机JEV服务，不打开额外服务窗口")
     parser.add_argument("--confirm-pid", type=int, help="强制结束时必须明确确认状态中显示的进程号")
     parser.add_argument("--control-json", action="store_true", help="以JSON输出本机管理结果（不含秘密）")
+    parser.add_argument("--frontend", type=Path, help="受管版本的不可变前端目录")
+    parser.add_argument("--release-id", help="受管发布身份，仅由本机启动器传入")
+    parser.add_argument("--release-content-hash", help="受管发布内容hash")
+    parser.add_argument("--release-store", type=Path, help="本机去重版本仓；不启动业务服务")
+    parser.add_argument("--release-control", help="JSON控制请求；WPF与脚本共享此入口")
+    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback"), help="本机GUI控制入口")
     args = parser.parse_args(argv)
-    if args.control and (args.import_database or args.import_attendance_database):
+    if args.desktop_control:
+        if not args.root or args.control or args.release_store or args.release_control or args.host or args.port or args.import_database or args.import_attendance_database or args.import_cache_database or args.frontend or args.release_id or args.release_content_hash:
+            parser.error("桌面控制只能使用明确的安装目录。")
+        from .desktop_control import main as desktop_main
+        raise SystemExit(desktop_main(args.root, args.desktop_control))
+    if args.release_store is not None or args.release_control is not None:
+        if args.release_store is None or args.release_control is None or args.control or args.import_database or args.import_attendance_database or args.import_cache_database:
+            parser.error("版本控制需要--release-store和--release-control，不得与服务/数据库导入混用。")
+        from .releases.controller import main as release_main
+        raise SystemExit(release_main(args.release_store, args.release_control))
+    if bool(args.release_id) != bool(args.release_content_hash):
+        parser.error("受管版本ID与内容hash须同时提供。")
+    if args.release_id:
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", args.release_id) or not re.fullmatch(r"[0-9a-f]{64}", args.release_content_hash):
+            parser.error("受管发布身份无效。")
+    if args.control and (args.import_database or args.import_attendance_database or args.import_cache_database):
         parser.error("服务管控与数据库导入不能同时执行。")
     root = (args.root or Settings.from_environment().root).resolve()
     os.environ["JEV_WORKSPACE_ROOT"] = str(root)
@@ -70,6 +116,11 @@ def main(argv: list[str] | None = None):
         if not 1 <= args.port <= 65535:
             parser.error("端口必须介于1～65535。")
         os.environ["JEV_PORT"] = str(args.port)
+    if args.frontend:
+        os.environ["JEV_FRONTEND_DIR"] = str(args.frontend.resolve())
+    if args.release_id:
+        os.environ["JEV_RELEASE_ID"] = args.release_id
+        os.environ["JEV_RELEASE_CONTENT_HASH"] = args.release_content_hash
     try:
         if args.control in {"status", "stop", "force-stop"}:
             from .process_control import control_settings
@@ -95,7 +146,7 @@ def main(argv: list[str] | None = None):
         if result["status"] == "blocked" or (args.control in {"start", "restart"} and (not result.get("ready") or result["status"] != "running")) or (args.control in {"stop", "force-stop"} and result["status"] != "stopped"):
             raise SystemExit(1)
         return
-    if args.import_database or args.import_attendance_database:
+    if args.import_database or args.import_attendance_database or args.import_cache_database:
         from .runtime import service_guard
         with service_guard(root):
             created = []
@@ -104,8 +155,13 @@ def main(argv: list[str] | None = None):
                     import_database(args.import_database, settings.database)
                     created.append(settings.database)
                 if args.import_attendance_database:
-                    import_database(args.import_attendance_database, settings.attendance_database)
-                    created.append(settings.attendance_database)
+                    import_database(args.import_attendance_database, root / "attendance.sqlite3")
+                    created.append(root / "attendance.sqlite3")
+                if args.import_cache_database:
+                    import_database(args.import_cache_database, root / "cache.db")
+                    created.append(root / "cache.db")
+                if args.import_database:
+                    _upgrade_imported_unified_schema(root, settings.database)
             except BaseException:
                 for path in created:
                     path.unlink(missing_ok=True)

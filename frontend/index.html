@@ -11,19 +11,20 @@
   <body>
     <div id="app" class="app-shell">
       <header class="app-header" aria-label="工作台主导航">
-        <a class="brand" href="#system" data-module="system" aria-label="JEV工作台首页">
+        <a class="brand" href="#home" data-module="home" aria-label="JEV工作台首页">
           <span class="brand-mark" aria-hidden="true">J</span>
           <span><strong class="brand-name">JEV工作台</strong><small class="brand-caption">本机集成与服务管理</small></span>
         </a>
         <nav id="sidebar-nav" class="header-nav" aria-label="工作台模块"></nav>
         <div class="header-right">
-          <div class="header-context"><strong id="header-module-title">系统设置</strong><span id="header-context-title">API接口</span></div>
+          <div class="header-context"><strong id="header-module-title">首页</strong><span id="header-context-title">运行概览</span></div>
           <div class="connection-indicator" id="connection-indicator"><i class="status-dot status-dot-muted"></i><span>服务未检查</span></div>
           <div class="header-session" id="session-controls"></div>
         </div>
       </header>
 
       <main class="app-workspace">
+        <nav id="page-navigation" class="page-navigation" aria-label="页面位置与返回" hidden></nav>
         <section class="content-area" id="content-area" aria-live="polite"></section>
       </main>
       <div class="service-status-live" aria-live="polite"><strong id="status-text">就绪</strong><span id="status-detail">正在等待服务状态</span></div>

@@ -1,0 +1,25 @@
+{
+  "initial_build_exit_code": 1,
+  "initial_compaction_error": "PermissionError",
+  "exact_lock_owner_identified": false,
+  "recovery": "Verified partial state; retry linked all remaining 520 immutable files; quarantined one temporary link without changing shared attributes",
+  "release_verify": {
+    "release_id": "release-20261128-123356",
+    "verified": true,
+    "files": 713,
+    "content_hash": "eac40d206ddd4fa7164ecc02d56dcb5abbc484ba8b03e036b0b63384d84c5338"
+  },
+  "compaction_after_recovery": {
+    "release_id": "release-20261128-123356",
+    "apply": false,
+    "files_to_link": 0,
+    "duplicate_bytes": 0,
+    "linked_files": 0
+  },
+  "scratch_cleanup": "Retained: cleanup command rejected by environment policy",
+  "scratch": {
+    "exists": true,
+    "files": 17,
+    "bytes": 34926906
+  }
+}

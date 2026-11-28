@@ -1,0 +1,28 @@
+{
+  "checked_at": "2026-11-28T15:00:00+08:00",
+  "root": "E:\\jev狗头军师\\Jev-workspace",
+  "service_stopped_before_cleanup": true,
+  "launcher_closed_before_cleanup": true,
+  "listeners_8766_18894_after_stop": 0,
+  "removed_candidate_count": 61,
+  "removed_candidate_logical_bytes": 20712698557,
+  "cleared_cache_tree_count": 11,
+  "cleared_cache_logical_bytes": 1517158024,
+  "free_space_delta_bytes": 3443445760,
+  "kept_releases": [
+    "release-20261120-095403",
+    "release-20261123-170344",
+    "release-20261125-171947",
+    "release-20261126-190045",
+    "release-20261127-160441",
+    "release-20261128-093001",
+    "release-20261128-143214"
+  ],
+  "release_store_retained": true,
+  "release_store_versions": 63,
+  "release_store_object_bytes": 1262667025,
+  "release_store_logical_bytes": 21354642006,
+  "release_store_deduplicated_bytes": 20091974981,
+  "acceptance_artifacts_retained": true,
+  "cleanup_script": "scripts/cleanup-release-workspace.ps1"
+}

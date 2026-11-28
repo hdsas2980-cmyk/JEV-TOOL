@@ -9,6 +9,7 @@ from jev_workspace.core.integrations.configuration import (
     IntegrationConfig,
     IntegrationConfigurations,
     _config_id,
+    execution_setting,
 )
 from jev_workspace.core.integrations.targets import TargetProfiles
 from jev_workspace.core.kingdee.mapping import fingerprint
@@ -24,9 +25,9 @@ class IntegrationPreparations:
         if record_key is None or isinstance(record_key, bool) or record_key == "":
             raise ValueError("冻结预检必须指定单张来源记录主键，不接受全库或分页预览结果。")
         name = IntegrationConfigurations.PREFIX + _config_id(config_id)
-        stored = self.store.setting(name)
+        stored = execution_setting(name, self.store.setting(name))
         if not stored:
-            raise ValueError("请先保存配置，再冻结本单预检。")
+            raise ValueError("请先发布配置，再冻结本单预检。")
         config = IntegrationConfig.from_dict(stored)
         config_snapshot = config.to_dict()
         if fingerprint(config_snapshot) != expected_hash:

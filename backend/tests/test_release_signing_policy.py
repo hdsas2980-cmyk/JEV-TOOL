@@ -42,7 +42,9 @@ def test_timestamp_without_certificate_is_rejected_before_expensive_build():
 def test_release_signing_covers_all_executable_delivery_controls():
     script = SCRIPT.read_text(encoding="utf-8-sig")
 
-    for target in ("jev-workspace.exe", "JEV-Service.ps1", "Set-JevProductionAcl.ps1"):
+    for target in (r"Runtime\jev-runtime.exe", "Jev.Launcher.exe", "Set-JevProductionAcl.ps1"):
         assert f'"{target}"' in script
+    assert '"jev-workspace.exe"' not in script
+    assert '"JEV-Service.ps1"' not in script
     assert "Get-AuthenticodeSignature" in script
     assert "TimeStamperCertificate" in script

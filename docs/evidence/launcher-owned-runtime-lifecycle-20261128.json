@@ -1,0 +1,45 @@
+{
+  "release_id": "release-20261128-143214",
+  "candidate": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\release-20261128-143214\\jev-workspace",
+  "isolated_root": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\launcher-owned-runtime-20261128-143736",
+  "port": 18894,
+  "startup_hidden": {
+    "launcher_has_visible_window": false,
+    "runtime_has_visible_window": false,
+    "runtime_entry": "Runtime/jev-runtime.exe",
+    "service_started": true
+  },
+  "window_close": {
+    "launcher_alive": true,
+    "runtime_alive": true,
+    "port_open": true,
+    "window_hidden": true
+  },
+  "normal_exit": {
+    "ui_button": "退出 JEV",
+    "confirmation": "OK",
+    "launcher_exited": true,
+    "runtime_stopped": true,
+    "port_closed": true,
+    "service_state_removed_before_status_cleanup": true
+  },
+  "abnormal_exit": {
+    "launcher_forced_exit": true,
+    "job_object_killed_runtime": true,
+    "port_closed": true
+  },
+  "runtime_health": {
+    "authenticated": true,
+    "ready": true,
+    "integration_tasks": 12,
+    "gateway_sources": 1,
+    "gateway_endpoints": 1,
+    "frontend_status": 200
+  },
+  "final_state": {
+    "jev_processes": 0,
+    "port_8766_listeners": 0,
+    "port_18894_listeners": 0,
+    "real_nx_kingdee_writes": false
+  }
+}

@@ -9,9 +9,11 @@ backed by SQLite, JSON, YAML, or another configuration store.
 from __future__ import annotations
 
 import re
-from uuid import uuid4
+from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Protocol
+from uuid import uuid4
 
 from jev_workspace.core.integrations.scheduling import parse_schedule
 
@@ -327,6 +329,21 @@ class IntegrationConfig:
         return config.validate()
 
 
+def require_legacy_migration(value: dict) -> None:
+    """Old offline rewrite scripts cannot bypass managed task publication."""
+    if "_release" in value or "revision" in value or "published_version" in value:
+        raise ValueError("任务已采用发布控制，旧离线迁移不可直接改写；请通过草稿与发布接口调整。")
+
+
+def execution_setting(name: str, value: dict | None) -> dict | None:
+    """Draft revisions must not invalidate pinned published executions/plans."""
+    if value is not None and name.startswith("integration-config:"):
+        if not value.get("_release", {}).get("published", True):
+            return None
+        return {key: item for key, item in value.items() if key != "_release"}
+    return value
+
+
 class ConfigurationRepository(Protocol):
     def list(self) -> list[dict[str, Any]]: ...
     def get(self, config_id: str) -> dict[str, Any] | None: ...
@@ -348,7 +365,8 @@ class IntegrationConfigurations:
         self.store = store
 
     def list(self) -> list[dict[str, Any]]:
-        return [IntegrationConfig.from_dict(item).to_dict() for item in self.store.settings(self.PREFIX)]
+        return [IntegrationConfig.from_dict(item).to_dict() for item in self.store.settings(self.PREFIX)
+                if item.get("_release", {}).get("published", True)]
 
     def list_available(self) -> list[dict[str, Any]]:
         """List tasks that are not explicitly paused or excluded by business decision."""
@@ -356,12 +374,15 @@ class IntegrationConfigurations:
 
     def get(self, config_id: str) -> dict[str, Any] | None:
         item = self.store.setting(self.PREFIX + _config_id(config_id))
-        return IntegrationConfig.from_dict(item).to_dict() if item else None
+        return (IntegrationConfig.from_dict(item).to_dict()
+                if item and item.get("_release", {}).get("published", True) else None)
 
     def save(self, config: dict[str, Any]) -> dict[str, Any]:
         normalized = IntegrationConfig.from_dict(config).to_dict()
         name = self.PREFIX + normalized["id"]
         previous = self.store.setting(name)
+        if previous is not None and "_release" in previous:
+            raise ValueError("任务已采用发布控制，请使用保存草稿和发布接口，禁止直接覆盖运行配置。")
         if previous is not None:
             previous_normalized = IntegrationConfig.from_dict(previous).to_dict()
             if normalized["version"] != previous_normalized["version"]:
@@ -372,13 +393,149 @@ class IntegrationConfigurations:
         self.store.compare_and_put_setting(name, previous, normalized)
         return normalized
 
-    def delete(self, config_id: str, *, expected_version: int | None = None) -> None:
+    def delete(self, config_id: str, *, expected_version: int | None = None,
+               expected_revision: int | None = None) -> None:
         name = self.PREFIX + _config_id(config_id)
         previous = self.store.setting(name)
         if previous is None:
             raise ValueError("任务已被删除，请刷新任务列表。")
         if expected_version is not None and previous.get("version", 1) != expected_version:
             raise ValueError("配置版本已改变，请刷新后重新确认删除。")
+        self._check_revision(previous, expected_revision)
         self.store.archive_and_delete_setting(
             name, previous, f"integration-deleted-config:{config_id}:{uuid4().hex}"
         )
+
+
+    @staticmethod
+    def _content(value: dict) -> dict:
+        """Compare configuration, not release counters or operational state."""
+        result = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved")).to_dict()
+        for key in ("version", "enabled", "status"):
+            result.pop(key)
+        # A metadata read timestamp is not a new execution contract. Keep all
+        # fields/bindings/confirmations so their substantive changes still count.
+        review = result.get("target_options", {}).get("target_metadata_review")
+        if isinstance(review, dict):
+            review = dict(review)
+            review.pop("checked_at", None)
+            result["target_options"]["target_metadata_review"] = review
+        return result
+
+    @staticmethod
+    def _revision(value: dict) -> int:
+        return value.get("_release", {}).get("revision", value["version"])
+
+    @classmethod
+    def _check_revision(cls, value: dict, expected_revision: int | None) -> None:
+        # Legacy clients get one safe transition guarded by the old version.
+        # Once migrated, missing revision must fail closed (no lost updates).
+        if (expected_revision is None and "_release" in value
+                or expected_revision is not None and (
+                    type(expected_revision) is not int or expected_revision != cls._revision(value))):
+            raise ValueError("任务修订已改变或缺少修订号，请重新载入后操作；草稿不能覆盖较新修改。")
+
+    @classmethod
+    def _draft_view(cls, value: dict) -> dict:
+        release = value.get("_release", {})
+        published = release.get("published", True)
+        draft = deepcopy(release.get("draft") or IntegrationConfig.from_dict(value).to_dict())
+        draft.update(version=value["version"], enabled=bool(value.get("enabled")) if published else False,
+                     status=value.get("status", "saved") if published else "saved",
+                     revision=cls._revision(value), published_version=value["version"] if published else None,
+                     has_unpublished_changes=not published or cls._content(draft) != cls._content(value),
+                     published_at=release.get("published_at"))
+        return draft
+
+    def get_draft(self, config_id: str) -> dict | None:
+        value = self.store.setting(self.PREFIX + _config_id(config_id))
+        return self._draft_view(value) if value else None
+
+    def list_drafts(self) -> list[dict]:
+        return [self._draft_view(value) for value in self.store.settings(self.PREFIX)]
+
+    def save_draft(self, config: dict, *, create: bool = False) -> dict:
+        normalized = IntegrationConfig.from_dict(dict(config, enabled=False, status="saved")).to_dict()
+        name = self.PREFIX + normalized["id"]
+        previous = self.store.setting(name)
+        if create:
+            if previous is not None:
+                raise ValueError("任务ID已存在，请重新载入或使用新的任务ID。")
+            normalized["version"] = 1
+            value = deepcopy(normalized)
+            value["_release"] = {"schema": 1, "published": False, "revision": 1,
+                                 "draft": normalized, "published_at": None}
+        else:
+            if previous is None:
+                raise ValueError("任务不存在或已删除，请显式新建任务。")
+            if normalized["version"] != previous["version"]:
+                raise ValueError("发布版本已改变，请重新载入后保存草稿。")
+            self._check_revision(previous, config.get("revision"))
+            old = self._draft_view(previous)
+            if self._content(normalized) == self._content(old):
+                return old
+            value = deepcopy(previous)
+            value["_release"] = dict(previous.get("_release", {}), schema=1,
+                published=previous.get("_release", {}).get("published", True),
+                revision=self._revision(previous) + 1, draft=normalized)
+        self.store.compare_and_put_setting(name, previous, value)
+        return self._draft_view(value)
+
+    def publish(self, config_id: str, *, expected_version: int, expected_revision: int) -> dict:
+        name, previous = self._require_current(config_id, expected_version, expected_revision)
+        draft = self._draft_view(previous)
+        if not draft["has_unpublished_changes"]:
+            return draft
+        published = draft["published_version"] is not None
+        value = IntegrationConfig.from_dict(dict(draft, enabled=False, status="saved")).to_dict()
+        value.update(version=previous["version"] + 1 if published else 1,
+                     enabled=bool(previous.get("enabled")) if published else False,
+                     status=previous.get("status", "saved") if published else "saved")
+        # Revalidate an active release before writing it, including nonempty mappings.
+        IntegrationConfig.from_dict(value)
+        value["_release"] = {"schema": 1, "published": True,
+                             "revision": self._revision(previous) + 1,
+                             "draft": IntegrationConfig.from_dict(dict(value, enabled=False, status="saved")).to_dict(),
+                             "published_at": datetime.now(UTC).isoformat(timespec="seconds")}
+        self.store.compare_and_put_setting(name, previous, value)
+        return self._draft_view(value)
+
+    def set_status(self, config_id: str, *, enabled: bool, expected_version: int,
+                   expected_revision: int | None) -> dict:
+        name, previous = self._require_current(config_id, expected_version, expected_revision)
+        if not previous.get("_release", {}).get("published", True):
+            raise ValueError("任务尚未发布，请先发布草稿，再启用任务。")
+        if previous.get("enabled") == enabled and previous.get("status") == ("enabled" if enabled else "disabled"):
+            return self._draft_view(previous)
+        value = deepcopy(previous)
+        value.update(enabled=enabled, status="enabled" if enabled else "disabled")
+        IntegrationConfig.from_dict(value)
+        value["_release"] = dict(previous.get("_release", {}), schema=1, published=True,
+            revision=self._revision(previous) + 1,
+            draft=deepcopy(previous.get("_release", {}).get("draft") or
+                           IntegrationConfig.from_dict(dict(previous, enabled=False, status="saved")).to_dict()))
+        self.store.compare_and_put_setting(name, previous, value)
+        return self._draft_view(value)
+
+    def discard_draft(self, config_id: str, *, expected_version: int, expected_revision: int) -> dict:
+        name, previous = self._require_current(config_id, expected_version, expected_revision)
+        draft = self._draft_view(previous)
+        if draft["published_version"] is None:
+            raise ValueError("未发布任务没有可恢复的发布配置；不需要时请删除任务。")
+        if not draft["has_unpublished_changes"]:
+            return draft
+        value = deepcopy(previous)
+        value["_release"] = dict(previous["_release"], revision=self._revision(previous) + 1,
+            draft=IntegrationConfig.from_dict(dict(previous, enabled=False, status="saved")).to_dict())
+        self.store.compare_and_put_setting(name, previous, value)
+        return self._draft_view(value)
+
+    def _require_current(self, config_id: str, version: int, revision: int | None) -> tuple[str, dict]:
+        name = self.PREFIX + _config_id(config_id)
+        value = self.store.setting(name)
+        if value is None:
+            raise ValueError("任务不存在或已删除，请刷新任务列表。")
+        if value["version"] != version:
+            raise ValueError("发布版本已改变，请重新载入后操作。")
+        self._check_revision(value, revision)
+        return name, value

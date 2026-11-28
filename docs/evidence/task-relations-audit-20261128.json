@@ -1,0 +1,231 @@
+[
+  {
+    "id": "apifox-test-supplier-20261107",
+    "name": "Apifox联调测试-供应商",
+    "type": "supplier",
+    "version_before": 15,
+    "version_after": 15,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  },
+  {
+    "id": "yp-review-20261031-material",
+    "name": "物料（YP）",
+    "type": "material",
+    "version_before": 23,
+    "version_after": 24,
+    "enabled": false,
+    "changed": true,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [
+      "Model.FBarCodeEntity_CMK[].FCodeType_CMK",
+      "Model.FBarCodeEntity_CMK[].FUnitId_CMK.FNumber"
+    ],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.SubHeadEntity.FBaseUnitId.FNumber",
+        "source": "WMM.mUn"
+      },
+      {
+        "target": "Model.SubHeadEntity1.FStoreUnitID.FNumber",
+        "source": "WMM.mUn"
+      },
+      {
+        "target": "Model.SubHeadEntity5.FMinIssueUnitId.FNumber",
+        "source": "WMM.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-material_group",
+    "name": "物料组（YP）",
+    "type": "material_group",
+    "version_before": 13,
+    "version_after": 15,
+    "enabled": true,
+    "changed": true,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  },
+  {
+    "id": "yp-review-20261031-other_out_stock",
+    "name": "领料（RTID106，其他出库）",
+    "type": "other_out_stock",
+    "version_before": 20,
+    "version_after": 20,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.FEntity[].FUnitID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FEntity[].FBaseUnitId.FNumber",
+        "source": "IOD.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-production_return",
+    "name": "生产退料（RTID223，其他入库）",
+    "type": "production_return",
+    "version_before": 21,
+    "version_after": 21,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.FEntity[].FUnitID.FNumber",
+        "source": "IOD.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-purchase_in_stock",
+    "name": "采购入库（YP）",
+    "type": "purchase_in_stock",
+    "version_before": 20,
+    "version_after": 20,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.FInStockEntry[].FUnitID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FInStockEntry[].FPriceUnitID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FInStockEntry[].FRemainInStockUnitId.FNumber",
+        "source": "IOD.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-purchase_order",
+    "name": "采购订单（YP）",
+    "type": "purchase_order",
+    "version_before": 19,
+    "version_after": 19,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.FPOOrderEntry[].FUnitID.FNumber",
+        "source": "MMPOD.mUn"
+      },
+      {
+        "target": "Model.FPOOrderEntry[].FPriceUnitId.FNumber",
+        "source": "MMPOD.mUn"
+      },
+      {
+        "target": "Model.FPOOrderEntry[].FStockUnitID.FNumber",
+        "source": "MMPOD.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-purchase_return",
+    "name": "采购退货（YP）",
+    "type": "purchase_return",
+    "version_before": 19,
+    "version_after": 19,
+    "enabled": false,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": [
+      {
+        "target": "Model.FPURMRBENTRY[].FUnitID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FPURMRBENTRY[].FPRICEUNITID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FPURMRBENTRY[].FBASEUNITID.FNumber",
+        "source": "IOD.mUn"
+      },
+      {
+        "target": "Model.FPURMRBENTRY[].FCarryUnitId.FNumber",
+        "source": "IOD.mUn"
+      }
+    ]
+  },
+  {
+    "id": "yp-review-20261031-supplier",
+    "name": "供应商（YP）",
+    "type": "supplier",
+    "version_before": 19,
+    "version_after": 19,
+    "enabled": true,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  },
+  {
+    "id": "yp-review-20261031-unit",
+    "name": "YP→hf-yp 单位同步",
+    "type": "unit",
+    "version_before": 9,
+    "version_after": 10,
+    "enabled": false,
+    "changed": true,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  },
+  {
+    "id": "yp-review-20261031-unit_group",
+    "name": "YP→hf-yp 计量组同步",
+    "type": "unit_group",
+    "version_before": 14,
+    "version_after": 14,
+    "enabled": true,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  },
+  {
+    "id": "yp-review-20261031-warehouse",
+    "name": "YP→hf-yp 仓库同步",
+    "type": "warehouse",
+    "version_before": 10,
+    "version_after": 10,
+    "enabled": true,
+    "changed": false,
+    "valid": true,
+    "errors": [],
+    "conditional_omissions": [],
+    "legacy_unit_source_review": []
+  }
+]

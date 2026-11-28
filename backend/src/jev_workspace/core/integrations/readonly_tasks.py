@@ -14,6 +14,7 @@ from jev_workspace.core.integrations.configuration import (
     IntegrationConfig,
     IntegrationConfigurations,
     _config_id,
+    execution_setting,
 )
 from jev_workspace.core.integrations.run_lifecycle import PreviewLease
 from jev_workspace.core.integrations.scheduling import _aware, parse_schedule
@@ -28,28 +29,30 @@ class SQLiteReadonlyTasks:
 
     def _settings_match(self, expected: dict) -> bool:
         for name, digest in expected.items():
-            row = self.store._connection.execute("SELECT value_json FROM kingdee_settings WHERE name=?", (name,)).fetchone()
-            if row is None or fingerprint(json_loads(row[0], {})) != digest:
+            statement = self.store.dml.get_setting(name)
+            row = self.store._connection.execute(
+                statement.sql, statement.params
+            ).fetchone()
+            if row is None or fingerprint(execution_setting(name, json_loads(row[0], {}))) != digest:
                 return False
         return True
 
     def save_plan(self, name: str, previous, value: dict, expected: dict) -> None:
         with self.store._lock, self.store._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value_json FROM kingdee_settings WHERE name=?", (name,)).fetchone()
+            lookup = self.store.dml.get_setting(name)
+            row = db.execute(lookup.sql, lookup.params).fetchone()
             if (json_loads(row[0], {}) if row else None) != previous or not self._settings_match(expected):
                 raise ValueError("配置、连接或只读计划已改变，请重新载入。")
-            db.execute("INSERT INTO kingdee_settings(name,value_json) VALUES (?,?) "
-                       "ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json", (name, json_dumps(value)))
+            statement = self.store.dml.upsert_setting(name, json_dumps(value))
+            db.execute(statement.sql, statement.params)
 
     def enqueue(self, receipt: dict, payload: dict, request_key: str, *, plan_change=None) -> dict:
         self.store.recover_integration_previews()
         with self.store._lock, self.store._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            duplicate = db.execute(
-                "SELECT t.payload_json,r.summary_json FROM integration_readonly_tasks t JOIN integration_runs r "
-                "ON r.run_id=t.run_id WHERE t.request_key=?", (request_key,),
-            ).fetchone()
+            statement = self.store.dml.readonly_duplicate(request_key)
+            duplicate = db.execute(statement.sql, statement.params).fetchone()
             if duplicate:
                 old = json_loads(duplicate[0], {})
                 if old != payload:
@@ -57,67 +60,69 @@ class SQLiteReadonlyTasks:
                 return json_loads(duplicate[1], {})
             if not self._settings_match(payload["expected_settings"]):
                 raise ValueError("配置或连接已改变，未创建只读任务。")
-            active = db.execute(
-                "SELECT r.summary_json FROM integration_readonly_tasks t JOIN integration_runs r "
-                "ON r.run_id=t.run_id WHERE t.config_id=? "
-                "AND json_extract(r.summary_json,'$.status') IN ('pending','running') LIMIT 1",
-                (receipt["config_id"],),
-            ).fetchone()
+            statement = self.store.dml.readonly_active(receipt["config_id"])
+            active = db.execute(statement.sql, statement.params).fetchone()
             if active:
                 raise ValueError("该配置已有未结束的只读任务，请先完成或取消。")
             if plan_change is not None:
                 name, previous, updated = plan_change
-                row = db.execute("SELECT value_json FROM kingdee_settings WHERE name=?", (name,)).fetchone()
+                lookup = self.store.dml.get_setting(name)
+                row = db.execute(lookup.sql, lookup.params).fetchone()
                 if row is None or json_loads(row[0], {}) != previous:
                     raise ValueError("只读调度检查点已改变，本次未重复入队。")
-                db.execute("UPDATE kingdee_settings SET value_json=? WHERE name=?", (json_dumps(updated), name))
-            db.execute("INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                       (receipt["run_id"], receipt["config_id"], receipt["started_at"], json_dumps(receipt)))
-            db.execute("INSERT INTO integration_readonly_tasks(run_id,config_id,request_key,payload_json) VALUES (?,?,?,?)",
-                       (receipt["run_id"], receipt["config_id"], request_key, json_dumps(payload)))
+                update = self.store.dml.upsert_setting(name, json_dumps(updated))
+                db.execute(update.sql, update.params)
+            self.store._insert_integration_run(db, receipt)
+            insert = self.store.dml.insert_readonly_task(
+                receipt["run_id"], receipt["config_id"], request_key, json_dumps(payload)
+            )
+            db.execute(insert.sql, insert.params)
             return receipt
 
     def claim(self, run_id: str, owner: str, *, schedule_plan_id: str | None = None) -> tuple[dict, dict] | None:
         with self.store._lock, self.store._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT r.summary_json,t.payload_json FROM integration_readonly_tasks t JOIN integration_runs r "
-                "ON r.run_id=t.run_id WHERE t.run_id=?", (run_id,),
-            ).fetchone()
+            statement = self.store.dml.readonly_task(run_id)
+            row = db.execute(statement.sql, statement.params).fetchone()
             if row is None:
                 return None
             receipt, payload = json_loads(row[0], {}), json_loads(row[1], {})
             if receipt.get("status") != "pending":
                 return None
             if schedule_plan_id is not None:
-                plan_row = db.execute("SELECT value_json FROM kingdee_settings WHERE name=?",
-                                      (ReadonlyTasks.PLAN_PREFIX + receipt["config_id"],)).fetchone()
+                lookup = self.store.dml.get_setting(
+                    ReadonlyTasks.PLAN_PREFIX + receipt["config_id"]
+                )
+                plan_row = db.execute(lookup.sql, lookup.params).fetchone()
                 plan = json_loads(plan_row[0], {}) if plan_row else {}
                 if (not plan.get("armed") or plan.get("plan_id") != schedule_plan_id
                         or receipt.get("plan_id") != schedule_plan_id):
                     return None
             if not self._settings_match(payload["expected_settings"]):
                 receipt.update(status="blocked", finished_at=utc_now(), error_code="task_configuration_changed", error_count=1)
-                db.execute("UPDATE integration_runs SET summary_json=? WHERE run_id=?", (json_dumps(receipt), run_id))
+                update = self.store.dml.update_run_summary(run_id, json_dumps(receipt))
+                db.execute(update.sql, update.params)
                 return None
             receipt.update(status="running", claimed_at=utc_now())
-            db.execute("UPDATE integration_runs SET summary_json=? WHERE run_id=?", (json_dumps(receipt), run_id))
-            db.execute("INSERT INTO integration_preview_leases(run_id,owner,expires_at) VALUES (?,?,?)",
-                       (run_id, owner, time.time() + 120))
+            update = self.store.dml.update_run_summary(run_id, json_dumps(receipt))
+            db.execute(update.sql, update.params)
+            lease = self.store.dml.insert_preview_lease(run_id, owner, time.time() + 120)
+            db.execute(lease.sql, lease.params)
             return receipt, payload
 
     def cancel(self, run_id: str) -> bool:
         with self.store._lock, self.store._connection as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT r.summary_json FROM integration_runs r JOIN integration_readonly_tasks t "
-                             "ON r.run_id=t.run_id WHERE r.run_id=?", (run_id,)).fetchone()
+            statement = self.store.dml.readonly_receipt(run_id)
+            row = db.execute(statement.sql, statement.params).fetchone()
             if row is None:
                 return False
             receipt = json_loads(row[0], {})
             if receipt.get("status") != "pending":
                 return False
             receipt.update(status="cancelled", finished_at=utc_now())
-            db.execute("UPDATE integration_runs SET summary_json=? WHERE run_id=?", (json_dumps(receipt), run_id))
+            update = self.store.dml.update_run_summary(run_id, json_dumps(receipt))
+            db.execute(update.sql, update.params)
             return True
 
     def list_tasks(self, config_id: str, limit: int = 50) -> list[dict]:
@@ -125,18 +130,17 @@ class SQLiteReadonlyTasks:
             raise ValueError("任务列表上限为 1~100。")
         self.store.recover_integration_previews()
         with self.store._lock:
+            statement = self.store.dml.list_readonly_tasks(config_id, limit)
             rows = self.store._connection.execute(
-                "SELECT r.summary_json FROM integration_runs r JOIN integration_readonly_tasks t "
-                "ON r.run_id=t.run_id WHERE t.config_id=? "
-                "ORDER BY CASE WHEN json_extract(r.summary_json,'$.status') IN ('pending','running') "
-                "THEN 0 ELSE 1 END,r.started_at DESC,r.rowid DESC LIMIT ?", (config_id, limit),
+                statement.sql, statement.params
             ).fetchall()
         return [json_loads(row[0], {}) for row in rows]
 
     def belongs_to(self, run_id: str, config_id: str) -> bool:
         with self.store._lock:
+            statement = self.store.dml.readonly_belongs(run_id, config_id)
             return self.store._connection.execute(
-                "SELECT 1 FROM integration_readonly_tasks WHERE run_id=? AND config_id=?", (run_id, config_id),
+                statement.sql, statement.params
             ).fetchone() is not None
 
 
@@ -149,9 +153,9 @@ class ReadonlyTasks:
 
     def _snapshot(self, config_id: str, expected_hash: str) -> tuple[IntegrationConfig, dict]:
         name = IntegrationConfigurations.PREFIX + _config_id(config_id)
-        saved = self.store.setting(name)
+        saved = execution_setting(name, self.store.setting(name))
         if saved is None:
-            raise ValueError("请先保存配置。")
+            raise ValueError("请先发布配置。")
         config = IntegrationConfig.from_dict(saved)
         if fingerprint(config.to_dict()) != expected_hash:
             raise ValueError("配置版本已改变，请重新载入后再创建只读任务。")

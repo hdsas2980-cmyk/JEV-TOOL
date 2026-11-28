@@ -59,14 +59,19 @@ async def lifespan(app):
     os.environ["JEV_CONFIG_FILE"] = str(settings.config_file)
     load_environment_file(settings.config_file)
     # Keep storage deployment-scoped, never silently open the desktop/AppData database.
-    os.environ["JEV_KINGDEE_DB_FILE"] = str(settings.database)
-    os.environ["JEV_ATTENDANCE_DB_FILE"] = str(settings.attendance_database)
     guard = service_guard(settings.root)
     if not guard.acquire():
         raise RuntimeError("该工作台目录已有服务进程，请勿重复启动。")
-    attendance = kingdee = managed = None
+    attendance = kingdee = managed = backups = None
     app.state.ready = False
     try:
+        from .data_management import legacy, migrate, paths, unified, BackupScheduler
+        if not legacy(settings.root) and not unified(settings.root):
+            migrate(settings.root, held_service_guard=True)
+        storage_paths = paths(settings.root)
+        os.environ["JEV_KINGDEE_DB_FILE"] = str(storage_paths["core"])
+        os.environ["JEV_ATTENDANCE_DB_FILE"] = str(storage_paths["cache"])
+        os.environ["JEV_ATTENDANCE_JOBS_DB_FILE"] = str(storage_paths["core"]) if unified(settings.root) else ""
         ensure_api_key(settings.config_file)
         password_hash = load_admin_password_hash(settings.config_file)
         app.state.admin_sessions = AdminSessions(password_hash, lifetime=settings.session_seconds)
@@ -95,11 +100,23 @@ async def lifespan(app):
             await run_in_threadpool(recognition.warm_up)
             app.state.ocr_warmed_up = True
             logger.info("JEV startup: OCR warmup complete in %.3fs", time.monotonic() - warmup_started)
+        backups = BackupScheduler(settings.root, os.getenv("JEV_BACKUP_ENABLED", "false") == "true",
+                                  os.getenv("JEV_BACKUP_INTERVAL_HOURS", "24"),
+                                  os.getenv("JEV_BACKUP_INCLUDE_CACHE", "true") == "true")
+        backups.start()
         app.state.ready = True
         logger.info("JEV startup: ready after %.3fs", time.monotonic() - started)
         yield
     finally:
         app.state.ready = False
+        if backups is not None:
+            backups.close()
+        gateway = getattr(app.state, "gateway_host", None)
+        if gateway is not None:
+            try:
+                gateway.close()
+            except Exception:
+                logger.warning("Gateway shutdown failed safely")
         try:
             if attendance is not None:
                 attendance.stop_scheduler()

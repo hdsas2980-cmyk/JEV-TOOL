@@ -15,25 +15,53 @@ import time
 from pathlib import Path
 from typing import Any
 
+from jev_workspace.core.integrations.configuration import execution_setting
 from jev_workspace.core.integrations.execution_scope import measured
 from jev_workspace.core.persistence import json_dumps, json_loads, utc_now
+from jev_workspace.db_drivers import sqlite_connect
+from jev_workspace.storage_connection import external_repository_connection
+from jev_workspace.storage_dml import GeneratedKeyStrategy, require_repository_engine
+from jev_workspace.storage_external import verify_target_schema
+
+from .storage_dml import KingdeeDmlPlan
 
 
 class KingdeeStore:
     """Persist one durable outbox and its idempotency key."""
 
-    def __init__(self, path: str | Path = ":memory:") -> None:
+    def __init__(
+        self,
+        path: str | Path = ":memory:",
+        *,
+        engine: str = "sqlite",
+        external_config: dict[str, str] | None = None,
+    ) -> None:
+        if engine == "sqlite":
+            self.engine = require_repository_engine("kingdee", engine)
+        elif external_config and external_config.get("JEV_STORAGE_TARGET") == engine:
+            self.engine = engine
+        else:
+            self.engine = require_repository_engine("kingdee", engine)
+        self.dml = KingdeeDmlPlan(self.engine)
         self.path = str(path)
-        if self.path != ":memory:":
+        if self.engine == "sqlite" and self.path != ":memory:":
             Path(self.path).expanduser().resolve().parent.mkdir(
                 parents=True, exist_ok=True
             )
-        self._connection = sqlite3.connect(self.path, check_same_thread=False)
-        self._connection.row_factory = sqlite3.Row
+        if self.engine == "sqlite":
+            self._connection = sqlite_connect(self.path, check_same_thread=False)
+            self._connection.row_factory = sqlite3.Row
+        else:
+            self._connection = external_repository_connection(external_config or {})
         self._lock = threading.RLock()
         self._initialize()
 
     def _initialize(self) -> None:
+        if self.engine != "sqlite":
+            report = verify_target_schema(self._connection.raw, self.engine)
+            if not report["contract_ok"]:
+                raise RuntimeError("外部集成仓储结构不完整。")
+            return
         with self._lock, self._connection:
             if self.path != ":memory:":
                 self._connection.execute("PRAGMA journal_mode = WAL")
@@ -41,6 +69,7 @@ class KingdeeStore:
                 """
                 CREATE TABLE IF NOT EXISTS kingdee_outbox (
                     outbox_id TEXT PRIMARY KEY,
+                    sequence INTEGER,
                     dedupe_key TEXT NOT NULL UNIQUE,
                     request_id TEXT NOT NULL,
                     source_system TEXT NOT NULL,
@@ -81,8 +110,13 @@ class KingdeeStore:
                     name TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS _jev_sequence_counters (
+                    name TEXT PRIMARY KEY,
+                    value INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS integration_runs (
                     run_id TEXT PRIMARY KEY,
+                    sequence INTEGER,
                     config_id TEXT NOT NULL,
                     started_at TEXT NOT NULL,
                     summary_json TEXT NOT NULL
@@ -124,6 +158,7 @@ class KingdeeStore:
                     ON integration_trigger_keys(outbox_id);
                 CREATE TABLE IF NOT EXISTS integration_test_evidence (
                     evidence_id TEXT PRIMARY KEY,
+                    sequence INTEGER,
                     task_id TEXT NOT NULL,
                     task_version INTEGER NOT NULL,
                     kind TEXT NOT NULL,
@@ -142,6 +177,7 @@ class KingdeeStore:
                 """
             )
             self._ensure_columns(
+                "kingdee_outbox",
                 {
                     "kingdee_submit_status": "TEXT",
                     "kingdee_audit_status": "TEXT",
@@ -154,8 +190,30 @@ class KingdeeStore:
                     "push_options_json": "TEXT NOT NULL DEFAULT '{}'",
                     "source_record_id": "TEXT",
                     "performance_json": "TEXT NOT NULL DEFAULT '{}'",
+                    "sequence": "INTEGER",
                 }
             )
+            self._ensure_columns("integration_runs", {"sequence": "INTEGER"})
+            self._ensure_columns("integration_test_evidence", {"sequence": "INTEGER"})
+            for table in (
+                "kingdee_outbox",
+                "integration_runs",
+                "integration_test_evidence",
+            ):
+                self._connection.execute(
+                    f"UPDATE {table} SET sequence=rowid WHERE sequence IS NULL"
+                )
+                self._connection.execute(
+                    f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_sequence ON {table}(sequence)"
+                )
+                high_water = self._connection.execute(
+                    f"SELECT COALESCE(MAX(sequence),0) FROM {table}"
+                ).fetchone()[0]
+                self._connection.execute(
+                    "INSERT INTO _jev_sequence_counters(name,value) VALUES (?,?) "
+                    "ON CONFLICT(name) DO UPDATE SET value=MAX(value,excluded.value)",
+                    (table, high_water),
+                )
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_task_record "
                 "ON kingdee_outbox(source_system, source_record_id, created_at DESC)"
@@ -171,18 +229,47 @@ class KingdeeStore:
             )
         self.recover_integration_previews()
 
-    def _ensure_columns(self, columns: dict[str, str]) -> None:
+    def _ensure_columns(self, table: str, columns: dict[str, str]) -> None:
         existing = {
             str(row[1])
             for row in self._connection.execute(
-                "PRAGMA table_info(kingdee_outbox)"
+                f"PRAGMA table_info({table})"
             ).fetchall()
         }
         for name, declaration in columns.items():
             if name not in existing:
                 self._connection.execute(
-                    f"ALTER TABLE kingdee_outbox ADD COLUMN {name} {declaration}"
+                    f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
                 )
+
+    def _next_sequence(self, db: sqlite3.Connection, table: str) -> int:
+        plan = self.dml.allocate_sequence(table)
+        if self.engine != "sqlite":
+            results = []
+            for statement in plan.transaction.statements:
+                cursor = db.execute(statement.sql, statement.params)
+                if statement.generated_key in {
+                    GeneratedKeyStrategy.RETURNING,
+                    GeneratedKeyStrategy.OUTPUT_INSERTED,
+                }:
+                    row = cursor.fetchone()
+                    results.append(None if row is None else row[0])
+                else:
+                    results.append(None)
+            value = results[plan.result_statement]
+            if value is None:
+                raise RuntimeError(f"sequence counter is missing for {table}")
+            return int(value)
+        statement = plan.transaction.statements[plan.result_statement]
+        row = db.execute(statement.sql, statement.params).fetchone()
+        if row is None:
+            raise RuntimeError(f"sequence counter is missing for {table}")
+        return int(row[0])
+
+    def _insert_integration_run(self, db: sqlite3.Connection, summary: dict) -> None:
+        sequence = self._next_sequence(db, "integration_runs")
+        statement = self.dml.insert_run(summary, sequence, json_dumps(summary))
+        db.execute(statement.sql, statement.params)
 
     def close(self) -> None:
         with self._lock:
@@ -197,11 +284,8 @@ class KingdeeStore:
 
     def save_workflow_settings(self, values: dict[str, Any]) -> None:
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO kingdee_settings(name, value_json) VALUES ('workflow', ?) "
-                "ON CONFLICT(name) DO UPDATE SET value_json = excluded.value_json",
-                (json_dumps(values),),
-            )
+            statement = self.dml.upsert_setting("workflow", json_dumps(values))
+            self._connection.execute(statement.sql, statement.params)
 
     def claim_trigger(self, identity_key: str, payload_hash: str) -> tuple[bool, dict]:
         """Reserve before any network write, across processes and request keys.
@@ -210,11 +294,8 @@ class KingdeeStore:
         Never expire it automatically: the target outcome might be unknown.
         """
         with self._lock, self._connection:
-            cursor = self._connection.execute(
-                "INSERT OR IGNORE INTO integration_trigger_claims "
-                "(identity_key,payload_hash,created_at) VALUES (?,?,?)",
-                (identity_key, payload_hash, utc_now()),
-            )
+            statement = self.dml.claim_trigger(identity_key, payload_hash, utc_now())
+            cursor = self._connection.execute(statement.sql, statement.params)
             created = cursor.rowcount == 1
             row = self._connection.execute(
                 "SELECT * FROM integration_trigger_claims WHERE identity_key=?",
@@ -303,11 +384,10 @@ class KingdeeStore:
         self, idempotency_key: str, request_hash: str, outbox_id: str
     ) -> None:
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO integration_trigger_keys(idempotency_key, request_hash, outbox_id, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (idempotency_key, request_hash, outbox_id, utc_now()),
+            statement = self.dml.insert_trigger_key(
+                idempotency_key, request_hash, outbox_id, utc_now()
             )
+            self._connection.execute(statement.sql, statement.params)
 
     def delete_trigger_key(self, idempotency_key: str, outbox_id: str) -> bool:
         """Forget an idempotency pointer only after its target is gone."""
@@ -340,7 +420,7 @@ class KingdeeStore:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM kingdee_outbox WHERE source_system=? AND document_type=? "
-                "AND source_document_id=? ORDER BY created_at DESC, rowid DESC",
+                "AND source_document_id=? ORDER BY created_at DESC, sequence DESC",
                 (source_system, document_type, record_id),
             ).fetchall()
         return [self._row(row) for row in rows]
@@ -357,7 +437,7 @@ class KingdeeStore:
             rows = self._connection.execute(
                 "SELECT * FROM kingdee_outbox WHERE source_system=? "
                 "AND COALESCE(NULLIF(source_record_id,''), source_document_id)=? "
-                "ORDER BY created_at DESC, rowid DESC",
+                "ORDER BY created_at DESC, sequence DESC",
                 ("nx-task:" + task_id, record_id),
             ).fetchall()
         return [self._row(row) for row in rows]
@@ -370,6 +450,83 @@ class KingdeeStore:
                 ("retired:" + outbox_id, outbox_id),
             )
 
+    def command_recovery_state(self, outbox_id: str) -> dict:
+        """Counts only; internal identity hashes and payloads stay private."""
+        with self._lock:
+            claims = self._connection.execute(
+                "SELECT COUNT(*) FROM integration_trigger_claims WHERE outbox_id=?",
+                (outbox_id,),
+            ).fetchone()[0]
+            keys = self._connection.execute(
+                "SELECT COUNT(*) FROM integration_trigger_keys WHERE outbox_id=?",
+                (outbox_id,),
+            ).fetchone()[0]
+            receipt = self.setting("integration-command-release:" + outbox_id)
+        return {"claim_count": claims, "request_key_count": keys, "release": receipt}
+
+    def release_command_dedupe(self, expected: dict, evidence: dict) -> dict:
+        """Retire exactly one terminal command and audit in the SAME transaction.
+
+        Uses portable DML and the existing evidence/settings tables on all three
+        storage engines. Failure anywhere rolls back keys AND the audit record.
+        The caller owns the exclusive dispatch gate (or the trigger record lock).
+        """
+        from jev_workspace.core.integrations.command_recovery import TERMINAL_STATUSES
+
+        command_id = expected["outbox_id"]
+        with self._lock, self._connection:
+            prior = self._connection.execute(
+                "SELECT value_json FROM kingdee_settings WHERE name=?",
+                ("integration-command-release:" + command_id,),
+            ).fetchone()
+            if prior:
+                return {**json_loads(prior[0], {}), "already_released": True}
+            row = self._connection.execute(
+                "SELECT * FROM kingdee_outbox WHERE outbox_id=?", (command_id,)
+            ).fetchone()
+            compared = ("source_system", "dedupe_key", "status", "updated_at",
+                        "attempt_count", "kingdee_fid")
+            if row is None or any(row[key] != expected.get(key) for key in compared):
+                raise ValueError("命令状态已变化，请重新核查。")
+            if row["status"] not in TERMINAL_STATUSES:
+                raise ValueError("命令仍在排队或执行，不能解除重投限制。")
+            # Older releases retired the outbox but left some request pointers.
+            # They can be cleaned through the same scoped, verified operation.
+            if not str(row["dedupe_key"]).startswith("retired:"):
+                cursor = self._connection.execute(
+                    "UPDATE kingdee_outbox SET dedupe_key=? WHERE outbox_id=? "
+                    "AND dedupe_key=? AND status=? AND updated_at=? AND attempt_count=?",
+                    ("retired:" + command_id, command_id, row["dedupe_key"],
+                     row["status"], row["updated_at"], row["attempt_count"]),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("命令被并发修改，请重新核查。")
+            claims = self._connection.execute(
+                "DELETE FROM integration_trigger_claims WHERE outbox_id=?", (command_id,)
+            ).rowcount
+            keys = self._connection.execute(
+                "DELETE FROM integration_trigger_keys WHERE outbox_id=?", (command_id,)
+            ).rowcount
+            receipt = {
+                "command_id": command_id, "task_id": evidence["task_id"],
+                "source_record_id": row["source_record_id"] or row["source_document_id"],
+                "released": True, "already_released": False,
+                "new_dispatch_started": False, "released_at": evidence["created_at"],
+                "mode": evidence["snapshot"]["mode"], "reason": evidence["detail"],
+                "author": evidence["author"], "evidence_id": evidence["evidence_id"],
+                "released_claim_count": claims, "released_request_key_count": keys,
+            }
+            audit = {key: value for key, value in evidence.items() if key != "snapshot"}
+            audit["snapshot_json"] = json_dumps({**evidence["snapshot"], "release": receipt})
+            sequence = self._next_sequence(self._connection, "integration_test_evidence")
+            statement = self.dml.insert_evidence(audit, sequence)
+            self._connection.execute(statement.sql, statement.params)
+            statement = self.dml.upsert_setting(
+                "integration-command-release:" + command_id, json_dumps(receipt)
+            )
+            self._connection.execute(statement.sql, statement.params)
+        return receipt
+
     def latest_task_record(self, task_id: str, record_id: str):
         # Never load/deserialise every historical request to locate one command.
         where = ("source_system=? AND "
@@ -378,7 +535,7 @@ class KingdeeStore:
         with self._lock:
             row = self._connection.execute(
                 "SELECT outbox_id FROM kingdee_outbox WHERE " + where
-                + " ORDER BY created_at DESC, rowid DESC LIMIT 1", args,
+                + " ORDER BY created_at DESC, sequence DESC LIMIT 1", args,
             ).fetchone()
             count = self._connection.execute(
                 "SELECT COUNT(*) FROM kingdee_outbox WHERE " + where, args,
@@ -398,17 +555,23 @@ class KingdeeStore:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT outbox_id, source_record_id, source_document_id, "
-                "source_document_no, document_type, status, attempt_count, "
+                "source_document_no, document_type, status, attempt_count, dedupe_key, "
                 "kingdee_fid, kingdee_bill_no, kingdee_save_status, "
                 "kingdee_submit_status, kingdee_audit_status, error_code, "
-                "error_message, performance_json, created_at, updated_at, finished_at "
+                "error_message, performance_json, created_at, updated_at, finished_at, "
+                "CASE WHEN EXISTS (SELECT 1 FROM integration_trigger_claims c "
+                "WHERE c.outbox_id=kingdee_outbox.outbox_id) OR EXISTS "
+                "(SELECT 1 FROM integration_trigger_keys k WHERE k.outbox_id=kingdee_outbox.outbox_id) "
+                "THEN 1 ELSE 0 END AS has_dedupe_pointers "
                 "FROM kingdee_outbox WHERE source_system=? "
-                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                "ORDER BY created_at DESC, sequence DESC LIMIT ?",
                 ("nx-task:" + task_id, limit),
             ).fetchall()
         return [
             {
                 "command_id": row["outbox_id"],
+                "dedupe_retired": (str(row["dedupe_key"]).startswith("retired:")
+                                   and not row["has_dedupe_pointers"]),
                 "source_record_id": row["source_record_id"] or row["source_document_id"],
                 "source_document_no": row["source_document_no"],
                 "document_type": row["document_type"],
@@ -449,13 +612,9 @@ class KingdeeStore:
             "snapshot_json": json_dumps(item.get("snapshot") or {}),
         }
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO integration_test_evidence("
-                "evidence_id,task_id,task_version,kind,title,detail,status,"
-                "source_record_id,command_id,supersedes_id,created_at,author,snapshot_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                tuple(row.values()),
-            )
+            sequence = self._next_sequence(self._connection, "integration_test_evidence")
+            statement = self.dml.insert_evidence(row, sequence)
+            self._connection.execute(statement.sql, statement.params)
         return self._evidence_public(row)
 
     def integration_test_evidence(
@@ -468,7 +627,7 @@ class KingdeeStore:
         if task_id:
             query += " WHERE task_id=?"
             args.append(task_id)
-        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        query += " ORDER BY created_at DESC, sequence DESC LIMIT ?"
         args.append(limit)
         with self._lock:
             rows = self._connection.execute(query, args).fetchall()
@@ -529,11 +688,8 @@ class KingdeeStore:
 
     def put_setting(self, name: str, value: dict[str, Any]) -> None:
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?) "
-                "ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json",
-                (name, json_dumps(value)),
-            )
+            statement = self.dml.upsert_setting(name, json_dumps(value))
+            self._connection.execute(statement.sql, statement.params)
 
     def compare_and_put_setting(
         self, name: str, expected: dict | None, value: dict
@@ -541,31 +697,18 @@ class KingdeeStore:
         """Reject stale configuration editors, including writers in another process."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            row = self._connection.execute(
-                "SELECT value_json FROM kingdee_settings WHERE name=?",
-                (name,),
-            ).fetchone()
+            lookup = self.dml.get_setting(name)
+            row = self._connection.execute(lookup.sql, lookup.params).fetchone()
             current = json_loads(row[0], {}) if row else None
             if current != expected:
                 raise ValueError("配置已被其他操作修改，请重新载入后再保存。")
-            self._connection.execute(
-                "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?) "
-                "ON CONFLICT(name) DO UPDATE SET value_json=excluded.value_json",
-                (name, json_dumps(value)),
-            )
+            statement = self.dml.upsert_setting(name, json_dumps(value))
+            self._connection.execute(statement.sql, statement.params)
 
     def put_integration_run(self, summary: dict) -> None:
         """Insert historical/imported records only; lifecycle updates require ownership."""
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (
-                    summary["run_id"],
-                    summary["config_id"],
-                    summary["started_at"],
-                    json_dumps(summary),
-                ),
-            )
+            self._insert_integration_run(self._connection, summary)
 
     def begin_integration_preview(
         self, summary: dict, owner: str, *, lease_seconds: float = 120
@@ -581,19 +724,11 @@ class KingdeeStore:
             raise ValueError("无效的只读预览运行记录。")
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            self._connection.execute(
-                "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (
-                    summary["run_id"],
-                    summary["config_id"],
-                    summary["started_at"],
-                    json_dumps(summary),
-                ),
+            self._insert_integration_run(self._connection, summary)
+            statement = self.dml.insert_preview_lease(
+                summary["run_id"], owner, time.time() + lease_seconds
             )
-            self._connection.execute(
-                "INSERT INTO integration_preview_leases(run_id,owner,expires_at) VALUES (?,?,?)",
-                (summary["run_id"], owner, time.time() + lease_seconds),
-            )
+            self._connection.execute(statement.sql, statement.params)
 
     def renew_integration_preview(
         self, run_id: str, owner: str, *, lease_seconds: float = 120
@@ -603,10 +738,10 @@ class KingdeeStore:
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             now = time.time()
-            cursor = self._connection.execute(
-                "UPDATE integration_preview_leases SET expires_at=? WHERE run_id=? AND owner=? AND expires_at>?",
-                (now + lease_seconds, run_id, owner, now),
+            statement = self.dml.renew_preview_lease(
+                run_id, owner, expires_at=now + lease_seconds, active_after=now
             )
+            cursor = self._connection.execute(statement.sql, statement.params)
             return cursor.rowcount == 1
 
     def finish_integration_preview(
@@ -637,11 +772,8 @@ class KingdeeStore:
         }
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            row = self._connection.execute(
-                "SELECT r.summary_json FROM integration_runs r JOIN integration_preview_leases l "
-                "ON r.run_id=l.run_id WHERE r.run_id=? AND l.owner=? AND l.expires_at>?",
-                (run_id, owner, time.time()),
-            ).fetchone()
+            lookup = self.dml.owned_preview(run_id, owner, time.time())
+            row = self._connection.execute(lookup.sql, lookup.params).fetchone()
             if row is None:
                 return False
             summary = json_loads(row[0], {})
@@ -655,13 +787,11 @@ class KingdeeStore:
                 from jev_workspace.core.kingdee.mapping import fingerprint
 
                 for name, expected_hash in expected_settings.items():
-                    current = self._connection.execute(
-                        "SELECT value_json FROM kingdee_settings WHERE name=?",
-                        (name,),
-                    ).fetchone()
+                    lookup = self.dml.get_setting(name)
+                    current = self._connection.execute(lookup.sql, lookup.params).fetchone()
                     if (
                         current is None
-                        or fingerprint(json_loads(current[0], {})) != expected_hash
+                        or fingerprint(execution_setting(name, json_loads(current[0], {}))) != expected_hash
                     ):
                         summary.update(
                             status="blocked",
@@ -673,24 +803,18 @@ class KingdeeStore:
                         )
                         break
             summary["finished_at"] = utc_now()
-            self._connection.execute(
-                "UPDATE integration_runs SET summary_json=? WHERE run_id=?",
-                (json_dumps(summary), run_id),
-            )
-            self._connection.execute(
-                "DELETE FROM integration_preview_leases WHERE run_id=?", (run_id,)
-            )
+            update = self.dml.update_run_summary(run_id, json_dumps(summary))
+            self._connection.execute(update.sql, update.params)
+            delete = self.dml.delete_preview_lease(run_id)
+            self._connection.execute(delete.sql, delete.params)
             return True
 
     def recover_integration_previews(self) -> int:
         """Reconcile expired owned previews only. Never retry, collect, or dispatch."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            rows = self._connection.execute(
-                "SELECT r.run_id,r.summary_json FROM integration_runs r JOIN integration_preview_leases l "
-                "ON r.run_id=l.run_id WHERE l.expires_at<=?",
-                (time.time(),),
-            ).fetchall()
+            lookup = self.dml.expired_previews(time.time())
+            rows = self._connection.execute(lookup.sql, lookup.params).fetchall()
             count = 0
             for row in rows:
                 summary = json_loads(row["summary_json"], {})
@@ -707,15 +831,13 @@ class KingdeeStore:
                         error_count=1,
                         message="预览心跳已过期，结果未确认；可手动重新预览，未执行目标投递。",
                     )
-                    self._connection.execute(
-                        "UPDATE integration_runs SET summary_json=? WHERE run_id=?",
-                        (json_dumps(summary), row["run_id"]),
+                    update = self.dml.update_run_summary(
+                        row["run_id"], json_dumps(summary)
                     )
+                    self._connection.execute(update.sql, update.params)
                     count += 1
-                self._connection.execute(
-                    "DELETE FROM integration_preview_leases WHERE run_id=?",
-                    (row["run_id"],),
-                )
+                delete = self.dml.delete_preview_lease(row["run_id"])
+                self._connection.execute(delete.sql, delete.params)
             return count
 
     def freeze_integration_preparation(
@@ -729,44 +851,30 @@ class KingdeeStore:
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
             for name, expected in expected_settings.items():
-                row = self._connection.execute(
-                    "SELECT value_json FROM kingdee_settings WHERE name=?",
-                    (name,),
-                ).fetchone()
-                if row is None or json_loads(row[0], {}) != expected:
+                lookup = self.dml.get_setting(name)
+                row = self._connection.execute(lookup.sql, lookup.params).fetchone()
+                if row is None or execution_setting(name, json_loads(row[0], {})) != expected:
                     raise ValueError(
                         "读取期间配置或连接已改变，请重新保存并预检；未生成冻结批次。"
                     )
-            self._connection.execute(
-                "INSERT INTO integration_preparations(run_id,snapshot_json) VALUES (?,?)",
-                (summary["run_id"], json_dumps(snapshot)),
+            statement = self.dml.insert_preparation(
+                summary["run_id"], json_dumps(snapshot)
             )
-            self._connection.execute(
-                "INSERT INTO integration_runs(run_id,config_id,started_at,summary_json) VALUES (?,?,?,?)",
-                (
-                    summary["run_id"],
-                    summary["config_id"],
-                    summary["started_at"],
-                    json_dumps(summary),
-                ),
-            )
+            self._connection.execute(statement.sql, statement.params)
+            self._insert_integration_run(self._connection, summary)
 
     def integration_preparation(self, run_id: str) -> dict | None:
         """Local-only payload access; never expose this through the status API."""
         with self._lock:
-            row = self._connection.execute(
-                "SELECT snapshot_json FROM integration_preparations WHERE run_id=?",
-                (run_id,),
-            ).fetchone()
+            statement = self.dml.get_preparation(run_id)
+            row = self._connection.execute(statement.sql, statement.params).fetchone()
         return json_loads(row[0], {}) if row else None
 
     def integration_run(self, run_id: str) -> dict | None:
         self.recover_integration_previews()
         with self._lock:
-            row = self._connection.execute(
-                "SELECT summary_json FROM integration_runs WHERE run_id=?",
-                (run_id,),
-            ).fetchone()
+            statement = self.dml.get_run(run_id)
+            row = self._connection.execute(statement.sql, statement.params).fetchone()
         return json_loads(row[0], {}) if row else None
 
     def integration_runs(self, config_id: str, limit: int = 20) -> list[dict]:
@@ -774,32 +882,29 @@ class KingdeeStore:
             raise ValueError("运行记录查询上限为 1~100。")
         self.recover_integration_previews()
         with self._lock:
-            rows = self._connection.execute(
-                "SELECT summary_json FROM integration_runs WHERE config_id=? ORDER BY started_at DESC, rowid DESC LIMIT ?",
-                (config_id, limit),
-            ).fetchall()
+            statement = self.dml.list_runs(config_id, limit)
+            rows = self._connection.execute(statement.sql, statement.params).fetchall()
         return [json_loads(row[0], {}) for row in rows]
 
     def delete_setting(self, name: str) -> None:
         with self._lock, self._connection:
-            self._connection.execute(
-                "DELETE FROM kingdee_settings WHERE name=?", (name,)
-            )
+            statement = self.dml.delete_setting(name)
+            self._connection.execute(statement.sql, statement.params)
 
     def archive_and_delete_setting(self, name: str, expected: dict, archive_name: str) -> None:
         """Atomically keep a recovery snapshot and reject concurrent config changes."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            row = self._connection.execute(
-                "SELECT value_json FROM kingdee_settings WHERE name=?", (name,)
-            ).fetchone()
+            lookup = self.dml.get_setting(name)
+            row = self._connection.execute(lookup.sql, lookup.params).fetchone()
             if row is None or json_loads(row[0], {}) != expected:
                 raise ValueError("配置已被其他操作修改或删除，请刷新后重试。")
-            self._connection.execute(
-                "INSERT INTO kingdee_settings(name,value_json) VALUES (?,?)",
-                (archive_name, json_dumps({"deleted_at": utc_now(), "config": expected})),
+            archive = self.dml.insert_setting(
+                archive_name, json_dumps({"deleted_at": utc_now(), "config": expected})
             )
-            self._connection.execute("DELETE FROM kingdee_settings WHERE name=?", (name,))
+            self._connection.execute(archive.sql, archive.params)
+            delete = self.dml.delete_setting(name)
+            self._connection.execute(delete.sql, delete.params)
 
     def settings(self, prefix: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -819,37 +924,9 @@ class KingdeeStore:
     @measured("outbox_persist")
     def create(self, values: dict[str, Any]) -> dict[str, Any]:
         with self._lock, self._connection:
-            self._connection.execute(
-                """
-                INSERT INTO kingdee_outbox(
-                    outbox_id, dedupe_key, request_id, source_system, document_type,
-                    form_id, source_document_id, source_record_id, source_document_no, source_version,
-                    mapping_version, payload_json, payload_sha256, status, workflow_target, push_options_json,
-                    attempt_count, next_retry_at, kingdee_fid, kingdee_bill_no,
-                    kingdee_save_status, kingdee_submit_status, kingdee_audit_status,
-                    kingdee_push_status, kingdee_source_fid, kingdee_source_entry_id,
-                    kingdee_downstream_status, kingdee_voucher_status,
-                    response_json, error_code, error_message,
-                    created_at, updated_at, finished_at
-                ) VALUES(
-                    :outbox_id, :dedupe_key, :request_id, :source_system, :document_type,
-                    :form_id, :source_document_id, :source_record_id, :source_document_no, :source_version,
-                    :mapping_version, :payload_json, :payload_sha256, :status, :workflow_target, :push_options_json,
-                    :attempt_count, :next_retry_at, :kingdee_fid, :kingdee_bill_no,
-                    :kingdee_save_status, :kingdee_submit_status, :kingdee_audit_status,
-                    :kingdee_push_status, :kingdee_source_fid, :kingdee_source_entry_id,
-                    :kingdee_downstream_status, :kingdee_voucher_status,
-                    :response_json, :error_code, :error_message,
-                    :created_at, :updated_at, :finished_at
-                )
-                """,
-                {
-                    "push_options_json": "{}",
-                    "source_record_id": values.get("source_record_id")
-                    or values.get("source_document_id"),
-                    **values,
-                },
-            )
+            sequence = self._next_sequence(self._connection, "kingdee_outbox")
+            statement = self.dml.insert_outbox(values, sequence)
+            self._connection.execute(statement.sql, statement.params)
         return self.get(values["outbox_id"]) or {}
 
     @measured("outbox_persist")
@@ -881,12 +958,9 @@ class KingdeeStore:
         if "response_json" in changes and not isinstance(changes["response_json"], str):
             changes["response_json"] = json_dumps(changes["response_json"])
         changes["updated_at"] = utc_now()
-        assignments = ", ".join(f"{key} = ?" for key in changes)
+        statement = self.dml.update_outbox(outbox_id, changes)
         with self._lock, self._connection:
-            self._connection.execute(
-                f"UPDATE kingdee_outbox SET {assignments} WHERE outbox_id = ?",
-                [*changes.values(), outbox_id],
-            )
+            self._connection.execute(statement.sql, statement.params)
         return self.get(outbox_id)
 
     def stats(self) -> dict[str, int]:

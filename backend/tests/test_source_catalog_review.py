@@ -231,7 +231,7 @@ def test_dependency_review_exposes_recursive_source_fields_without_values_as_dep
     assert ["h", "gonetext"] not in dependency_review(config)["source_fields"]
 
 
-def test_enable_api_blocks_live_directory_drift_and_keeps_task_disabled(
+def test_publish_api_blocks_live_directory_drift_and_keeps_task_disabled(
     admin, config, monkeypatch
 ):
     from jev_workspace import management
@@ -260,8 +260,8 @@ def test_enable_api_blocks_live_directory_drift_and_keeps_task_disabled(
     monkeypatch.setattr(service.sources, "tables", lambda _source_id: [])
 
     response = admin.post(
-        f"/v1/integration/tasks/{task['id']}/status",
-        json={"status": "enabled", "expected_version": updated.json()["version"]},
+        f"/v1/integration/tasks/{task['id']}/publish",
+        json={"expected_version": updated.json()["version"], "expected_revision": updated.json()["revision"]},
     )
     assert response.status_code == 409
     assert "来源表" in response.json()["detail"]
@@ -300,7 +300,7 @@ def test_trigger_configuration_review_requires_root_key_and_business_number_fiel
         ("business_no", "RecordID", None, "没有配置业务编号字段"),
     ],
 )
-def test_enable_api_blocks_incomplete_trigger_identity(
+def test_publish_api_blocks_incomplete_trigger_identity(
     admin, config, monkeypatch, selector, root_key, business_field, expected
 ):
     from jev_workspace import management
@@ -317,8 +317,8 @@ def test_enable_api_blocks_incomplete_trigger_identity(
     monkeypatch.setattr(management, "validate_target", lambda _config: None)
 
     response = admin.post(
-        f"/v1/integration/tasks/{task['id']}/status",
-        json={"status": "enabled", "expected_version": task["version"]},
+        f"/v1/integration/tasks/{task['id']}/publish",
+        json={"expected_version": task["version"], "expected_revision": task["revision"]},
     )
     assert response.status_code == 409
     assert expected in response.json()["detail"]

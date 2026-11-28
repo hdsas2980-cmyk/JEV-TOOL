@@ -1,0 +1,13 @@
+{
+  "integrity": "ok",
+  "changed_tables": [
+    "kingdee_settings"
+  ],
+  "changed_settings": [
+    "integration-config:yp-review-20261031-material",
+    "integration-config:yp-review-20261031-material_group",
+    "integration-config:yp-review-20261031-unit"
+  ],
+  "other_tables_unchanged": 14,
+  "business_records_unchanged": true
+}

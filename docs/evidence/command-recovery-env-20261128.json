@@ -1,0 +1,9 @@
+{
+  "all_runtime_settings_preserved": true,
+  "api_key_preserved": true,
+  "admin_password_preserved": true,
+  "different_setting_names": [],
+  "provisioning": "Copied original mutable jev.env; updated only its bundle checksum entry; no immutable/hardlinked payload changed.",
+  "previous_candidate_env_sha256": "794d22958a55809a1c4e7ce2384fda021dcfe9b46d9eb4943140edc3ee1f3e41",
+  "final_env_sha256": "2882c9f4680ec479028d74e525a022cfdbcbd8f3e073d8e52c882fe759b5f87a"
+}

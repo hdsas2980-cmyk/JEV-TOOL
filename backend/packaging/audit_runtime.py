@@ -37,7 +37,7 @@ def audit(bundle: Path, pyz: Path):
     print_files = [str(p.relative_to(bundle)) for p in bundle.rglob("*")
                    if p.is_file() and (p.name.lower() == "node.exe"
                    or "webprint.agent" in p.name.lower()
-                   or "system.windows.forms" in p.name.lower())]
+                   or ("system.windows.forms" in p.name.lower() and p.relative_to(bundle).parts[0] != "GUI"))]
     if (bundle / "printing-runtime").exists() or print_files:
         raise RuntimeError("发布包仍包含已撤回的打印引擎或Agent，停止交付。")
     frontend_files = [p for p in (bundle / "frontend").rglob("*") if p.is_file()]
@@ -50,20 +50,32 @@ def audit(bundle: Path, pyz: Path):
             frontend_printing_markers.append(str(path.relative_to(bundle)))
     if frontend_printing_markers:
         raise RuntimeError("发布前端仍包含JEV内置打印模板或pdfme代码，停止交付。")
-    files = [p for p in (bundle / "_internal").rglob("*") if p.is_file()]
+    runtime_root = bundle / "Runtime"
+    internal = runtime_root / "_internal"
+    if not (runtime_root / "jev-runtime.exe").is_file() or not internal.is_dir():
+        raise RuntimeError("发布包缺少内部Python运行时；根目录不得保留第二个用户可执行入口。")
+    files = [p for p in internal.rglob("*") if p.is_file()]
     components = {}
     for path in files:
-        name = path.relative_to(bundle / "_internal").parts[0]
+        name = path.relative_to(internal).parts[0]
         components[name] = components.get(name, 0) + path.stat().st_size
     modules = ZlibArchiveReader(str(pyz)).toc
+    required = {"jev_workspace.gateway." + name for name in ("api", "host", "models", "service", "storage", "sql", "database")}
+    missing = sorted(required - set(modules))
+    drivers = [str(p.relative_to(bundle)) for p in files if p.suffix.lower() == ".pyd" and "pymssql" in str(p).lower()]
+    chunks = {name: [str(p.relative_to(bundle)) for p in frontend_files if p.match(name + "-*.js")]
+              for name in ("workspace", "sql-editor", "sql-format")}
+    if missing or not drivers or any(not values for values in chunks.values()):
+        raise RuntimeError(f"网关打包覆盖失败：缺失模块={missing}，驱动数={len(drivers)}，资源={chunks}")
     matches = forbidden_modules(modules)
     file_matches = [str(p.relative_to(bundle)) for p in files
                     if any(key in str(p.relative_to(bundle)).lower() for key in ("tkinter", "tcl8", "tk8", "pyside", "pyqt", "customtkinter", "pystray"))]
     if matches or file_matches:
         raise RuntimeError("发布包仍包含旧GUI依赖，停止交付。")
     report = {"purpose": "后端Python/OCR/数据库运行依赖，不是旧GUI或打印程序", "files": len(files),
-              "scope": ["_internal", "Python PYZ modules", "frontend printing markers"],
+              "scope": ["Runtime/_internal", "Python PYZ modules", "frontend printing markers"],
               "not_audited": ["frontend transitive browser capabilities beyond explicit printing markers"],
+              "gateway": {"modules": sorted(required), "sqlserver_driver": drivers, "lazy_chunks": chunks},
               "printing_payload_present": False,
               "frontend_printing_markers": frontend_printing_markers,
               "printing_modules": [m for m in modules if m.startswith("jev_workspace.printing_")],

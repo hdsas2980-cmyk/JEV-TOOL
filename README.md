@@ -30,9 +30,22 @@ E:\jev狗头军师\Jev-workspace\backend\dist\release-20261104-123509\jev-worksp
 
 ## 发布包启停与目录布局
 
-在实际发布目录双击 `JEV-Service.cmd` 打开交互管理菜单，或双击 `启动服务.cmd`、`停止服务.cmd`、`重启服务.cmd`、`查看状态.cmd`。启动后台进程不会弹出额外服务窗口；关闭管理菜单不停止服务。修改env后用重启入口应用配置。管理脚本不依赖现场Python，不按进程名强杀其他程序。
+Windows 发布包只面向用户暴露根目录 `Jev.Launcher.exe`。主程序负责状态、启停、设置、数据管理、备份和托盘生命周期；内部 Python 服务位于 `Runtime\jev-runtime.exe`，不作为第二个用户入口。关闭主窗口只收起托盘；选择“退出 JEV”会先正常停止当前 Runtime，停服未确认时拒绝退出。Launcher 异常退出时由 Windows Job Object 清理其拥有的 Runtime。
 
-`_internal` 是Python、OCR/图像处理、数据库驱动等后端运行依赖，不是旧GUI。打包检查归档与文件并生成 `RUNTIME-CONTENTS.json`，排除旧Tk/Qt桌面组件。发布根目录同时生成 `SBOM.cyclonedx.json`、`requirements-production.lock`、`SHA256SUMS.json` 和 `SIGNING-STATUS.json`。配置和业务库仍与EXE同级。便携管理菜单不等于已经安装Windows系统服务、开机自启或崩溃自动重启。
+```text
+JEV\
+├─ Jev.Launcher.exe
+├─ Runtime\
+│  ├─ jev-runtime.exe
+│  └─ _internal\
+├─ GUI\
+├─ frontend\
+├─ jev.env
+├─ sqlite.db
+└─ cache.db
+```
+
+`Runtime\_internal` 是 Python、OCR/图像处理和数据库驱动等后端运行依赖。打包检查归档并生成 `RUNTIME-CONTENTS.json`，发布根目录同时生成 `SBOM.cyclonedx.json`、`requirements-production.lock`、`SHA256SUMS.json` 和 `SIGNING-STATUS.json`。Windows Launcher 与 Python Runtime 的进程边界不改变 Linux 直接托管 Python 服务的能力。
 
 生产目录落位后，由管理员明确指定实际运行服务的Windows账号并收紧ACL：
 
@@ -77,6 +90,16 @@ Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
 - `prototype/`：历史审核原型，不参与正式服务。
 - `docs/`：评估、契约和交付说明。
 - `artifacts/`：测试证据、回滚点和联调记录，不放密码、API Key 或 access token。
+- `launcher/`：Windows WPF 主程序源码；业务逻辑不在此重复实现。
+- `backend/release-store/`：本机去重版本仓，不提交 Git，也不作为普通构建缓存删除。
+
+## 开发规则与回滚
+
+- 自动化/人工维护的强制规则：`AGENTS.md`。
+- 开发与交付规则：`docs/development/JEV-DEVELOPMENT-RULES.md`。
+- 用户偏好与既定决策：`docs/development/JEV-USER-PREFERENCES.md`。
+- 候选与缓存清理：先运行 `scripts/cleanup-release-workspace.ps1` 预览，再显式增加 `-Apply`。
+- 当前回滚节点：`docs/rollback/ROLLBACK-NODE-20261128.md`。
 
 ## 独立打印程序边界
 

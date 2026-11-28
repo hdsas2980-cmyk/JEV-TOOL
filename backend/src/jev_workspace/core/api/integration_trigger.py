@@ -135,6 +135,7 @@ async def execute_external_task_fixed(
         )
     except KingdeeRequestError as error:
         error.details.setdefault("task_id", payload.task_id)
+        error.details.setdefault("source_record_id", payload.record_id)
         return _error(error)
     completed = result.get("status") in {"saved", "submitted", "audited", "completed"}
     status_code = 200 if completed else 409 if result.get("status") in {"failed", "unknown"} else 202

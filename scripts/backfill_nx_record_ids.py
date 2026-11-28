@@ -11,7 +11,10 @@ import json
 import sqlite3
 from pathlib import Path
 
-from jev_workspace.core.integrations.configuration import IntegrationConfig
+from jev_workspace.core.integrations.configuration import (
+    IntegrationConfig,
+    execution_setting,
+)
 from jev_workspace.core.kingdee.source_reader import SqlServerReader, identifier
 
 
@@ -82,7 +85,7 @@ def main() -> int:
         errors = []
         for row in rows:
             task_id = str(row["source_system"]).removeprefix("nx-task:")
-            raw = stored.get("integration-config:" + task_id)
+            raw = execution_setting("integration-config:" + task_id, stored.get("integration-config:" + task_id))
             if raw is None:
                 errors.append({"outbox_id": row["outbox_id"], "task_id": task_id, "error": "task_missing"})
                 continue

@@ -12,7 +12,8 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows ACL")
 def test_production_acl_removes_inherited_authenticated_user_write(tmp_path):
     backend = Path(__file__).parents[1]
     script = backend / "packaging" / "control" / "Set-JevProductionAcl.ps1"
-    (tmp_path / "jev-workspace.exe").write_bytes(b"test")
+    (tmp_path / "Runtime").mkdir()
+    (tmp_path / "Runtime" / "jev-runtime.exe").write_bytes(b"test")
     (tmp_path / "jev.env").write_text("JEV_DEPLOYMENT_PROFILE=production\n", encoding="utf-8")
     (tmp_path / "sqlite.db").write_bytes(b"")
     account = os.environ.get("USERDOMAIN", ".") + "\\" + os.environ["USERNAME"]

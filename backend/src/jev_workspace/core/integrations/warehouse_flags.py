@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .configuration import IntegrationConfig
+from .configuration import IntegrationConfig, require_legacy_migration
 
 WAREHOUSE_TASK_ID = "yp-review-20261031-warehouse"
 WAREHOUSE_TASK_SETTING = "integration-config:" + WAREHOUSE_TASK_ID
@@ -19,6 +19,7 @@ WAREHOUSE_FLAGS = (
 
 
 def upgrade_warehouse_flags(value: dict, catalog: dict) -> dict:
+    require_legacy_migration(value)
     if value.get("id") != WAREHOUSE_TASK_ID or value.get("target_type") != "warehouse":
         raise ValueError("Only the confirmed YP warehouse task can be upgraded")
     if (catalog.get("form_id") != "BD_STOCK"

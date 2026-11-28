@@ -40,6 +40,22 @@ def test_release_builder_excludes_docs_and_extra_markdown():
     assert "IsThirdPartyLicense" in script
     assert "候选包仅允许根目录README.md和第三方许可Markdown" in script
     assert '$Docs = Join-Path $Bundle "docs"' not in script
-    assert 'Join-Path $Project "docs\\' not in script
+    # Only the editor dependency license notice may be copied from documentation.
+    assert all("gateway-editor-third-party-notices.txt" in line
+               for line in script.splitlines() if 'Join-Path $Project "docs\\' in line)
     assert 'data/*.md' not in spec
     assert 'models/*.md' not in spec
+
+
+def test_release_builder_exposes_only_root_launcher_and_internal_runtime():
+    backend = Path(__file__).parents[1]
+    script = (backend / "build-windows.ps1").read_text(encoding="utf-8-sig")
+    spec = (backend / "packaging" / "jev-workspace.spec").read_text(encoding="utf-8-sig")
+    audit = (backend / "packaging" / "audit_runtime.py").read_text(encoding="utf-8-sig")
+    assert '$Runtime = Join-Path $Bundle "Runtime"' in script
+    assert 'Move-Item -LiteralPath (Join-Path $RuntimeBuild "jev-runtime.exe")' in script
+    assert 'Move-Item -LiteralPath (Join-Path $RuntimeBuild "_internal")' in script
+    assert 'Join-Path $Work "jev-workspace\\PYZ-00.pyz"' in script
+    assert 'name="jev-runtime"' in spec
+    assert 'bundle / "Runtime"' in audit
+    assert 'bundle / "jev-workspace.exe"' not in audit

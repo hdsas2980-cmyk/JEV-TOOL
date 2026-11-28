@@ -11,7 +11,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from jev_workspace.core.integrations.configuration import IntegrationConfig
+from jev_workspace.core.integrations.configuration import (
+    IntegrationConfig,
+    require_legacy_migration,
+)
 
 UNIT_TASK_ID = "yp-review-20261031-unit"
 UNIT_TASK_SETTING = "integration-config:" + UNIT_TASK_ID
@@ -87,6 +90,7 @@ def _upsert_mapping(mappings: list[dict], value: dict) -> None:
 
 def upgrade_unit_group_task_config(value: dict[str, Any]) -> dict[str, Any]:
     """Return an idempotently upgraded, disabled unit-group configuration."""
+    require_legacy_migration(value)
     original = deepcopy(value)
     candidate = deepcopy(value)
     if (
@@ -144,6 +148,7 @@ def upgrade_unit_group_task_config(value: dict[str, Any]) -> dict[str, Any]:
 
 def upgrade_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
     """Return an idempotently upgraded, disabled unit task configuration."""
+    require_legacy_migration(value)
     original = deepcopy(value)
     candidate = deepcopy(value)
     if candidate.get("id") != UNIT_TASK_ID or candidate.get("target_type") != "unit":

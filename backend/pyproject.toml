@@ -17,6 +17,7 @@ dependencies = [
   "numpy>=1.26,<3",
   "rapidocr-onnxruntime==1.2.3",
   "pymssql>=2.4.5,<3",
+  "PyMySQL>=1.1.2,<2",
 ]
 
 [project.optional-dependencies]

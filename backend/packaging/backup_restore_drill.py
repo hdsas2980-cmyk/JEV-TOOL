@@ -17,6 +17,16 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 
+def runtime_executable(candidate: Path) -> Path:
+    current = candidate / "Runtime" / "jev-runtime.exe"
+    if current.is_file():
+        return current
+    legacy = candidate / "jev-workspace.exe"
+    if legacy.is_file():
+        return legacy
+    raise RuntimeError(f"candidate runtime not found: {candidate}")
+
+
 def database_summary(path: Path, *, immutable: bool = False):
     digest = hashlib.sha256()
     target = f"{path.resolve().as_uri()}?mode=ro&immutable=1" if immutable else path
@@ -79,7 +89,7 @@ def wait_for_file_release(paths, timeout=15):
 
 
 def drill(candidate: Path, source_database: Path, source_attendance: Path, evidence: Path):
-    executable = candidate / "jev-workspace.exe"
+    executable = runtime_executable(candidate)
     port = select_port()
     source = {"sqlite.db": database_summary(source_database, immutable=True),
               "attendance.sqlite3": database_summary(source_attendance, immutable=True)}

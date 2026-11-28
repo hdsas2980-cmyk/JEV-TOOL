@@ -163,6 +163,10 @@ class ManagedInstance:
             raise ControlError("无法核验本机服务进程身份，拒绝创建不可靠的控制状态。")
         self.state = {"root": str(self.root), "pid": os.getpid(), **identity,
                       "boot_id": uuid.uuid4().hex, "host": settings.host, "port": settings.port, "status": "running"}
+        if os.environ.get("JEV_RELEASE_ID"):
+            self.state.update(release_id=os.environ["JEV_RELEASE_ID"],
+                              release_content_hash=os.environ.get("JEV_RELEASE_CONTENT_HASH", ""),
+                              frontend=str(settings.frontend.resolve()))
         self.event = StopEvent(_event_name(self.root, self.state["boot_id"]), create=True)
         self.watcher = None
 
@@ -328,8 +332,9 @@ def _port_instances(settings: Settings) -> list[dict]:
         identity = _process_identity(pid)
         image = Path(identity["executable"]) if identity else None
         state = None
-        if image and image.name.casefold() == "jev-workspace.exe":
-            state = _read_state(image.parent, expected_executable=str(image))
+        if image and image.name.casefold() in {"jev-workspace.exe", "jev-runtime.exe"}:
+            runtime_root = image.parent.parent if image.name.casefold() == "jev-runtime.exe" and image.parent.name.casefold() == "runtime" else image.parent
+            state = _read_state(runtime_root, expected_executable=str(image))
             if state and (state["pid"] != pid or state["port"] != settings.port):
                 state = None
         if state is None:

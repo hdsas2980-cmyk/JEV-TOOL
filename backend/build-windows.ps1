@@ -4,6 +4,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$SourceDatabase,
     [string]$SourceAttendanceDatabase = "",
+    [string]$SourceCacheDatabase = "",
+    [string]$SourceGatewayDatabase = "",
+    [switch]$EnableGateway,
+    [switch]$GatewayAllowWrites,
     [string]$RealTargetWriteTest = "not_performed",
     [switch]$ActivateVerifiedYPTasks,
     [switch]$PreserveTaskConfiguration,
@@ -11,7 +15,10 @@ param(
     [switch]$DevAutoLogin,
     [string]$CodeSigningThumbprint = "",
     [string]$TimestampUrl = "",
-    [switch]$RequireSignature
+    [switch]$RequireSignature,
+    [string]$ReleaseStore = (Join-Path $PSScriptRoot "release-store"),
+    [switch]$SkipReleaseStore,
+    [switch]$KeepBuildScratch
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -56,7 +63,15 @@ if ((Test-Path -LiteralPath $Release) -or (Test-Path -LiteralPath $Work)) { thro
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw "找不到Jev-workspace独立Python环境，请先安装 backend[build,dev]。" }
 if (-not (Test-Path -LiteralPath $SourceDatabase -PathType Leaf)) { throw "缺少明确选择的既有任务数据库。" }
 $SourceDatabase = (Resolve-Path -LiteralPath $SourceDatabase).Path
-if (-not $SourceAttendanceDatabase) {
+$SourceLayout = (& $Python (Join-Path $Backend "packaging\storage_inputs.py") --database $SourceDatabase).Trim()
+if ($LASTEXITCODE -ne 0) { throw "来源存储布局核验失败。" }
+if ($SourceLayout -eq "unified") {
+    if ($SourceAttendanceDatabase -or $SourceGatewayDatabase) { throw "双库来源不得混入遗留分模块数据库。" }
+    if (-not $SourceCacheDatabase) { $SourceCacheDatabase = Join-Path (Split-Path $SourceDatabase -Parent) "cache.db" }
+    if (-not (Test-Path -LiteralPath $SourceCacheDatabase -PathType Leaf)) { throw "双库来源缺少明确的cache.db。" }
+}
+if ($SourceCacheDatabase) { $SourceCacheDatabase = (Resolve-Path -LiteralPath $SourceCacheDatabase).Path }
+if (-not $SourceAttendanceDatabase -and $SourceLayout -ne "unified") {
     $AttendanceCandidate = Join-Path (Split-Path $SourceDatabase -Parent) "attendance.sqlite3"
     if (Test-Path -LiteralPath $AttendanceCandidate -PathType Leaf) {
         $SourceAttendanceDatabase = $AttendanceCandidate
@@ -68,6 +83,17 @@ if ($SourceAttendanceDatabase -and -not (Test-Path -LiteralPath $SourceAttendanc
 if ($SourceAttendanceDatabase) {
     $SourceAttendanceDatabase = (Resolve-Path -LiteralPath $SourceAttendanceDatabase).Path
 }
+if (-not $SourceGatewayDatabase -and $SourceLayout -ne "unified") {
+    $GatewayCandidate = Join-Path (Split-Path $SourceDatabase -Parent) "gateway\gateway.sqlite3"
+    if (Test-Path -LiteralPath $GatewayCandidate -PathType Leaf) { $SourceGatewayDatabase = $GatewayCandidate }
+}
+if ($SourceGatewayDatabase) {
+    if (-not (Test-Path -LiteralPath $SourceGatewayDatabase -PathType Leaf)) { throw "指定网关数据库不存在，拒绝静默丢失配置。" }
+    $SourceGatewayDatabase = (Resolve-Path -LiteralPath $SourceGatewayDatabase).Path
+}
+# Pin inputs before tests/build; a changed working tree cannot silently become a named release.
+& $Python (Join-Path $Backend "packaging\release_identity.py") --project $Project --snapshot (Join-Path $Work "SOURCE-INPUT.json")
+if ($LASTEXITCODE -ne 0) { throw "构建来源快照失败。" }
 Push-Location $Backend
 try {
     Push-Location (Join-Path $Project "frontend")
@@ -85,12 +111,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "后端接口回归未通过，停止构建。" }
     & $Python -m PyInstaller --noconfirm --distpath $Release --workpath $Work (Join-Path $Backend "packaging\jev-workspace.spec")
     if ($LASTEXITCODE -ne 0) { throw "便携服务构建失败。" }
+    $RuntimeBuild = Join-Path $Release "jev-runtime"
     $Bundle = Join-Path $Release "jev-workspace"
-    & $Python (Join-Path $Backend "packaging\audit_runtime.py") --bundle $Bundle --pyz (Join-Path $Work "jev-workspace\PYZ-00.pyz")
-    if ($LASTEXITCODE -ne 0) { throw "运行依赖/旧GUI残留审计未通过。" }
+    $Runtime = Join-Path $Bundle "Runtime"
+    New-Item -ItemType Directory -Path $Runtime -Force | Out-Null
+    Move-Item -LiteralPath (Join-Path $RuntimeBuild "jev-runtime.exe") -Destination (Join-Path $Runtime "jev-runtime.exe")
+    Move-Item -LiteralPath (Join-Path $RuntimeBuild "_internal") -Destination (Join-Path $Runtime "_internal")
+    if (Get-ChildItem -LiteralPath $RuntimeBuild -Force | Select-Object -First 1) { throw "Python运行时整理后仍有未知文件。" }
+    Remove-Item -LiteralPath $RuntimeBuild -Force
+    $RuntimeExe = Join-Path $Runtime "jev-runtime.exe"
 
     Copy-Item -LiteralPath (Join-Path $Backend "README.md") -Destination (Join-Path $Bundle "README.md")
-    Get-ChildItem -LiteralPath (Join-Path $Backend "packaging\control") -File | ForEach-Object {
+    # GUI owns all end-user start/stop actions. Retain only the administrator ACL tool.
+    Get-ChildItem -LiteralPath (Join-Path $Backend "packaging\control") -File | Where-Object { $_.Name -eq 'Set-JevProductionAcl.ps1' } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Bundle $_.Name)
     }
     # Local candidates default to loopback auto-login. Production authentication
@@ -120,6 +153,13 @@ try {
         $ConfigLines = @($ConfigLines | Where-Object { $_ -notmatch '^\s*JEV_DEV_AUTO_LOGIN\s*=' })
         $ConfigLines += "JEV_DEV_AUTO_LOGIN=true"
     }
+    # Preserve existing gateway enablement unless explicitly overridden; writes require opt-in.
+    if (-not $PSBoundParameters.ContainsKey("EnableGateway") -and (Test-Path -LiteralPath $SourceRuntimeConfig)) {
+        $EnableGateway = [bool]((Get-Content -LiteralPath $SourceRuntimeConfig) -match '^\s*JEV_GATEWAY_ENABLED\s*=\s*true\s*$')
+    }
+    $ConfigLines = @($ConfigLines | Where-Object { $_ -notmatch '^\s*JEV_GATEWAY_(ENABLED|ALLOW_WRITES)\s*=' })
+    $ConfigLines += "JEV_GATEWAY_ENABLED=$($EnableGateway.ToString().ToLowerInvariant())"
+    $ConfigLines += "JEV_GATEWAY_ALLOW_WRITES=$($GatewayAllowWrites.ToString().ToLowerInvariant())"
     Set-Content -LiteralPath $Config -Value $ConfigLines -Encoding utf8
     if ($UseDevAutoLogin) {
         Write-Warning "正在生成development本机免登录候选；如需生产认证介质，请显式使用-ProductionAuth。"
@@ -130,11 +170,21 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $Project "frontend\dist") | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $Front -Recurse
     }
+    Copy-Item -LiteralPath (Join-Path $Project "docs\gateway-editor-third-party-notices.txt") -Destination (Join-Path $Bundle "gateway-editor-third-party-notices.txt")
+    # PyInstaller names the work subdirectory after the .spec file, while the
+    # collected runtime directory and executable use the product runtime name.
+    & $Python (Join-Path $Backend "packaging\audit_runtime.py") --bundle $Bundle --pyz (Join-Path $Work "jev-workspace\PYZ-00.pyz")
+    if ($LASTEXITCODE -ne 0) { throw "运行依赖/旧GUI残留审计未通过。" }
+    if ($SourceGatewayDatabase) {
+        & $Python (Join-Path $Backend "packaging\gateway_snapshot.py") --source $SourceGatewayDatabase --destination (Join-Path $Bundle "gateway\gateway.sqlite3")
+        if ($LASTEXITCODE -ne 0) { throw "网关配置快照失败；不允许丢失接口、授权或密码保护数据。" }
+    }
     $ImportArguments = @("--root", $Bundle, "--import-database", $SourceDatabase)
     if ($SourceAttendanceDatabase) {
         $ImportArguments += @("--import-attendance-database", $SourceAttendanceDatabase)
     }
-    & $Python -m jev_workspace @ImportArguments
+    if ($SourceCacheDatabase) { $ImportArguments += @("--import-cache-database", $SourceCacheDatabase) }
+    & $RuntimeExe @ImportArguments
     if ($LASTEXITCODE -ne 0) { throw "实际任务快照备份导入失败。" }
     if (-not $PreserveTaskConfiguration) {
         $RecordIdBackup = Join-Path $Work "pre-nx-record-id-backfill.sqlite.db"
@@ -180,7 +230,7 @@ try {
     if (-not $ConfigApiKey -or $ConfigApiKey -ne $ExistingApiKey) {
         throw "候选包 JEV_API_KEY 未按来源候选包原值保留，拒绝继续打包。"
     }
-    & (Join-Path $Bundle "jev-workspace.exe") --help
+    & $RuntimeExe --help
     if ($LASTEXITCODE -ne 0) { throw "独立EXE命令入口检查失败。" }
     # Database import uses the same instance guard as runtime. The guard is no
     # longer held after import, but its marker file must not enter an unstarted
@@ -189,7 +239,7 @@ try {
     foreach ($RuntimeOnly in @(
         ".logs", ".jev-service.json", ".jev-service.lock", ".jev-control.lock",
         "jev.env.lock", "sqlite.db-wal", "sqlite.db-shm",
-        "attendance.sqlite3-wal", "attendance.sqlite3-shm"
+        "attendance.sqlite3-wal", "attendance.sqlite3-shm", "cache.db-wal", "cache.db-shm"
     )) {
         Remove-Item -LiteralPath (Join-Path $Bundle $RuntimeOnly) -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -209,7 +259,7 @@ try {
     $AllowedReadme = Join-Path $Bundle "README.md"
     $UnexpectedMarkdownFiles = Get-ChildItem -LiteralPath $Bundle -File -Force -Recurse -Filter "*.md" | Where-Object {
         $RelativeMarkdownPath = $_.FullName.Substring($Bundle.Length + 1).Replace('\', '/')
-        $IsThirdPartyLicense = $RelativeMarkdownPath -match '^_internal/[^/]+\.dist-info/licenses/.+\.md$'
+        $IsThirdPartyLicense = $RelativeMarkdownPath -match '^Runtime/_internal/[^/]+\.dist-info/licenses/.+\.md$'
         $_.FullName -ne $AllowedReadme -and -not $IsThirdPartyLicense
     }
     if ($UnexpectedMarkdownFiles) {
@@ -224,6 +274,12 @@ try {
         task_snapshot_sha256=(Get-FileHash -LiteralPath (Join-Path $Bundle "sqlite.db") -Algorithm SHA256).Hash;
         yp_new_data_tasks_activated=[bool]$ActivateVerifiedYPTasks;
         task_configuration_preserved=[bool]$PreserveTaskConfiguration;
+        gateway_included=$true; gateway_enabled=[bool]$EnableGateway; gateway_allow_writes=[bool]$GatewayAllowWrites;
+        storage_layout=$SourceLayout;
+        cache_snapshot_preserved=[bool]$SourceCacheDatabase;
+        gateway_snapshot_preserved=([bool]$SourceGatewayDatabase -or $SourceLayout -eq "unified");
+        gateway_snapshot_sha256=$(if ($SourceGatewayDatabase) { (Get-FileHash -LiteralPath (Join-Path $Bundle "gateway\gateway.sqlite3") -Algorithm SHA256).Hash } else { $null });
+        gateway_note="No sandbox or development fixtures copied. Enablement preserved/explicit; writes disabled unless explicitly opted in. Preserve existing runtime env on approved deployment; do not use candidate dev-auth as production authentication.";
         backend_tests="isolated_api_regression_passed"; real_target_write_test=$RealTargetWriteTest;
         distribution_scope="local_upgrade_snapshot_not_public";
         credential_note="SQLite retains existing encrypted connection configuration; jev.env preserves the inherited JEV_API_KEY and contains no admin password. Different Windows user or machine may require re-entry.";
@@ -231,12 +287,14 @@ try {
     } | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $Bundle "DELIVERY-STATE.json") -Value $Marker -Encoding utf8
 
+    & (Join-Path $Project 'launcher\package.ps1') -Bundle $Bundle
+    if ($LASTEXITCODE -ne 0) { throw 'GUI交付构建失败。' }
     $SigningStatus = [ordered]@{
         requested=[bool]$CodeSigningThumbprint; required=[bool]$RequireSignature; status="unsigned";
         thumbprint=""; timestamp_url=$TimestampUrl; timestamped=$false; files=@()
     }
     if ($CodeSigningThumbprint) {
-        $SigningTargets = @("jev-workspace.exe", "JEV-Service.ps1", "Set-JevProductionAcl.ps1")
+        $SigningTargets = @("Runtime\jev-runtime.exe", "Jev.Launcher.exe", "Set-JevProductionAcl.ps1")
         $SigningResults = @()
         foreach ($RelativeTarget in $SigningTargets) {
             $Target = Join-Path $Bundle $RelativeTarget
@@ -273,12 +331,33 @@ try {
     }
     $SigningStatus | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Bundle "SIGNING-STATUS.json") -Encoding utf8
 
+    & $Python (Join-Path $Backend "packaging\release_identity.py") --project $Project --snapshot (Join-Path $Work "SOURCE-INPUT.json") --bundle $Bundle
+    if ($LASTEXITCODE -ne 0) { throw "构建期间源码漂移，候选不予发布。" }
     $HashRows = Get-ChildItem -LiteralPath $Bundle -File -Recurse | Where-Object { $_.Name -ne "SHA256SUMS.json" } |
         Sort-Object FullName | ForEach-Object {
             [ordered]@{ path=$_.FullName.Substring($Bundle.Length + 1).Replace('\', '/'); bytes=$_.Length;
                 sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
         }
     $HashRows | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Bundle "SHA256SUMS.json") -Encoding utf8
+    if (-not $SkipReleaseStore) {
+        $Register = @{ action="register"; bundle=$Bundle; release_id="release-$Stamp" } | ConvertTo-Json -Compress
+        & $Python -m jev_workspace --release-store $ReleaseStore --release-control $Register
+        if ($LASTEXITCODE -ne 0) { throw "候选完整包已保留，但版本仓登记失败；不得宣称已纳管。" }
+        $Compact = @{ action="compact"; release_id="release-$Stamp"; apply=$true } | ConvertTo-Json -Compress
+        & $Python -m jev_workspace --release-store $ReleaseStore --release-control $Compact
+        if ($LASTEXITCODE -ne 0) { throw "候选已登记，但源包去重失败；请核对后修复。" }
+    }
+    if (-not $KeepBuildScratch) {
+        # Remove only this successful build's private scratch directory, never releases/data.
+        $ResolvedWork = (Resolve-Path -LiteralPath $Work).Path
+        $ExpectedWork = [IO.Path]::GetFullPath((Join-Path $Backend "build\release-$Stamp"))
+        if ($ResolvedWork -ne $ExpectedWork -or -not $ResolvedWork.StartsWith([IO.Path]::GetFullPath((Join-Path $Backend 'build'))+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw '构建临时路径越界，拒绝清理。' }
+        $Scratch = Get-Item -LiteralPath $ResolvedWork
+        if (($Scratch.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw '构建临时目录为重解析点，拒绝清理。' }
+        if (Get-ChildItem -LiteralPath $ResolvedWork -Force -Recurse | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 } | Select-Object -First 1) { throw '构建临时目录内含重解析点，拒绝清理。' }
+        Remove-Item -LiteralPath $ResolvedWork -Recurse -Force
+        Write-Host '本次成功构建的临时文件已清理；SOURCE-STATE及发布清单仍随候选保留。'
+    }
     Write-Host "联调候选包（签名状态：$($SigningStatus.status)，非生产验收完成）：$Bundle"
 } finally { Pop-Location }
 

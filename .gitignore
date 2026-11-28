@@ -61,3 +61,10 @@ jev.env.lock
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Shared release objects, launcher builds and local development SDKs
+/backend/release-store/
+/launcher/**/bin/
+/launcher/**/obj/
+/launcher/dist/
+/.tools/

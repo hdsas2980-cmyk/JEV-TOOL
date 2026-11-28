@@ -5,7 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from jev_workspace.core.integrations.configuration import IntegrationConfig
+from jev_workspace.core.integrations.configuration import (
+    IntegrationConfig,
+    require_legacy_migration,
+)
 
 PRODUCTION_TASK_IDS = (
     "yp-review-20261031-material_group",
@@ -31,6 +34,7 @@ def activate_new_data_testing(value: dict[str, Any]) -> dict[str, Any]:
     gates before applying this state change.  This function deliberately does
     not contact either database and never starts a target operation.
     """
+    require_legacy_migration(value)
 
     original = deepcopy(value)
     candidate = deepcopy(value)

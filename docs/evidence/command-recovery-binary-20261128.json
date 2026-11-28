@@ -1,0 +1,31 @@
+{
+  "environment": "isolated_candidate_binary",
+  "release_id": "release-20261128-113602",
+  "qa_root": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\command-recovery-20261128-114045",
+  "real_business_dispatch_performed": false,
+  "release_readback": {
+    "command_id": "kdx-06a3acfbc7bb471bb620cfaa8dd8a3c3",
+    "task_id": "yp-review-20261031-material_group",
+    "source_record_id": "5400",
+    "released": true,
+    "already_released": false,
+    "new_dispatch_started": false,
+    "released_at": "2026-11-28T03:41:14+00:00",
+    "mode": "verified_absent",
+    "reason": "候选二进制隔离验收：已核查原分组不存在，仅测试本地解除，不调用业务写入。",
+    "author": "admin-session",
+    "evidence_id": "ev-52ed3f74a25646f694aa97dca8407f5f",
+    "released_claim_count": 2,
+    "released_request_key_count": 1
+  },
+  "idempotence_verified": true,
+  "csrf_verified": true,
+  "ignore_parameter_rejected": true,
+  "task_publication_states_unchanged": true,
+  "audit_count": 1,
+  "history_preserved": true,
+  "no_new_outbox": true,
+  "current_8766_original_command_unmodified": true,
+  "restart_persistence_verified": true,
+  "restart_pid": 5152
+}

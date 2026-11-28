@@ -281,7 +281,6 @@ class KingdeeService:
         now=None,
     ) -> dict:
         """Journal preview outcomes separately from the target-write outbox."""
-        from jev_workspace.core.kingdee.mapping import fingerprint
 
         snapshot = config.to_dict()
         summary = {
@@ -357,6 +356,22 @@ class KingdeeService:
 
     @classmethod
     def from_environment(cls) -> KingdeeService:
+        from jev_workspace.db_drivers import runtime_storage_config
+
+        storage = runtime_storage_config()
+        if storage["JEV_STORAGE_TARGET"] != "sqlite":
+            store = KingdeeStore(
+                ":external:",
+                engine=storage["JEV_STORAGE_TARGET"],
+                external_config=storage,
+            )
+            settings = store.workflow_settings()
+            workflow = (
+                KingdeeWorkflow(**settings)
+                if settings is not None
+                else KingdeeWorkflow.from_environment()
+            )
+            return cls(store, workflow=workflow)
         path = os.getenv("JEV_KINGDEE_DB_FILE", "").strip() or _default_db_path()
         store = KingdeeStore(path)
         settings = store.workflow_settings()
@@ -509,6 +524,11 @@ class KingdeeService:
         item = self.store.get(outbox_id)
         if item is None:
             raise KingdeeRequestError("目标系统投递任务不存在。")
+        if str(item.get("dedupe_key", "")).startswith("retired:"):
+            raise KingdeeRequestError(
+                "本命令已解除重投限制并退役，不能再次执行旧命令；请从任务入口发起新请求。",
+                code="command_retired",
+            )
         policy = self.store.setting("integration-write-policy") or {}
         if policy.get("task_bound_only") and not item.get(
             "source_system", ""
@@ -752,7 +772,6 @@ class KingdeeService:
         mappings and workflow are loaded from the saved configuration and target profile.
         """
         from jev_workspace.core.integrations.preview import validate_target
-        from jev_workspace.core.kingdee.mapping import fingerprint
 
         automatic_key = idempotency_key is None
         if request_id is None:
@@ -1054,8 +1073,9 @@ class KingdeeService:
                     if target_state is not False:
                         if target_state is None:
                             raise KingdeeRequestError(
-                                "原投递命令的目标状态无法确认，请查询原命令并核对金蝶，禁止重投。",
+                                "原投递目标尚未确认；请在集成执行中核查或解除本条重投限制。",
                                 code="unknown_manual_review",
+                                details=self._command_review_details(existing),
                             )
                         if record_id is not None:
                             existing = (
@@ -1109,14 +1129,16 @@ class KingdeeService:
                     target_state = self._probe_existing_target(config, existing)
                     if target_state is None:
                         raise KingdeeRequestError(
-                            "原投递命令的目标状态无法确认，请查询原命令并核对金蝶，禁止重投。",
+                            "原投递目标尚未确认；请在集成执行中核查或解除本条重投限制。",
                             code="unknown_manual_review",
+                            details=self._command_review_details(existing),
                         )
                     if target_state is True:
                         if claim["payload_hash"] != payload_hash:
                             raise KingdeeRequestError(
                                 "目标系统仍存在原单据；报文变化必须人工核对，禁止自动新建。",
                                 code="blocked_existing_document",
+                                details=self._command_review_details(existing),
                             )
                         if record_id is not None:
                             existing = (
@@ -1131,7 +1153,9 @@ class KingdeeService:
                         )
                         self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
                         return command_status(existing)
-                    self.store.release_bound_trigger_claim(identity, claim["outbox_id"])
+                    self._release_reconciled_command(
+                        config, identity, idempotency_key, existing["outbox_id"]
+                    )
                     created, claim = self.store.claim_trigger(identity, payload_hash)
                     identity_claim_created = created
                     if not created:
@@ -1139,7 +1163,6 @@ class KingdeeService:
                             "来源身份刚完成并发变化，请重新查询后重试。",
                             code="unknown_manual_review",
                         )
-                    self.store.retire_reconciled_dedupe(existing["outbox_id"])
                 try:
                     self.targets.ensure_new_record(config, data, form_id)
                     if result.get("unit_snapshot_digest"):
@@ -1222,6 +1245,17 @@ class KingdeeService:
             "account_id": str(getattr(config, "target_account", "")),
         }
 
+    @staticmethod
+    def _command_review_details(existing: dict) -> dict:
+        task_id = str(existing.get("source_system", "")).removeprefix("nx-task:")
+        command_id = existing["outbox_id"]
+        return {
+            "task_id": task_id, "command_id": command_id,
+            "source_record_id": existing.get("source_record_id") or existing.get("source_document_id"),
+            "recovery_path": f"/v1/integration/execution/tasks/{task_id}/commands/{command_id}/review",
+            "action": "集成执行 → 任务状态 → 查看记录 → 核查 / 解除；解除不自动重投。",
+        }
+
     def _probe_existing_target(self, config, existing: dict[str, Any]) -> bool | None:
         """Ask the original target account whether a historical command still exists.
 
@@ -1229,6 +1263,10 @@ class KingdeeService:
         and ``None`` means the target state could not be proven. Local outbox
         history alone is never treated as proof that a target still exists.
         """
+        from jev_workspace.core.integrations.command_recovery import TERMINAL_STATUSES
+
+        if existing.get("status") not in TERMINAL_STATUSES:
+            return None
         fid = str(existing.get("kingdee_fid") or "").strip()
         if not fid:
             return None
@@ -1254,12 +1292,14 @@ class KingdeeService:
         self, config, identity: str, idempotency_key: str, outbox_id: str
     ) -> None:
         """Remove local dedupe pointers only after live target absence is proven."""
-        self.store.retire_reconciled_dedupe(outbox_id)
-        self.store.release_bound_trigger_claim(identity, outbox_id)
-        self.store.release_bound_trigger_claim(
-            "request:" + fingerprint(idempotency_key), outbox_id
+        from jev_workspace.core.integrations.command_recovery import (
+            release_automatically,
         )
-        self.store.delete_trigger_key(idempotency_key, outbox_id)
+
+        item = self.store.get(outbox_id)
+        if item is None:
+            raise KingdeeRequestError("原命令不存在，请重新核查。", code="unknown_manual_review")
+        release_automatically(self, item)
 
     def _assert_trigger_version(self, task_id: str, version: int) -> None:
         current = self.configurations.get(task_id)

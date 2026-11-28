@@ -5,7 +5,7 @@ import {executionSourceSummary, executionTargetSummary} from '../src/execution-s
 
 test('集成服务和集成执行同时可见且保留原配置入口', async () => {
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
-  const definitions = main.slice(main.indexOf('const modules ='), main.indexOf('const moduleAliases'));
+  const definitions = await readFile(new URL('../src/navigation.js', import.meta.url), 'utf8');
   assert.match(definitions, /title: '集成服务'/);
   assert.match(definitions, /title: '集成执行'/);
   assert.doesNotMatch(definitions, /hidden: true/);

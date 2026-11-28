@@ -65,6 +65,23 @@ class AttendanceService:
 
     @classmethod
     def from_environment(cls) -> AttendanceService:
+        from jev_workspace.db_drivers import runtime_storage_config
+
+        storage = runtime_storage_config()
+        if storage["JEV_STORAGE_TARGET"] != "sqlite":
+            store = AttendanceStore(
+                ":external:",
+                engine=storage["JEV_STORAGE_TARGET"],
+                external_config=storage,
+            )
+            service = cls(
+                store,
+                source=DingTalkBasicClient.from_environment(),
+                nx_sink=NxAttendanceClient.from_environment(),
+                max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),
+            )
+            service.start_scheduler_from_environment()
+            return service
         configured_path = os.getenv("JEV_ATTENDANCE_DB_FILE", "").strip()
         if configured_path:
             store_path: str | Path = configured_path
@@ -75,7 +92,7 @@ class AttendanceService:
             base = Path(os.getenv("LOCALAPPDATA", Path.home() / ".local/share"))
             store_path = base / "jev-workspace" / "attendance.sqlite3"
         service = cls(
-            AttendanceStore(store_path),
+            AttendanceStore(store_path, job_path=os.getenv("JEV_ATTENDANCE_JOBS_DB_FILE") or None),
             source=DingTalkBasicClient.from_environment(),
             nx_sink=NxAttendanceClient.from_environment(),
             max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),

@@ -1,0 +1,45 @@
+{
+  "release": "release-20261128-080936",
+  "manifest_files": 732,
+  "manifest_failures": [],
+  "databases": {
+    "sqlite.db": {
+      "integrity": "ok",
+      "table_count": 15,
+      "row_counts": {
+        "_jev_sequence_counters": 4,
+        "_jev_storage_layout": 1,
+        "attendance_sync_jobs": 0,
+        "gateway_logs": 10,
+        "gateway_objects": 4,
+        "integration_preparations": 0,
+        "integration_preview_leases": 0,
+        "integration_readonly_tasks": 0,
+        "integration_runs": 51,
+        "integration_test_evidence": 0,
+        "integration_trigger_claims": 6,
+        "integration_trigger_keys": 3,
+        "kingdee_outbox": 3,
+        "kingdee_settings": 23,
+        "sqlite_sequence": 1
+      },
+      "table_sets_equal": true,
+      "row_mismatch_tables": []
+    },
+    "cache.db": {
+      "integrity": "ok",
+      "table_count": 3,
+      "row_counts": {
+        "attendance_people": 0,
+        "attendance_records": 0,
+        "sqlite_sequence": 0
+      },
+      "table_sets_equal": true,
+      "row_mismatch_tables": []
+    }
+  },
+  "inherited_api_key_equal": true,
+  "source_hash": "b99ba2820d44e475707be2f6e67553a523e4e31f62fbff12c4de0e0bae24fc42",
+  "manifest_sha256": "a3f5959f57ac30cee262cc23b51e2752393c571ee344da4b669d1d0d3128c355",
+  "passed": true
+}

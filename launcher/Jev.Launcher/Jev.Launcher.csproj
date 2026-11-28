@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ApplicationIcon>Assets\jev.ico</ApplicationIcon>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Jev.Launcher</AssemblyName><RootNamespace>Jev.Launcher</RootNamespace>
+    <Version>0.1.0</Version><SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup><Resource Include="Assets\jev.ico" /></ItemGroup>
+  <!-- The root executable hosts this application directly; it does not launch a second GUI process.
+       Keep the runtime separate so identical dependencies remain shareable between releases. -->
+  <Target Name="PublishRootLauncher" AfterTargets="Publish"
+          DependsOnTargets="_GetAppHostPaths;_GetAppHostCreationConfiguration"
+          Condition="'$(JevRootLauncherPath)' != ''">
+    <Error Condition="'$(SelfContained)' != 'true'" Text="The installed root launcher requires the bundled runtime." />
+    <Error Condition="Exists('$(JevRootLauncherPath)')" Text="Refusing to overwrite an existing root launcher." />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(JevRootLauncherPath)"
+                   AppBinaryName="GUI/$(AssemblyName).dll"
+                   IntermediateAssembly="$(PublishDir)$(AssemblyName).dll"
+                   WindowsGraphicalUserInterface="true"
+                   Retries="$(CopyRetryCount)" RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)" />
+    <Delete Files="$(PublishDir)$(AssemblyName).exe" />
+  </Target>
+</Project>

@@ -1,6 +1,7 @@
 """Bounded SQL Server reads. No user-provided SQL or source writes are accepted."""
 
 from __future__ import annotations
+from jev_workspace.db_drivers import mssql_connect
 
 import base64
 import ctypes
@@ -117,7 +118,7 @@ class SqlServerReader:
         password = protect_secret(source.get("password_encrypted", ""), decrypt=True)
         connection = None
         try:
-            connection = pymssql.connect(
+            connection = mssql_connect(
                 server=source["server"], port=int(source["port"]),
                 user=source["username"], password=password, database=source["database"],
                 login_timeout=5, timeout=10, charset="UTF-8", as_dict=True,

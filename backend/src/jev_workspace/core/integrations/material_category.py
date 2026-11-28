@@ -5,7 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from jev_workspace.core.integrations.configuration import IntegrationConfig
+from jev_workspace.core.integrations.configuration import (
+    IntegrationConfig,
+    require_legacy_migration,
+)
 
 MATERIAL_TASK_ID = "yp-review-20261031-material"
 MATERIAL_TASK_SETTING = "integration-config:" + MATERIAL_TASK_ID
@@ -37,6 +40,7 @@ def _upsert_mapping(mappings: list[dict], value: dict) -> None:
 
 def upgrade_material_category_task_config(value: dict[str, Any]) -> dict[str, Any]:
     """Replace the missing WMM.mCategory field with a controlled task variable."""
+    require_legacy_migration(value)
     original = deepcopy(value)
     candidate = deepcopy(value)
     if candidate.get("id") != MATERIAL_TASK_ID or candidate.get("target_type") != "material":

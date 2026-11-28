@@ -1,0 +1,54 @@
+{
+  "release": "release-20261128-123356",
+  "isolatedPort": 18893,
+  "webChecks": [
+    {
+      "check": "打包程序命令核查返回执行记录",
+      "passed": true
+    },
+    {
+      "check": "打包程序执行记录返回原任务列表",
+      "passed": true
+    },
+    {
+      "check": "打包程序网关编辑返回并保留搜索",
+      "passed": true
+    },
+    {
+      "check": "打包程序失效任务地址错误页可返回",
+      "passed": true
+    }
+  ],
+  "guiChecks": [
+    {
+      "check": "系统参数进入数据管理前提示未保存",
+      "passed": true
+    },
+    {
+      "check": "取消离开仍在系统参数且输入保留",
+      "passed": true
+    },
+    {
+      "check": "返回服务再进参数页保留未保存输入",
+      "passed": true
+    },
+    {
+      "check": "重新读取提示确认且放弃后恢复原值",
+      "passed": true
+    },
+    {
+      "check": "数据管理返回服务前提示未保存连接",
+      "passed": true
+    },
+    {
+      "check": "确认放弃数据页测试选择后可返回服务",
+      "passed": true
+    },
+    {
+      "check": "仅退出控制台不会停止隔离服务",
+      "passed": true
+    }
+  ],
+  "realBusinessWrites": false,
+  "settingsSaved": false
+}

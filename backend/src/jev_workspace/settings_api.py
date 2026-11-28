@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,7 +22,7 @@ _config_lock = threading.RLock()
 SPECS = {
     "JEV_HOST": {"label": "监听地址", "kind": "host", "default": "0.0.0.0"},
     "JEV_PORT": {"label": "服务端口", "kind": "integer", "default": "8766", "minimum": 1, "maximum": 65535},
-    "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "true"},
+    "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "false"},
     "JEV_ADMIN_SESSION_SECONDS": {"label": "管理登录有效期（秒）", "kind": "integer", "default": "28800", "minimum": 300, "maximum": 86400},
     "JEV_TOKEN_TTL_SECONDS": {"label": "NX短期凭据有效期（秒）", "kind": "integer", "default": "600", "minimum": 60, "maximum": 3600},
     "JEV_OCR_WARMUP": {"label": "启动时预热识别模型", "kind": "boolean", "default": "false"},
@@ -36,10 +37,73 @@ SPECS = {
 }
 
 
+GROUPS = [
+    {"key": "system", "label": "系统参数"}, {"key": "ocr", "label": "OCR 参数"},
+    {"key": "attendance", "label": "考勤参数"}, {"key": "service", "label": "接口参数"},
+    {"key": "gateway", "label": "网关参数"},
+]
+SPECS.update({
+    "JEV_GATEWAY_ENABLED": {"label": "启用网关服务", "kind": "boolean", "default": "false"},
+    "JEV_GATEWAY_ALLOW_WRITES": {"label": "允许网关受控写入", "kind": "boolean", "default": "false"},
+})
+for _key, _spec in SPECS.items():
+    _spec["group"] = ("gateway" if _key.startswith("JEV_GATEWAY_") else
+                      "attendance" if _key.startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_")) else
+                      "ocr" if _key == "JEV_OCR_WARMUP" else "service" if _key == "JEV_API_KEY" else "system")
+
+
+# Local installation administration only; never added to the HTTP allowlist.
+DESKTOP_GROUPS = GROUPS + [{"key": "security", "label": "登录与部署"},
+                         {"key": "data", "label": "数据管理参数"}]
+DESKTOP_SPECS = {
+    "JEV_ADMIN_PASSWORD": {"label": "管理员密码", "kind": "secret", "default": "", "group": "security"},
+    "JEV_DEPLOYMENT_PROFILE": {"label": "部署模式", "kind": "choice", "default": "production", "options": {"production": "生产", "development": "开发（仅本机）"}, "group": "security"},
+    "JEV_DEV_AUTO_LOGIN": {"label": "开发免登录", "kind": "boolean", "default": "false", "group": "security"},
+    "JEV_STORAGE_TARGET": {"label": "运行数据库目标（迁移后切换）", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite", "mssql": "SQL Server", "mysql": "MySQL"}, "group": "data"},
+    "JEV_STORAGE_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "data"},
+    "JEV_STORAGE_PORT": {"label": "数据库端口（0使用驱动默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "data"},
+    "JEV_STORAGE_DATABASE": {"label": "数据库名称", "kind": "text", "default": "", "group": "data"},
+    "JEV_STORAGE_USERNAME": {"label": "数据库账号", "kind": "text", "default": "", "group": "data"},
+    "JEV_STORAGE_PASSWORD": {"label": "数据库密码", "kind": "secret", "default": "", "group": "data"},
+    "JEV_STORAGE_TLS_CA": {"label": "MySQL TLS CA证书", "kind": "text", "default": "", "group": "data"},
+    "JEV_STORAGE_BACKUP_TOOL": {"label": "MySQL备份工具（mysqldump.exe）", "kind": "text", "default": "", "group": "data"},
+    "JEV_BACKUP_ENABLED": {"label": "自动备份（服务运行时）", "kind": "boolean", "default": "false", "group": "data"},
+    "JEV_BACKUP_INTERVAL_HOURS": {"label": "自动备份间隔（小时）", "kind": "integer", "default": "24", "minimum": 1, "maximum": 8760, "group": "data"},
+    "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含采集记录", "kind": "boolean", "default": "true", "group": "data"},
+}
+REVEAL_KEYS = {"JEV_ADMIN_PASSWORD", "JEV_API_KEY", "JEV_STORAGE_PASSWORD"}
+
+
+def reveal_secret(path, key, expected_revision):
+    if key not in REVEAL_KEYS:
+        raise HTTPException(422, "不允许查看此字段。")
+    raw, saved = read_config(path)
+    if hashlib.sha256(raw).hexdigest() != expected_revision:
+        raise HTTPException(409, "配置已变化，请重新读取。")
+    # Hash-only legacy passwords are never represented as recoverable plaintext.
+    return {"key": key, "value": saved.get(key, ""), "available": bool(saved.get(key))}
+
+
+@contextmanager
+def configuration_lock(path):
+    # Coordinate HTTP and short-lived desktop controller processes using the same file lock.
+    from .runtime import DeploymentGuard
+    name = "JevWorkspace.Settings." + hashlib.sha256(str(path.resolve()).casefold().encode()).hexdigest()[:20]
+    guard = DeploymentGuard(name=name, lock_path=path.parent / ".jev-settings.lock")
+    guard.name = name
+    with _config_lock:
+        if not guard.acquire():
+            raise HTTPException(409, "配置正在保存，请稍后重试。")
+        try:
+            yield
+        finally:
+            guard.release()
+
+
 class SettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
-    values: dict[str, str] = Field(max_length=30)
+    values: dict[str, str] = Field(max_length=60)
 
 
 def read_config(path: Path):
@@ -56,20 +120,31 @@ def read_config(path: Path):
     return raw, values
 
 
-def settings_view(request: Request):
-    raw, saved = read_config(request.app.state.settings.config_file)
+def configuration_view(path: Path, effective=None, active_token_ttl_seconds=None, *, desktop=False):
+    raw, saved = read_config(path)
     items = []
-    for key, spec in SPECS.items():
-        current = os.getenv(key, spec["default"])
-        value = saved.get(key, current)
+    for key, spec in (SPECS | DESKTOP_SPECS if desktop else SPECS).items():
+        current = (effective or {}).get(key)
+        value = saved.get(key, spec["default"])
         secret = spec["kind"] == "secret"
         item = {"key": key, **spec, "secret": secret, "configured": bool(value), "restart_required": True}
         if not secret:
             item.update(value=value, effective_value=current)
         items.append(item)
-    return {"revision": hashlib.sha256(raw).hexdigest(), "items": items,
-            "active_token_ttl_seconds": request.app.state.access_tokens._ttl_seconds,
+    return {"revision": hashlib.sha256(raw).hexdigest(), "items": items, "groups": DESKTOP_GROUPS if desktop else GROUPS,
+            "config_file": str(path), "active_token_ttl_seconds": active_token_ttl_seconds,
             "save_effect": "restart_required"}
+
+
+def settings_view(request: Request):
+    settings = request.app.state.settings
+    effective = {key: os.getenv(key, spec["default"]) for key, spec in SPECS.items()}
+    for key, attr in {"JEV_HOST":"host", "JEV_PORT":"port", "JEV_COOKIE_SECURE":"secure_cookie",
+                      "JEV_ADMIN_SESSION_SECONDS":"session_seconds", "JEV_OCR_WARMUP":"warmup_ocr",
+                      "JEV_GATEWAY_ENABLED":"gateway_enabled", "JEV_GATEWAY_ALLOW_WRITES":"gateway_allow_writes"}.items():
+        effective[key] = str(getattr(settings, attr)).lower()
+    effective["JEV_TOKEN_TTL_SECONDS"] = str(request.app.state.access_tokens._ttl_seconds)
+    return configuration_view(settings.config_file, effective, request.app.state.access_tokens._ttl_seconds)
 
 
 @router.get("/v1/workspace/settings")
@@ -80,9 +155,22 @@ def get_settings(request: Request):
 
 @router.put("/v1/workspace/settings")
 def update_settings(request: Request, payload: SettingsUpdate):
+    result = save_configuration(request.app.state.settings.config_file, payload)
+    return {**settings_view(request), **{k: result[k] for k in ("restart_required", "updated_keys", "message")}}
+
+def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
+    """Validate a configuration edit without writing it.
+
+    Desktop connection tests use this preview so the GUI can test the values
+    currently on screen while keeping jev.env as the single source of truth.
+    Blank secret fields retain the saved value, matching the save contract.
+    """
+    raw, existing = read_config(path)
+    if hashlib.sha256(raw).hexdigest() != payload.expected_revision:
+        raise HTTPException(409, "配置文件已改变，请重新读取后保存。")
     updates = {}
     for key, value in payload.values.items():
-        spec = SPECS.get(key)
+        spec = (SPECS | DESKTOP_SPECS if desktop else SPECS).get(key)
         if spec is None:
             raise HTTPException(422, "存在不允许通过管理面修改的配置项。")
         if len(value) > 1024 or any(c in value for c in "\r\n\x00"):
@@ -91,6 +179,10 @@ def update_settings(request: Request, payload: SettingsUpdate):
             continue  # Blank preserves existing; no accidental credential erasure.
         if spec["kind"] == "boolean" and value not in {"true", "false"}:
             raise HTTPException(422, spec["label"] + "必须为true或false。")
+        if spec["kind"] == "choice" and value not in spec["options"]:
+            raise HTTPException(422, spec["label"] + "选项无效。")
+        if key == "JEV_ADMIN_PASSWORD" and not 12 <= len(value) <= 256:
+            raise HTTPException(422, "管理员密码必须为12～256字符。")
         if spec["kind"] == "integer":
             if not value.isascii() or not value.isdecimal() or not spec["minimum"] <= int(value) <= spec["maximum"]:
                 raise HTTPException(422, spec["label"] + "超出允许范围。")
@@ -104,11 +196,17 @@ def update_settings(request: Request, payload: SettingsUpdate):
         if key == "JEV_API_KEY" and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", value):
             raise HTTPException(422, "长期接口密钥必须为32～256位字母数字、短横线或下划线。")
         updates[key] = value
-    path = request.app.state.settings.config_file
-    with _config_lock:
-        raw, _ = read_config(path)
-        if hashlib.sha256(raw).hexdigest() != payload.expected_revision:
-            raise HTTPException(409, "配置文件已改变，请重新读取后保存。")
+    proposed = existing | updates
+    if proposed.get("JEV_DEPLOYMENT_PROFILE", "production") == "development" and proposed.get("JEV_HOST", "0.0.0.0") not in {"127.0.0.1", "localhost", "::1"}:
+        raise HTTPException(422, "开发环境只能监听本机回环地址。")
+    if proposed.get("JEV_DEV_AUTO_LOGIN", "false").lower() == "true" and proposed.get("JEV_DEPLOYMENT_PROFILE", "production") != "development":
+        raise HTTPException(422, "开发免登录只能在开发模式启用。")
+    return raw, existing, updates, proposed
+
+
+def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
+    with configuration_lock(path):
+        raw, existing, updates, _ = validate_configuration(path, payload, desktop=desktop)
         output, remaining = [], dict(updates)
         for line in raw.decode("utf-8-sig").splitlines():
             key = line.split("=", 1)[0].strip() if "=" in line and not line.strip().startswith("#") else None
@@ -136,5 +234,5 @@ def update_settings(request: Request, payload: SettingsUpdate):
         finally:
             if temporary:
                 temporary.unlink(missing_ok=True)
-        return {**settings_view(request), "restart_required": bool(updates),
-                "updated_keys": list(updates), "message": "已保存配置文件；需由维护人员重启唯一服务后生效。"}
+        return {**configuration_view(path, desktop=desktop), "restart_required": bool(updates),
+                "updated_keys": list(updates), "message": "已保存，重启服务后生效。"}

@@ -1,9 +1,9 @@
 """Scoped management repair; default dry-run; never writes Kingdee or source data."""
+import argparse
+import json
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-import argparse
-import json
 
 import httpx
 
@@ -159,6 +159,44 @@ def main():
         apply_change(request, original, desired, before_all)
 
 
+
+def verify_applied_configuration(original, desired, actual):
+    """Verify business configuration and the server's normal audit invalidation.
+
+    Saving changed mappings intentionally invalidates prior confirmation evidence.
+    Compare against that same normalization, not stale client-side audit flags;
+    never write again merely because a completed save was normalized by the API.
+    """
+    from jev_workspace.configuration_review import preserve_confirmation_audit
+    from jev_workspace.core.integrations.configuration import IntegrationConfig
+
+    expected = preserve_confirmation_audit(
+        original, IntegrationConfig.from_dict(desired).to_dict())
+    expected["enabled"] = bool(desired.get("enabled"))
+    expected["status"] = (original.get("status", "saved") if "revision" in actual
+                          else "enabled" if expected["enabled"] else "saved")
+    if "revision" in actual and (actual.get("published_version") != actual.get("version")
+                                or actual.get("has_unpublished_changes")):
+        raise RuntimeError("Read-back is not the published configuration; inspect snapshots.")
+    version = actual.get("version")
+    if type(version) is not int or version <= original["version"]:
+        raise RuntimeError("Read-back version did not advance; inspect snapshots.")
+    expected["version"] = version
+
+    def canonical(value):
+        result = deepcopy(value)
+        options = result.get("target_options", {})
+        # The API derives this list from a set. Its ordering is not semantic.
+        if "pending_confirmations" in options:
+            options["pending_confirmations"] = sorted(
+                options["pending_confirmations"],
+                key=lambda item: json.dumps(item, ensure_ascii=False, sort_keys=True))
+        return result
+
+    if canonical(IntegrationConfig.from_dict(actual).to_dict()) != canonical(expected):
+        raise RuntimeError("Read-back differs from normalized configuration; inspect snapshots.")
+
+
 def apply_change(request, original, desired, before_all):
     directory = (Path(__file__).resolve().parents[1] / "backend" / "artifacts"
                  / ("material-group-fields-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
@@ -171,17 +209,20 @@ def apply_change(request, original, desired, before_all):
     snapshot("before.json", original)
     snapshot("all-tasks-before.json", before_all)
     print("Recovery snapshot: " + str(directory), flush=True)
+    if original.get("has_unpublished_changes"):
+        raise RuntimeError("Task has an unpublished draft; review it before applying this repair.")
     # Never retry an uncertain write. Read the task before recovery.
     saved = request("PUT", TASK_PATH, json=desired)
-    if desired["enabled"]:
+    if "revision" in saved:
+        snapshot("draft-saved.json", saved)
+        request("POST", TASK_PATH + "/publish", json={
+            "expected_version": saved["version"], "expected_revision": saved["revision"]})
+    elif desired["enabled"]:
         request("POST", TASK_PATH + "/status", json={
             "status": "enabled", "expected_version": saved["version"]})
     actual = request("GET", TASK_PATH)
     snapshot("after.json", actual)
-    expected = deepcopy(desired)
-    expected["version"] = actual["version"]
-    if actual != expected:
-        raise RuntimeError("Read-back differs from requested configuration; inspect snapshots.")
+    verify_applied_configuration(original, desired, actual)
     after_all = request("GET", "/v1/integration/tasks")["items"]
     snapshot("all-tasks-after.json", after_all)
     untouched = {t["id"]: t for t in before_all if t["id"] != TASK_ID}

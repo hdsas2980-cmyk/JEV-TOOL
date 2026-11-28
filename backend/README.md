@@ -28,9 +28,9 @@
 
 ## 发布包交互式服务管理（Windows）
 
-在发布包根目录双击 `JEV-Service.cmd`，选择启动、停止、重启、查看状态、打开网页、编辑env或打开日志目录。另有 `启动服务.cmd`、`停止服务.cmd`、`重启服务.cmd`、`查看状态.cmd` 四个直接入口。脚本只依赖Windows自带PowerShell和包内EXE，不需要现场安装Python；会按配置端口发现其他发布目录中的JEV实例。
+在发布包根目录双击 `Jev.Launcher.exe`。它是唯一面向用户的启动入口，直接加载 `GUI\Jev.Launcher.dll`，提供启动、停止、重启、状态、工作台、系统设置、数据管理、日志和托盘能力。`Runtime\jev-runtime.exe` 是由主程序无黑框调用的内部Python服务组件，不是用户入口。新包不发布VBS或用户服务CMD/PowerShell入口；仅保留管理员ACL工具 `Set-JevProductionAcl.ps1`。
 
-- 服务后台启动，不弹出第二个服务窗口；重复点启动只返回现有实例状态。关闭管理菜单不会停止后台服务。
+- 服务后台启动，不弹出第二个服务窗口；重复打开根启动器只恢复已有控制台窗口，不创建第二个GUI或重复启动服务。关闭控制台不会默认停止后台服务。
 - 启动先检查部署锁和端口；端口被其他程序占用时拒绝启动，不更换端口、不杀占用程序。
 - 使用部署目录、PID、进程创建时间、实际EXE路径共同核验实例，防止PID过期/复用造成误操作。状态文件 `.jev-service.json` 只含本机进程信息，不含口令、API密钥或令牌。
 - 停止优先通过同一Windows账户可访问的本机命名事件请求Uvicorn正常退出，等待已接受请求/采集和SQLite连接关闭；跨发布目录也可按端口发现并控制已核验的JEV实例。不提供远程HTTP关机接口，不按进程名批量结束。菜单中的强制结束必须明确确认PID，并再次核验创建时间和EXE路径。
@@ -41,13 +41,13 @@
 
 生产目录落位后，管理员必须运行 `Set-JevProductionAcl.ps1 -Root <发布目录> -ServiceAccount <实际服务账号>`。脚本会停止继承上级目录的宽泛写权限，并仅保留 Administrators、SYSTEM 和指定服务账号的写权限；`-AuditOnly` 可复核 EXE、env 和两个 SQLite 文件。脚本不会自动猜测服务账号，也不会对缺少发布标识文件或磁盘根目录执行修改。
 
-命令行自动化可直接调用：`jev-workspace.exe --control start|stop|restart|status`，加 `--control-json` 返回不含秘密的结构化状态。PowerShell脚本也支持 `-Action start|stop|restart|status`，不进入交互菜单。
+维护自动化如确需绕过桌面主程序，可调用内部组件：`Runtime\jev-runtime.exe --control start|stop|restart|status`，加 `--control-json` 返回不含秘密的结构化状态。该路径仅用于维护、测试和未来无桌面部署，不作为Windows用户启动入口。
 
-## 为什么保留 `_internal`
+## 为什么保留 `Runtime\_internal`
 
-当前发布物是包含Python运行时的目录式EXE包，不是依赖外部Python的纯静态网页。`_internal` 存放Python动态库、SQLite/MSSQL驱动、OCR模型与ONNX运行库、OpenCV/NumPy图像计算等依赖；Web界面替代旧Tk界面，并不会移除后端OCR、数据库和图像处理能力，因此不能删除该目录。
+当前发布物是包含Python运行时的目录式EXE包，不是依赖外部Python的纯静态网页。`Runtime\_internal` 存放Python动态库、SQLite/MSSQL驱动、OCR模型与ONNX运行库、OpenCV/NumPy图像计算等依赖；`GUI` 存放.NET桌面运行时和主程序托管程序集。两者都属于运行依赖，不能删除或单独移动。独立依赖目录允许版本仓对未变化文件做硬链接去重，避免单文件打包在每个候选中重复占用空间。
 
-打包显式排除Tkinter、CustomTkinter、PyQt/PySide及旧桌面入口，并检查实际归档和文件；审计结果写入包内 `RUNTIME-CONTENTS.json`。配置、业务数据库和前端入口不放在 `_internal`：`jev.env`、`sqlite.db`、`attendance.sqlite3`、`frontend` 均与EXE同级；本机管理状态/日志单独保存在同级隐藏文件/目录。目录名 `_internal` 表示运行依赖隔离，不表示GUI残留。
+打包显式排除Tkinter、CustomTkinter、PyQt/PySide及旧桌面入口，并检查实际归档和文件；审计结果写入包内 `RUNTIME-CONTENTS.json`。配置、业务数据库和前端入口不放在 `Runtime\_internal`：`jev.env`、`sqlite.db`、`cache.db`、`frontend` 均位于安装根目录；本机管理状态/日志也保存在安装根目录的隐藏文件/目录。目录名 `_internal` 表示运行依赖隔离，不表示GUI残留。
 
 ## 导入既有真实任务（必须显式选择，禁止覆盖）
 
@@ -237,7 +237,7 @@ PUT `/v1/workspace/settings` body为 `{expected_revision:'上次GET的revision',
 
 ## 生成可运行的Windows联调候选包
 
-运行 `backend/build-windows.ps1`，使用当前已有打包依赖，不安装新依赖。默认复制 `jev.env.production.example`；只有明确传入 `-DevAutoLogin` 才会生成回环免登录的开发候选。构建前回归；独立headless EXE入口检查；复制正式前端与明确选择的既有任务快照，运行时位于_internal，sqlite.db和jev.env与EXE同级。构建目录按时间戳新建，禁止覆盖既有包。根目录生成版本资源、CycloneDX SBOM、精确运行依赖锁、全文件SHA-256清单和签名状态。正式签名使用 `-CodeSigningThumbprint`、`-TimestampUrl` 和 `-RequireSignature`；门禁会在构建前校验证书和时间戳参数，并对 EXE、服务控制脚本和 ACL 脚本逐一签名、复核签名者及时间戳。**包内DELIVERY-STATE.json标识为联调候选，不等于GUI齐平或生产验收**。不随包携带任何真实连接密码/NX密钥/初始管理密码；由现场补齐。打包不会启动第二个常驻服务。
+运行 `backend/build-windows.ps1`，使用当前已有打包依赖，不安装新依赖。默认复制 `jev.env.production.example`；只有明确传入 `-DevAutoLogin` 才会生成回环免登录的开发候选。构建前回归；内部headless运行时入口检查；复制正式前端与明确选择的既有任务快照，运行时位于 `Runtime`，`sqlite.db`、`cache.db` 和 `jev.env` 位于安装根目录。构建目录按时间戳新建，禁止覆盖既有包。根目录生成版本资源、CycloneDX SBOM、精确运行依赖锁、全文件SHA-256清单和签名状态。正式签名使用 `-CodeSigningThumbprint`、`-TimestampUrl` 和 `-RequireSignature`；门禁会在构建前校验证书和时间戳参数，并对内部运行时、根主程序和ACL工具逐一签名、复核签名者及时间戳。**包内DELIVERY-STATE.json标识为联调候选，不等于GUI齐平或生产验收**。不随包携带管理员密码；其他继承配置应由受控升级流程核验。打包不会启动第二个常驻服务。
 
 
 ## NX 继承服务测试说明

@@ -55,8 +55,8 @@ test('删除客户端使用DELETE和当前配置版本，不调用目标业务�
   const previous=globalThis.fetch;let sent;
   globalThis.fetch=async(url,options)=>{sent={url,options};return new Response(JSON.stringify({deleted:true}),{status:200});};
   try{
-    assert.equal((await api.integration.deleteTask('task-test',8)).deleted,true);
-    assert.equal(sent.url,'/v1/integration/tasks/task-test?expected_version=8');
+    assert.equal((await api.integration.deleteTask('task-test',8,12)).deleted,true);
+    assert.equal(sent.url,'/v1/integration/tasks/task-test?expected_version=8&expected_revision=12');
     assert.equal(sent.options.method,'DELETE');
     assert.equal(sent.options.credentials,'same-origin');
   }finally{globalThis.fetch=previous;}
@@ -68,7 +68,7 @@ function deletionHarness({confirmed=true,error=null}={}){
   const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function selectExecutionTask('));
   const context={state,confirmAction:async options=>{calls.push(['confirm',options]);return confirmed;},
     api:{integration:{deleteTask:async(id,version)=>{calls.push(['delete',id,version]);if(error)throw Error(error);}}},
-    toast:(...args)=>calls.push(['notify',...args]),loadModule:async()=>calls.push(['reload'])};
+    toast:(...args)=>calls.push(['notify',...args]),reloadCurrentPage:()=>async()=>calls.push(['reload']),loadModule:async()=>calls.push(['reload'])};
   runInNewContext(source,context);
   return {calls,state,run:context.handleTaskOperation,button:{disabled:false,dataset:{taskAction:'delete',taskId:'task-test',taskVersion:'8'}}};
 }

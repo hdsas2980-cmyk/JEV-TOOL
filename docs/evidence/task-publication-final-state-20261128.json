@@ -1,0 +1,15 @@
+{
+  "listeners": {
+    "8766": false,
+    "18891": false
+  },
+  "qa_stopped_normally": true,
+  "original_deployment_not_started_or_replaced": true,
+  "release_id": "release-20261128-093001",
+  "cancelled_build_scratch_retained": {
+    "path": "backend/build/release-20261128-092544/SOURCE-INPUT.json",
+    "bytes": 44993,
+    "reason": "recursive cleanup command denied by execution policy; no bypass attempted"
+  },
+  "completed": true
+}

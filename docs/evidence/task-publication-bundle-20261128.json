@@ -1,0 +1,103 @@
+{
+  "bundle": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\release-20261128-093001\\jev-workspace",
+  "source": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\release-20261128-080936\\jev-workspace",
+  "databases": {
+    "sqlite.db": {
+      "integrity": "ok",
+      "all_tables_equal": true,
+      "tables": {
+        "_jev_sequence_counters": 4,
+        "_jev_storage_layout": 1,
+        "attendance_sync_jobs": 0,
+        "gateway_logs": 10,
+        "gateway_objects": 4,
+        "integration_preparations": 0,
+        "integration_preview_leases": 0,
+        "integration_readonly_tasks": 0,
+        "integration_runs": 51,
+        "integration_test_evidence": 0,
+        "integration_trigger_claims": 10,
+        "integration_trigger_keys": 5,
+        "kingdee_outbox": 5,
+        "kingdee_settings": 25
+      }
+    },
+    "cache.db": {
+      "integrity": "ok",
+      "all_tables_equal": true,
+      "tables": {
+        "attendance_people": 0,
+        "attendance_records": 0
+      }
+    }
+  },
+  "tasks": [
+    {
+      "id": "apifox-test-supplier-20261107",
+      "version": 15,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-material",
+      "version": 24,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-material_group",
+      "version": 16,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-other_out_stock",
+      "version": 20,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-production_return",
+      "version": 21,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_in_stock",
+      "version": 20,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_order",
+      "version": 19,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-purchase_return",
+      "version": 19,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-supplier",
+      "version": 19,
+      "enabled": true
+    },
+    {
+      "id": "yp-review-20261031-unit",
+      "version": 10,
+      "enabled": false
+    },
+    {
+      "id": "yp-review-20261031-unit_group",
+      "version": 14,
+      "enabled": true
+    },
+    {
+      "id": "yp-review-20261031-warehouse",
+      "version": 10,
+      "enabled": true
+    }
+  ],
+  "hashes_verified": 732,
+  "source_hash": "284997ac86b89b8fc88209f0a017ea3571429e643446736bde66aec178469587",
+  "release_id": "release-20261128-093001",
+  "task_configuration_preserved": true,
+  "binary_exists": true,
+  "gui_launch_exists": true,
+  "gui_binary_exists": true
+}

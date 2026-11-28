@@ -22,7 +22,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -152,10 +152,17 @@ class ConnectionRequest(StrictModel):
 class StatusRequest(StrictModel):
     status: Literal["enabled", "disabled"]
     expected_version: int = Field(ge=1, strict=True)
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
 
 
 class CopyTaskRequest(StrictModel):
     expected_version: int = Field(ge=1, strict=True)
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+
+
+class PublicationRequest(StrictModel):
+    expected_version: int = Field(ge=1, strict=True)
+    expected_revision: int = Field(ge=1, strict=True)
 
 
 class PreviewRequest(StrictModel):
@@ -245,7 +252,7 @@ def get_config(request: Request, task_id: str):
 
 @router.get("/v1/integration/tasks")
 def tasks(request: Request):
-    items = service(request).configurations.list_available()
+    items = service(request).configurations.list_drafts()
     return {"items": items, "total": len(items)}
 
 
@@ -262,6 +269,7 @@ def execution_tasks(request: Request):
                 "id": item["id"],
                 "name": item.get("name") or item["id"],
                 "version": item.get("version"),
+                "revision": integration.configurations.get_draft(item["id"])["revision"],
                 "enabled": bool(item.get("enabled")),
                 "status": item.get("status"),
                 "source": {
@@ -303,6 +311,45 @@ def execution_records(
         "items": service(request).store.integration_execution_records(task_id, limit),
         "limit": limit,
     }
+
+
+class CommandReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    review_token: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    mode: Literal["verified_absent", "manual"]
+    reason: str = Field(min_length=4, max_length=1000)
+    confirmation_command_id: str = Field(min_length=1, max_length=128)
+    confirmed_absent: bool
+
+
+@router.get("/v1/integration/execution/tasks/{task_id}/commands/{command_id}/review")
+def review_execution_command(request: Request, task_id: str, command_id: str):
+    from jev_workspace.core.integrations.command_recovery import review_command
+    from jev_workspace.core.services.kingdee import KingdeeRequestError
+
+    try:
+        result = review_command(service(request), task_id, command_id)
+    except KingdeeRequestError as error:
+        return JSONResponse(status_code=404 if error.code == "integration_command_not_found" else 409,
+                            headers={"Cache-Control": "no-store"},
+                            content={"error": error.code, "message": str(error), "details": error.details})
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/integration/execution/tasks/{task_id}/commands/{command_id}/release")
+def release_execution_command(request: Request, task_id: str, command_id: str, payload: CommandReleaseRequest):
+    from jev_workspace.core.integrations.command_recovery import release_command
+    from jev_workspace.core.services.kingdee import KingdeeRequestError
+
+    try:
+        result = release_command(service(request), task_id, command_id, **payload.model_dump())
+    except KingdeeRequestError as error:
+        return JSONResponse(status_code=404 if error.code == "integration_command_not_found" else 409,
+                            headers={"Cache-Control": "no-store"},
+                            content={"error": error.code, "message": str(error), "details": error.details})
+    log_activity(request, "integration", "解除单条重投限制", object_id=command_id,
+                 detail="已保留原命令与处理凭据，未自动重投。")
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/v1/integration/execution/tasks/{task_id}/query")
@@ -447,7 +494,7 @@ def validate_config(request: Request, payload: dict):
 
     try:
         task_id = payload.get("id")
-        old = service(request).configurations.get(task_id) if task_id else None
+        old = service(request).configurations.get_draft(task_id) if task_id else None
         reviewed = preserve_confirmation_audit(old, payload)
         review = dependency_review(reviewed)
         if review["issues"]:
@@ -496,6 +543,14 @@ def validate_config(request: Request, payload: dict):
 
 @router.get("/v1/integration/tasks/{task_id}")
 def task(request: Request, task_id: str):
+    value = service(request).configurations.get_draft(task_id)
+    if value is None:
+        raise HTTPException(404, "任务不存在。")
+    return value
+
+
+@router.get("/v1/integration/tasks/{task_id}/published")
+def published_task(request: Request, task_id: str):
     return get_config(request, task_id)
 
 
@@ -505,12 +560,12 @@ def create_task(request: Request, payload: dict):
     config = IntegrationConfig.from_dict(payload)
     if config.enabled or config.status == "enabled":
         raise HTTPException(409, "新任务请先保存并校验，再显式启用。")
-    if service(request).configurations.get(config.id) is not None:
+    if service(request).configurations.get_draft(config.id) is not None:
         raise HTTPException(409, "任务ID已存在，请重新载入或使用新的任务ID。")
     normalized = preserve_confirmation_audit(None, config.to_dict())
     normalized["enabled"] = False
     normalized["status"] = "saved"
-    result = service(request).configurations.save(normalized)
+    result = service(request).configurations.save_draft(normalized, create=True)
     log_activity(request, "integration", "新建任务", "success", object_id=config.id)
     return result
 
@@ -518,33 +573,34 @@ def create_task(request: Request, payload: dict):
 @router.put("/v1/integration/tasks/{task_id}")
 @serialize_dispatch
 def save_task(request: Request, task_id: str, payload: dict):
-    config = IntegrationConfig.from_dict(payload)
+    config = IntegrationConfig.from_dict(dict(payload, enabled=False, status="saved"))
     if config.id != task_id:
         raise HTTPException(422, "地址任务ID与配置ID不一致。")
-    old = service(request).configurations.get(task_id)
-    if old is None and service(request).store.settings(f"integration-deleted-config:{task_id}:"):
-        raise HTTPException(409, "任务已被删除，不能用旧编辑窗口重新保存；如需重建请显式新建任务。")
+    old = service(request).configurations.get_draft(task_id)
+    if old is None:
+        if service(request).store.settings(f"integration-deleted-config:{task_id}:"):
+            raise HTTPException(409, "任务已被删除，不能用旧编辑窗口重新保存；如需重建请显式新建任务。")
+        return create_task(request, payload)
     normalized = preserve_confirmation_audit(old, config.to_dict())
-    if old is None or normalized != old:
-        # Saving changes cannot silently modify an active configuration in place.
-        normalized["enabled"] = False
-        normalized["status"] = "saved"
-    if old is None and (payload.get("enabled") or payload.get("status") == "enabled"):
-        raise HTTPException(409, "新任务请先保存并校验，再显式启用。")
-    result = service(request).configurations.save(normalized)
+    normalized["revision"] = payload.get("revision")
+    try:
+        result = service(request).configurations.save_draft(normalized)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
     log_activity(request, "integration", "保存任务", "success", object_id=task_id)
     return result
 
 
 @router.delete("/v1/integration/tasks/{task_id}")
 @serialize_dispatch
-def delete_task(request: Request, task_id: str, expected_version: int = Query(ge=1)):
+def delete_task(request: Request, task_id: str, expected_version: int = Query(ge=1),
+                expected_revision: int | None = Query(default=None, ge=1)):
     # Shares the configuration gate with Save/Submit so an accepted run finishes first.
-    value = get_config(request, task_id)
+    value = task(request, task_id)
     if value["version"] != expected_version:
         raise HTTPException(409, "配置版本已改变，请刷新后重新确认删除。")
     try:
-        service(request).configurations.delete(task_id, expected_version=expected_version)
+        service(request).configurations.delete(task_id, expected_version=expected_version, expected_revision=expected_revision)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     log_activity(request, "integration", "删除任务", "success", object_id=task_id)
@@ -555,9 +611,13 @@ def delete_task(request: Request, task_id: str, expected_version: int = Query(ge
 @router.post("/v1/integration/tasks/{task_id}/copy")
 @serialize_dispatch
 def copy_task(request: Request, task_id: str, payload: CopyTaskRequest):
-    source = get_config(request, task_id)
+    source = task(request, task_id)
     if source["version"] != payload.expected_version:
         raise HTTPException(409, "原任务版本已改变，请刷新后重新确认复制。")
+    try:
+        service(request).configurations._require_current(task_id, payload.expected_version, payload.expected_revision)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
     copied = deepcopy(source)
     copied.update(id="task-" + secrets.token_hex(16), name=source["name"] + "（副本）",
                   version=1, enabled=False, status="saved")
@@ -565,47 +625,91 @@ def copy_task(request: Request, task_id: str, payload: CopyTaskRequest):
     for key in ("confirmation_records", "confirmation_review_binding", "target_metadata_review"):
         copied.get("target_options", {}).pop(key, None)
     copied = preserve_confirmation_audit(None, copied)
-    result = service(request).configurations.save(copied)
+    result = service(request).configurations.save_draft(copied, create=True)
     log_activity(request, "integration", "复制任务", "success", object_id=result["id"],
                  detail=f"来源任务 {task_id} · 版本 {source['version']}")
+    return result
+
+
+def validate_publication(request: Request, value: dict) -> None:
+    """The same full gate protects publishing and enabling a published task."""
+    config = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved"))
+    review = dependency_review(value)
+    if review["issues"]:
+        raise HTTPException(409, "；".join(item["message"] for item in review["issues"]))
+    validate_target(config)
+    trigger_errors = trigger_configuration_review(value)
+    if trigger_errors:
+        raise HTTPException(409, "；".join(trigger_errors))
+    binding = service(request).targets.binding(config)
+    if binding.get("status") == "unbound":
+        raise HTTPException(409, "目标连接未绑定，不能发布或启用。")
+    source_errors = source_catalog_review(value, service(request).sources)
+    if source_errors:
+        raise HTTPException(409, "；".join(source_errors))
+    remote = refresh_task_target_fields(request, value)
+    errors = target_constraint_errors(value, remote)
+    if errors:
+        raise HTTPException(409, "；".join(errors))
+
+
+@router.post("/v1/integration/tasks/{task_id}/publish")
+@serialize_dispatch
+def publish_task(request: Request, task_id: str, payload: PublicationRequest):
+    value = task(request, task_id)
+    repository = service(request).configurations
+    try:
+        repository._require_current(task_id, payload.expected_version, payload.expected_revision)
+        if value["has_unpublished_changes"]:
+            validate_publication(request, value)
+        result = repository.publish(task_id, **payload.model_dump())
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    if value["has_unpublished_changes"]:
+        log_activity(request, "integration", "发布任务", object_id=task_id,
+                     detail=f"发布版本 v{result['published_version']}")
+    return result
+
+
+@router.post("/v1/integration/tasks/{task_id}/discard-draft")
+@serialize_dispatch
+def discard_task_draft(request: Request, task_id: str, payload: PublicationRequest):
+    task(request, task_id)
+    try:
+        result = service(request).configurations.discard_draft(task_id, **payload.model_dump())
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    log_activity(request, "integration", "放弃草稿修改", object_id=task_id)
     return result
 
 
 @router.post("/v1/integration/tasks/{task_id}/status")
 @serialize_dispatch
 def set_task_status(request: Request, task_id: str, payload: StatusRequest):
-    value = get_config(request, task_id)
-    if value["version"] != payload.expected_version:
-        raise HTTPException(409, "配置版本已改变，请重新载入。")
-    config = IntegrationConfig.from_dict(value)
-    if payload.status == "enabled":
-        review = dependency_review(value)
-        if review["issues"]:
-            raise HTTPException(
-                409, "；".join(item["message"] for item in review["issues"])
-            )
-        validate_target(config)
-        trigger_errors = trigger_configuration_review(value)
-        if trigger_errors:
-            raise HTTPException(409, "；".join(trigger_errors))
-        binding = service(request).targets.binding(config)
-        if binding.get("status") == "unbound":
-            raise HTTPException(409, "目标连接未绑定，不能启用。")
-        source_errors = source_catalog_review(value, service(request).sources)
-        if source_errors:
-            raise HTTPException(409, "；".join(source_errors))
-        remote = refresh_task_target_fields(request, value)
-        errors = target_constraint_errors(value, remote)
-        if errors:
-            raise HTTPException(409, "；".join(errors))
-    value.update(enabled=payload.status == "enabled", status=payload.status)
-    return service(request).configurations.save(value)
+    task(request, task_id)
+    repository = service(request).configurations
+    try:
+        repository._require_current(task_id, payload.expected_version, payload.expected_revision)
+        value = repository.get(task_id)
+        if value is None:
+            raise HTTPException(409, "任务尚未发布，请先发布草稿，再启用任务。")
+        if payload.status == "enabled":
+            validate_publication(request, value)
+        result = repository.set_status(task_id, enabled=payload.status == "enabled",
+            expected_version=payload.expected_version, expected_revision=payload.expected_revision)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    log_activity(request, "integration", "启用任务" if result["enabled"] else "停用任务", object_id=task_id)
+    return result
 
 
 @router.post("/v1/integration/tasks/{task_id}/preview")
 def preview(request: Request, task_id: str, payload: PreviewRequest):
-    config = IntegrationConfig.from_dict(get_config(request, task_id))
-    return service(request).preview_configuration(config, **payload.model_dump())
+    value = task(request, task_id)
+    config = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved"))
+    result = service(request).preview_configuration(config, **payload.model_dump())
+    return dict(result, configuration_scope="draft", draft_revision=value["revision"],
+                published_version=value["published_version"])
 
 
 @router.get("/v1/integration/tasks/{task_id}/inspection")
@@ -788,7 +892,7 @@ def _integration_run_count(store) -> int:
 def _integration_logs(store, limit: int) -> list[dict]:
     with store._lock:
         run_rows = store._connection.execute(
-            "SELECT summary_json FROM integration_runs ORDER BY started_at DESC, rowid DESC LIMIT ?",
+            "SELECT summary_json FROM integration_runs ORDER BY started_at DESC, sequence DESC LIMIT ?",
             (limit,),
         ).fetchall()
         outbox_rows = store._connection.execute(

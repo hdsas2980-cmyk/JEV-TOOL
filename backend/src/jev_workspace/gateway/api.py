@@ -1,0 +1,292 @@
+"""Gateway-only management and execution routes."""
+import ipaddress
+import json
+import logging
+import re
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from urllib.parse import parse_qsl
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import ValidationError
+
+from jev_workspace.security import require_admin
+
+from .host import GatewayHost
+from .models import (
+    AccessPolicyInput,
+    AppInput,
+    EndpointInput,
+    GroupInput,
+    ImportInput,
+    ImportMappingInput,
+    ParseInput,
+    PreviewInput,
+    SourceInput,
+    StateInput,
+    VersionInput,
+)
+from .sql import GatewayError, compile_endpoint_sql
+
+logger = logging.getLogger(__name__)
+
+
+class IsolatedRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        async def isolated(request):
+            response, status, code = None, 503, "gateway_unavailable"
+            started = time.monotonic()
+            audit = None
+            if request.url.path.startswith("/g/"):
+                try:
+                    client_ip = str(ipaddress.ip_address(request.client.host)) if request.client else ""
+                except ValueError:
+                    client_ip = ""  # Test transports / non-IP peers, never trust Forwarded headers.
+                audit = {"endpoint": request.path_params.get("path", "")[:160], "caller": "unverified",
+                         "trace_id": uuid.uuid4().hex, "method": request.method, "client_ip": client_ip, "row_count": 0}
+                request.state.gateway_audit = audit
+            try:
+                if audit is not None:
+                    request.app.state.gateway_host.service().check_client_ip(audit["client_ip"])
+                if len(request.scope.get("query_string", b"")) > 512_000:
+                    raise GatewayError("请求超过网关512KB上限。", 413, "request_limit")
+                if request.method in {"POST", "PUT", "PATCH"}:
+                    chunks, size = [], 0
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > 512_000:
+                            raise GatewayError("请求超过网关 512KB 上限。", 413, "request_limit")
+                        chunks.append(chunk)
+                    request._body = b"".join(chunks)
+                response = await handler(request)
+                status, code = response.status_code, "ok"
+            except GatewayError as error:
+                status, code = error.status, error.code
+                headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
+                response = JSONResponse({"detail": error.message, "code": error.code}, status_code=status, headers=headers)
+            except (ValidationError, RequestValidationError) as error:
+                status, code = 422, "validation_error"
+                response = JSONResponse({"detail": "网关配置字段不正确。", "fields": [".".join(map(str, x["loc"])) for x in error.errors()]}, status_code=422)
+            except HTTPException as error:
+                status, code = error.status_code, "http_error"
+                raise
+            except Exception:  # noqa: BLE001 - isolate every unexpected gateway failure
+                logger.warning("Gateway request failed safely; no core-module state changed")
+                response = JSONResponse({"detail": "网关操作暂不可用；其他模块不受影响。如为写入请核查结果，勿直接重试。", "code": "gateway_unavailable"}, status_code=503)
+            finally:
+                if audit is not None:
+                    entry = dict(audit, status=status, code=code, duration_ms=round((time.monotonic()-started)*1000))
+                    await request.app.state.gateway_host.record_http(entry)
+                    if response is not None:
+                        response.headers["X-JEV-Trace"] = audit["trace_id"]
+            return response
+        return isolated
+
+
+def install(app, settings):
+    host = GatewayHost(settings)
+    app.state.gateway_host = host
+    router = APIRouter(prefix="/v1/gateway", tags=["gateway"], route_class=IsolatedRoute)
+    public = APIRouter(prefix="/g", tags=["gateway-call"], route_class=IsolatedRoute)
+
+    @router.get("/status")
+    async def status(request: Request):
+        require_admin(request)
+        if not settings.gateway_enabled:
+            return {"enabled": False, "ready": False, "message": "网关已隔离关闭", "isolated": True}
+        await host.run(lambda service: service.store.list("groups"))
+        return {"enabled": True, "ready": True, "isolated": True}
+
+    @router.get("/workspace")
+    async def workspace(request: Request):
+        require_admin(request)
+        return await host.run(lambda service: service.bootstrap())
+
+    @router.post("/config/{kind}")
+    async def create_config(request: Request, kind: str, payload: dict):
+        require_admin(request)
+        return await host.run(lambda service: save(service, kind, payload))
+
+    @router.put("/config/{kind}/{key}")
+    async def update_config(request: Request, kind: str, key: str, payload: dict):
+        require_admin(request)
+        return await host.run(lambda service: save(service, kind, payload, key))
+
+    def save(service, kind, payload, key=None):
+        if kind == "sources":
+            return service.save_source(SourceInput.model_validate(payload), key)
+        if kind == "endpoints":
+            return service.save_endpoint(EndpointInput.model_validate(payload), key)
+        if kind == "apps":
+            return service.save_app(AppInput.model_validate(payload), key)
+        if kind == "groups":
+            model = GroupInput.model_validate(payload)
+            return service.store.save(kind, model.model_dump(exclude={"version"}), key, model.version)
+        raise GatewayError("配置类型不存在。", 404)
+
+    @router.delete("/config/{kind}/{key}")
+    async def delete_config(request: Request, kind: str, key: str, version: int = Query(ge=1)):
+        require_admin(request)
+        if kind not in {"sources", "endpoints", "groups", "apps"}:
+            raise GatewayError("配置类型不存在。", 404)
+        await host.run(lambda service: service.store.delete(kind, key, version))
+        return {"deleted": True}
+
+    @router.post("/endpoints/{key}/state")
+    async def change_state(request: Request, key: str, payload: StateInput):
+        require_admin(request)
+        return await host.run(lambda service: service.toggle(key, payload))
+
+    @router.post("/sources/test-draft")
+    async def test_source_draft(request: Request, payload: SourceInput, source_id: str | None = Query(default=None, max_length=64)):
+        require_admin(request)
+        return await host.run(lambda service: service.test_source_draft(payload, source_id))
+
+    @router.post("/sources/{key}/test")
+    async def test_source(request: Request, key: str):
+        require_admin(request)
+        return await host.run(lambda service: service.runner.test(service.store.get("sources", key)))
+
+    @router.get("/sources/{key}/catalog")
+    async def catalog(request: Request, key: str, table: str | None = Query(default=None, max_length=260), q: str = Query(default="", max_length=128)):
+        require_admin(request)
+        items = await host.run(lambda service: service.runner.catalog(service.store.get("sources", key), table, q))
+        return {"items": items if table else items[:300], "truncated": not table and len(items) > 300}
+
+    @router.post("/sql/parse")
+    async def parse(request: Request, payload: ParseInput):
+        require_admin(request)
+        def action(service):
+            names = {item.parameter for item in payload.conditions}
+            plan = compile_endpoint_sql(
+                payload.sql,
+                mode=payload.mode,
+                multiple_queries=payload.multiple_queries,
+                conditions=[item.model_dump() for item in payload.conditions],
+                active_names=names,
+            )
+            return {"names": plan.names, "statements": plan.statements, "message": "仅解析，未访问业务数据库。"}
+        return await host.run(action)
+
+    @router.post("/sql/execute")
+    async def execute(request: Request, payload: PreviewInput):
+        require_admin(request)
+        return await host.run(lambda service: service.preview(payload))
+
+    @router.post("/apps/{key}/rotate")
+    async def rotate(request: Request, key: str, payload: VersionInput):
+        require_admin(request)
+        return await host.run(lambda service: service.rotate_app(key, payload.version))
+
+    @router.post("/alerts/{key}/acknowledge")
+    async def acknowledge_alert(request: Request, key: str, payload: VersionInput):
+        require_admin(request)
+        return await host.run(lambda service: service.acknowledge_alert(key, payload.version))
+
+    @router.put("/access-policy")
+    async def save_access_policy(request: Request, payload: AccessPolicyInput):
+        require_admin(request)
+        return await host.run(lambda service: service.save_access_policy(payload))
+
+    @router.get("/logs")
+    async def logs(request: Request, query: str = Query(default="", max_length=160),
+                   status: Literal["", "success", "client", "server"] = "", caller: str = Query(default="", max_length=80),
+                   scope: Literal["", "http", "preview", "execution", "legacy"] = "",
+                   client_ip: str = Query(default="", max_length=64),
+                   start: datetime | None = None, end: datetime | None = None,
+                   page: int = Query(default=1, ge=1, le=100000), size: int = Query(default=20, ge=1, le=100)):
+        require_admin(request)
+        if any(value is not None and value.tzinfo is None for value in (start, end)):
+            raise GatewayError("日志时间必须携带时区。", 422)
+        if start and end and start > end:
+            raise GatewayError("开始时间不能晚于结束时间。", 422)
+        # Storage timestamps have second resolution; a fractional lower bound rounds up.
+        def utc(value, lower=False):
+            if not value:
+                return None
+            value = value.astimezone(UTC)
+            if lower and value.microsecond:
+                value += timedelta(seconds=1)
+            return value.replace(microsecond=0).isoformat(timespec="seconds")
+        result = await host.run(lambda service: service.store.query_logs(query=query.strip(), status=status, caller=caller,
+            start=utc(start, True), end=utc(end), page=page, size=size, scope=scope, client_ip=client_ip))
+        return result | {"audit": host.audit_metrics()}
+
+    @router.get("/export")
+    async def export(request: Request):
+        require_admin(request)
+        return await host.run(lambda service: service.export_config())
+
+    @router.post("/import/preview")
+    async def preview_import(request: Request, payload: ImportMappingInput):
+        require_admin(request)
+        return await host.run(lambda service: service.preflight_import(payload))
+
+    @router.post("/import/commit")
+    async def commit_import(request: Request, payload: ImportMappingInput):
+        require_admin(request)
+        return await host.run(lambda service: service.commit_import(payload))
+
+    @router.post("/import")
+    async def import_config(request: Request, payload: ImportInput):
+        require_admin(request)
+        return await host.run(lambda service: service.import_config(payload))
+
+    @public.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    async def invoke(request: Request, path: str):
+        if len(path) > 150:
+            raise GatewayError("接口路径无效。", 404)
+        if len(request.headers.getlist("authorization")) > 1:
+            raise GatewayError("Authorization 不能重复。", 401)
+        if request.method == "GET":
+            keys = list(request.query_params.keys())
+            if any(len(request.query_params.getlist(k)) != 1 for k in keys):
+                raise GatewayError("请求参数不能重复。", 422)
+            values = dict(request.query_params)
+        elif request.method == "POST":
+            if request.query_params or len(request.headers.getlist("content-type")) != 1:
+                raise GatewayError("POST 不混用 Query 参数，且须提供唯一 Content-Type。", 422)
+            content_type = request.headers["content-type"].split(";")[0].strip().lower()
+            charset = re.search(r"charset\s*=\s*[\"']?([^;\"'\s]+)", request.headers["content-type"], re.IGNORECASE)
+            if charset and charset.group(1).lower() not in {"utf-8", "utf8"}:
+                raise GatewayError("请求只接受UTF-8编码。", 415, "unsupported_media_type")
+            request_format = {"application/json": "json", "application/x-www-form-urlencoded": "form"}.get(content_type)
+            if request_format is None:
+                raise GatewayError("仅支持 JSON 或 URL编码表单，不接受文件上传。", 415, "unsupported_media_type")
+            try:
+                if request_format == "form":
+                    raw = (await request.body()).decode("utf-8", errors="strict")
+                    if re.search(r"%(?![0-9A-Fa-f]{2})", raw):
+                        raise ValueError()
+                    fields = parse_qsl(raw, keep_blank_values=True, strict_parsing=True, encoding="utf-8", errors="strict", max_num_fields=50)
+                    values = {}
+                    for key, value in fields:
+                        if key in values or not key:
+                            raise ValueError()
+                        values[key] = value
+                else:
+                    def unique_pairs(pairs):
+                        value = {}
+                        for key, item in pairs:
+                            if key in value:
+                                raise ValueError()
+                            value[key] = item
+                        return value
+                    values = json.loads(await request.body(), object_pairs_hook=unique_pairs)
+                if not isinstance(values, dict) or len(values) > 50:
+                    raise ValueError()
+            except (ValueError, TypeError, UnicodeError, RecursionError):
+                raise GatewayError("请求参数格式不正确；须为UTF-8，参数名不能重复。", 422, "invalid_parameters") from None
+        else:
+            raise GatewayError("不支持的 HTTP 方法。", 405)
+        return await host.run(lambda service: service.invoke(path, request.method, values, request.headers.get("authorization", ""),
+            request_format=request_format if request.method == "POST" else "query", audit=getattr(request.state, "gateway_audit", None)))
+
+    app.include_router(router)
+    app.include_router(public)

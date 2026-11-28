@@ -1,9 +1,10 @@
+import { bindDialogEscape } from './dialog-exit.js';
 import { esc } from './editor-model.js';
 
-import {Plus, RefreshCw, Pencil, Check, X, Copy, Pause, Play, Link, Database, List, Search, ArrowRight, Folder, Settings, Clock, ScanLine, Printer, LockKeyhole, Maximize, Minimize, Info, Trash2} from 'lucide';
+import {Plus, RefreshCw, Pencil, Check, X, Copy, Pause, Play, Link, Database, List, Search, ArrowLeft, ArrowRight, Folder, Settings, Clock, ScanLine, Printer, LockKeyhole, Maximize, Minimize, Info, Trash2} from 'lucide';
 
 // Shared local SVG icon library; no CDN, remote fonts, or runtime network request.
-const icons={add:Plus,refresh:RefreshCw,edit:Pencil,check:Check,close:X,copy:Copy,pause:Pause,play:Play,link:Link,database:Database,list:List,search:Search,arrow:ArrowRight,folder:Folder,settings:Settings,clock:Clock,scan:ScanLine,print:Printer,lock:LockKeyhole,expand:Maximize,minimize:Minimize,restore:Copy,info:Info,delete:Trash2};
+const icons={add:Plus,refresh:RefreshCw,edit:Pencil,check:Check,close:X,copy:Copy,pause:Pause,play:Play,link:Link,database:Database,list:List,search:Search,back:ArrowLeft,arrow:ArrowRight,folder:Folder,settings:Settings,clock:Clock,scan:ScanLine,print:Printer,lock:LockKeyhole,expand:Maximize,minimize:Minimize,restore:Copy,info:Info,delete:Trash2};
 export function icon(name,size=20){
   const nodes=(icons[name]||icons.list).map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([key,value])=>`${key}="${esc(value)}"`).join(' ')}/>`).join('');
   return `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${nodes}</svg>`;
@@ -55,6 +56,7 @@ export function toggleDialogMaximized(dialog, force) {
 export function makeDialogWindow(dialog,{handle='.editor-head'}={}){
   if(!dialog || dialog.dataset.windowReady==='true') return dialog;
   dialog.dataset.windowReady='true';
+  bindDialogEscape(dialog);
   dialog.addEventListener('show',()=>{
     if(dialog.dataset.left && !dialog.classList.contains('maximized')){
       dialog.style.left=`${dialog.dataset.left}px`;

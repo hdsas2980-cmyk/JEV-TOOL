@@ -1,0 +1,22 @@
+[
+  {
+    "engine": "mssql",
+    "database": "JEV_MSSQL_ACCEPTANCE",
+    "release_transaction": true,
+    "audit_failure_rollback": true,
+    "idempotence": true,
+    "execution_record_query": true,
+    "target_writes": false,
+    "test_command_rows_removed": true
+  },
+  {
+    "engine": "mysql",
+    "database": "JEV_MYSQL_ACCEPTANCE",
+    "release_transaction": true,
+    "audit_failure_rollback": true,
+    "idempotence": true,
+    "execution_record_query": true,
+    "target_writes": false,
+    "test_command_rows_removed": true
+  }
+]

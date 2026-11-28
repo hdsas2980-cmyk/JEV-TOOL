@@ -18,6 +18,9 @@ class Settings:
     session_seconds: int = 28800
     dev_auto_login: bool = False
     frontend_dir: Path | None = None
+    gateway_enabled: bool = False
+    gateway_allow_writes: bool = False
+    storage_engine: str = "sqlite"
 
     def __post_init__(self):
         if not 1 <= self.port <= 65535:
@@ -30,6 +33,8 @@ class Settings:
             raise ValueError("免登录仅允许在development配置中启用。")
         if self.deployment_profile == "development" and self.host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError("development配置只能监听本机回环地址。")
+        if self.storage_engine not in {"sqlite", "mssql", "mysql"}:
+            raise ValueError("运行数据库类型必须为sqlite、mssql或mysql。")
 
     @classmethod
     def from_environment(cls):
@@ -42,6 +47,9 @@ class Settings:
                    warmup_ocr=os.getenv("JEV_OCR_WARMUP", "false").lower() == "true",
                    session_seconds=int(os.getenv("JEV_ADMIN_SESSION_SECONDS", "28800")),
                    dev_auto_login=os.getenv("JEV_DEV_AUTO_LOGIN", "false").lower() == "true",
+                    gateway_enabled=os.getenv("JEV_GATEWAY_ENABLED", "false").lower() == "true",
+                    gateway_allow_writes=os.getenv("JEV_GATEWAY_ALLOW_WRITES", "false").lower() == "true",
+                    storage_engine=os.getenv("JEV_STORAGE_ENGINE", "sqlite").strip().lower(),
                    frontend_dir=Path(os.environ["JEV_FRONTEND_DIR"]).resolve() if os.getenv("JEV_FRONTEND_DIR") else None)
 
     @property
@@ -58,7 +66,8 @@ class Settings:
 
     @property
     def attendance_database(self):
-        return self.root / "attendance.sqlite3"
+        from .data_management import paths
+        return paths(self.root)["cache"]
 
     @property
     def frontend(self):

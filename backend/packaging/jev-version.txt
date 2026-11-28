@@ -17,7 +17,7 @@ VSVersionInfo(
         StringStruct('FileVersion', '0.2.0.0'),
         StringStruct('InternalName', 'jev-workspace'),
         StringStruct('LegalCopyright', 'Copyright JEV'),
-        StringStruct('OriginalFilename', 'jev-workspace.exe'),
+        StringStruct('OriginalFilename', 'jev-runtime.exe'),
         StringStruct('ProductName', 'JEV Workspace'),
         StringStruct('ProductVersion', '0.2.0')
       ])

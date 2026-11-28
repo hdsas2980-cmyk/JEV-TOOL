@@ -5,7 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from jev_workspace.core.integrations.configuration import IntegrationConfig
+from jev_workspace.core.integrations.configuration import (
+    IntegrationConfig,
+    require_legacy_migration,
+)
 
 MATERIAL_TASK_ID = "yp-review-20261031-material"
 BUSINESS_TASK_TYPES = (
@@ -131,6 +134,7 @@ def _ensure_material_join(candidate: dict[str, Any]) -> None:
 
 def upgrade_single_unit_task_config(value: dict[str, Any]) -> dict[str, Any]:
     """Use WMM.UnitID once and let Kingdee derive locked unit references."""
+    require_legacy_migration(value)
     original = deepcopy(value)
     candidate = deepcopy(value)
     task_id = str(candidate.get("id") or "")

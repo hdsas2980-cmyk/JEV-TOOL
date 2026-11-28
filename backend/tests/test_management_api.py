@@ -73,7 +73,7 @@ def test_task_roundtrip_and_version_conflicts(admin, config):
     assert admin.get("/v1/integration/tasks/api-roundtrip").json() == saved
     changed = saved | {"remark": "new remark"}
     updated = admin.put("/v1/integration/tasks/api-roundtrip", json=changed)
-    assert updated.status_code == 200 and updated.json()["version"] == 2
+    assert updated.status_code == 200 and updated.json()["version"] == 1 and updated.json()["revision"] == 2
     stale = admin.put("/v1/integration/tasks/api-roundtrip", json=saved)
     assert stale.status_code == 409
     assert admin.get("/v1/integration/tasks/api-roundtrip").json()["remark"] == "new remark"
@@ -96,6 +96,7 @@ def test_execution_metadata_uses_shared_config_and_safe_fields(admin, config, mo
     config["target_profile_id"] = "kd-test"
     config["target_options"]["business_parameters"] = {"target": {"form_id": "CUSTOM_FORM"}}
     config["target_options"]["route_review"] = {"form_id": "LEGACY_FORM"}
+    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
     saved = admin.put("/v1/integration/tasks/api-roundtrip", json=config).json()
     response = admin.get("/v1/integration/execution/tasks")
     assert response.status_code == 200
@@ -110,10 +111,12 @@ def test_execution_metadata_uses_shared_config_and_safe_fields(admin, config, mo
     assert admin.get("/v1/integration/tasks/api-roundtrip").json() == saved
     updated = admin.put("/v1/integration/tasks/api-roundtrip", json=saved | {"name": "Updated in integration"}).json()
     item = admin.get("/v1/integration/execution/tasks").json()["items"][0]
-    assert (item["name"], item["version"]) == (updated["name"], updated["version"])
+    assert (item["name"], item["version"]) == (saved["name"], saved["version"])
+    assert updated["has_unpublished_changes"] and updated["name"] != item["name"]
 
 
 def test_execution_metadata_missing_connections_and_default_form(admin, config):
+    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
     assert admin.put("/v1/integration/tasks/api-roundtrip", json=config).status_code == 200
     item = admin.get("/v1/integration/execution/tasks").json()["items"][0]
     assert item["source"]["id"] == "readonly"
@@ -123,6 +126,7 @@ def test_execution_metadata_missing_connections_and_default_form(admin, config):
 
 
 def test_execution_projection_and_versioned_evidence(admin, config):
+    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
     created = admin.put("/v1/integration/tasks/api-roundtrip", json=config)
     assert created.status_code == 200
     version = created.json()["version"]
@@ -387,6 +391,7 @@ def test_deployment_file_lock_even_if_windows_mutex_names_differ(tmp_path):
 
 
 def test_readonly_inspection_contract_is_real_and_write_free(admin, config):
+    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
     created = admin.put("/v1/integration/tasks/api-roundtrip", json=config)
     assert created.status_code == 200
     description = admin.get("/v1/integration/tasks/api-roundtrip/inspection")

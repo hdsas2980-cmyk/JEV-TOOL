@@ -1,0 +1,72 @@
+[
+  {
+    "name": "root",
+    "passed": true,
+    "documents": 1,
+    "parent_id": 0,
+    "target_written": false
+  },
+  {
+    "name": "blank-root",
+    "passed": true,
+    "documents": 1,
+    "parent_id": 0,
+    "target_written": false
+  },
+  {
+    "name": "child",
+    "passed": true,
+    "documents": 1,
+    "parent_id": 12345,
+    "target_written": false
+  },
+  {
+    "name": "missing-parent",
+    "passed": true,
+    "documents": 0,
+    "parent_id": null,
+    "target_written": false
+  },
+  {
+    "name": "zero-parent",
+    "passed": true,
+    "documents": 0,
+    "parent_id": null,
+    "target_written": false
+  },
+  {
+    "name": "self-parent",
+    "passed": true,
+    "documents": 0,
+    "parent_id": null,
+    "target_written": false
+  },
+  {
+    "name": "unit-0",
+    "passed": true,
+    "documents": 1,
+    "error_count": 0,
+    "target_written": false
+  },
+  {
+    "name": "unit-1",
+    "passed": true,
+    "documents": 1,
+    "error_count": 0,
+    "target_written": false
+  },
+  {
+    "name": "unit-None",
+    "passed": true,
+    "documents": 0,
+    "error_count": 1,
+    "target_written": false
+  },
+  {
+    "name": "material-missing-group",
+    "passed": true,
+    "documents": 0,
+    "error_count": 1,
+    "target_written": false
+  }
+]

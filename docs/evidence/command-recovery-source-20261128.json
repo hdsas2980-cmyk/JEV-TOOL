@@ -1,0 +1,33 @@
+{
+  "environment": "isolated_source_runtime",
+  "original_command": "kdx-06a3acfbc7bb471bb620cfaa8dd8a3c3",
+  "target_absence_verified": true,
+  "release_readback": {
+    "already_released": false,
+    "author": "admin-session",
+    "command_id": "kdx-06a3acfbc7bb471bb620cfaa8dd8a3c3",
+    "evidence_id": "ev-5bd5cbe7ee834fe79bf6bffce6d232c1",
+    "mode": "verified_absent",
+    "new_dispatch_started": false,
+    "reason": "隔离副本验收：原账套只读核查已确认此分组不存在；只验证本地解除，不重投。",
+    "released": true,
+    "released_at": "2026-11-28T03:32:48+00:00",
+    "released_claim_count": 2,
+    "released_request_key_count": 1,
+    "source_record_id": "5400",
+    "task_id": "yp-review-20261031-material_group"
+  },
+  "history_preserved": true,
+  "task_configs_versions_unchanged": true,
+  "no_new_dispatch": true,
+  "live_original_untouched": true,
+  "missing_reason_blocked_in_ui": true,
+  "unchecked_confirmation_blocked_in_ui": true,
+  "manual_synthetic": {
+    "command_id": "qa-recovery-unknown-20261128",
+    "confirmed_readback": true,
+    "audit_status": "open",
+    "wrong_command_id_blocked_in_ui": true,
+    "no_business_dispatch": true
+  }
+}

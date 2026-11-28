@@ -146,12 +146,21 @@ class TargetProfiles:
         profile = self._get(binding.get("profile_id", ""))
         if reference_binding(profile) != binding:
             raise ValueError("命令原目标连接已改变，禁止改查其他账套。")
-        if document_type == "material_group":
-            # A material group is a group directory, not a BD_MATERIAL document.
-            return {"kingdee_query_status": "not_applicable", "kingdee_status_verified": False}
         config = SimpleNamespace(target_profile_id=binding["profile_id"],
                                  target_account=binding["account_id"], target_system=binding["system"])
         inspection, _ = self.readonly_inspection(config)
+        if document_type == "material_group":
+            # GroupSave creates a directory entry, not a BD_MATERIAL document.
+            # No Submit/Audit status applies, but existence MUST be checked.
+            from jev_workspace.core.integrations.kingdee.target_query import (
+                read_target_document,
+            )
+
+            observed = read_target_document(
+                inspection, form_id, document_type, target_id=fid
+            )
+            return {key: value for key, value in observed.items()
+                    if key not in {"target_data_json", "target_data_format"}}
         return inspection.document_status(form_id, fid)
 
     def inspection_fingerprint(self, config: IntegrationConfig) -> str:

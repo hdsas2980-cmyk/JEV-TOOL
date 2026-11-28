@@ -233,3 +233,69 @@ def test_other_task_cannot_be_changed():
     task["id"] = "other"
     with pytest.raises(ValueError, match="named material-group"):
         module.repair(task, COLUMNS)
+
+
+def saved_fixture(original, desired):
+    from jev_workspace.configuration_review import preserve_confirmation_audit
+    actual = preserve_confirmation_audit(original, IntegrationConfig.from_dict(desired).to_dict())
+    actual.update(version=original["version"] + 2, enabled=desired["enabled"],
+                  status="enabled" if desired["enabled"] else "saved")
+    return actual
+
+
+def test_readback_accepts_server_audit_invalidation_without_retry():
+    original = fixture()
+    original["target_options"] = {
+        "route_review": {"form_id": "BD_MATERIAL", "state": "confirmed"},
+        "confirmation_records": [
+            {"item": name, "confirmed": True, "evidence": "Prior user review",
+             "confirmed_at": "2026-11-01T00:00:00+00:00", "confirmed_by": "administrator"}
+            for name in ("second", "first")],
+        "pending_confirmations": [],
+    }
+    desired = module.repair(original, COLUMNS)
+    actual = saved_fixture(original, desired)
+    assert all(not row["confirmed"] for row in actual["target_options"]["confirmation_records"])
+    assert "state" not in actual["target_options"]["route_review"]
+    actual["target_options"]["pending_confirmations"].reverse()
+    module.verify_applied_configuration(original, desired, actual)
+    assert all(row["confirmed"] for row in original["target_options"]["confirmation_records"])
+
+
+@pytest.mark.parametrize("mutation", ["parent", "filter", "enabled", "version", "note"])
+def test_readback_refuses_unexpected_configuration_drift(mutation):
+    original = fixture()
+    desired = module.repair(original, COLUMNS)
+    actual = saved_fixture(original, desired)
+    if mutation == "parent":
+        next(m for m in actual["mappings"] if m["target"] == "FParentId")["expression"] = {"kind": "constant", "value": 0}
+    elif mutation == "filter":
+        actual["filters"] = []
+    elif mutation == "enabled":
+        actual["enabled"] = False
+    elif mutation == "version":
+        actual["version"] = original["version"]
+    else:
+        actual["remark"] = "Concurrent edit"
+    with pytest.raises(RuntimeError, match="Read-back"):
+        module.verify_applied_configuration(original, desired, actual)
+
+
+def test_readback_accepts_single_explicit_publish_version():
+    original = fixture()
+    original.update(revision=17, published_version=13, has_unpublished_changes=False)
+    desired = module.repair(original, COLUMNS)
+    actual = saved_fixture(original, desired)
+    actual.update(version=14, published_version=14, revision=19, has_unpublished_changes=False)
+    module.verify_applied_configuration(original, desired, actual)
+
+
+@pytest.mark.parametrize("state", ["pending", "unpublished"])
+def test_readback_rejects_unpublished_repair(state):
+    original = fixture()
+    desired = module.repair(original, COLUMNS)
+    actual = saved_fixture(original, desired)
+    actual.update(published_version=None if state == "unpublished" else actual["version"],
+                  revision=19, has_unpublished_changes=state == "pending")
+    with pytest.raises(RuntimeError, match="not the published"):
+        module.verify_applied_configuration(original, desired, actual)

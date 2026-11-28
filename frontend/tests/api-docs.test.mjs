@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖35个唯一接口，单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 35);
+test('覆盖39个唯一接口，单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 39);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
@@ -67,7 +67,7 @@ test('鉴权Query/Bearer可切换，请求示例只含占位符', () => {
   assert.match(ex.curl,/Authorization: Bearer/);assert.doesNotMatch(ex.curl,/Cookie/);
 });
 test('真实契约修正：版本、字段、日志上限与异步状态', () => {
-  assert.deepEqual(apiExample(get('integration-copy')).request.body,{expected_version:12});
+  assert.deepEqual(apiExample(get('integration-copy')).request.body,{expected_version:12,expected_revision:18});
   assert.equal(apiExample(get('integration-delete')).request.body,null);
   assert.equal(new URL(apiExample(get('integration-delete')).request.url,origin).searchParams.get('expected_version'),'12');
   assert.equal(apiExample(get('logout')).responses[0].body.authenticated,false);

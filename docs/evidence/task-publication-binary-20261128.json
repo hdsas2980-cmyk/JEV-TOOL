@@ -1,0 +1,13 @@
+{
+  "binary": "backend/dist/release-20261128-093001/jev-workspace/jev-workspace.exe",
+  "qa_root": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\task-publication-20261128-092003",
+  "port": 18891,
+  "ready": true,
+  "restart_task_count": 12,
+  "draft_and_release_survive_restart": true,
+  "pending_draft_preserved": true,
+  "copy_save_publish_repeat_disable_delete": true,
+  "published_version": 1,
+  "source_and_target_business_written": false,
+  "baseline_tasks_unchanged_after_test": true
+}

@@ -35,7 +35,7 @@ function copyHarness({confirmed=true,error=null}={}){
   const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function selectExecutionTask('));
   const context={state,confirmAction:async options=>{calls.push(['confirm',options]);return confirmed;},
     api:{integration:{copyTask:async(id,version)=>{calls.push(['copy',id,version]);if(error)throw Error(error);return {id:'new-copy',name:'原任务（副本）'};}}},
-    toast:(...args)=>calls.push(['notify',...args]),loadModule:async()=>calls.push(['reload'])};
+    toast:(...args)=>calls.push(['notify',...args]),reloadCurrentPage:()=>async()=>calls.push(['reload']),loadModule:async()=>calls.push(['reload'])};
   runInNewContext(source,context);
   return {calls,run:context.handleTaskOperation,button:{disabled:false,dataset:{taskAction:'copy',taskId:'source-task',taskVersion:'7'}}};
 }

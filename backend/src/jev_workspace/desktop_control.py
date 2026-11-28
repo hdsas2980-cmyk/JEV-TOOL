@@ -1,0 +1,121 @@
+"""Local desktop adapter. Same configuration schema and writer as the Web API."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from .config import Settings
+from .settings_api import (
+    SettingsUpdate,
+    configuration_view,
+    read_config,
+    reveal_secret,
+    save_configuration,
+    validate_configuration,
+)
+
+
+def dispatch(root: Path, action: str, payload=None):
+    root = root.resolve()
+    if not (root / "jev.env").is_file():
+        raise ValueError("当前安装缺少 jev.env。")
+    if action == "settings":
+        return configuration_view(root / "jev.env", desktop=True)
+    if action == "save-settings":
+        return save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
+    if action == "reveal-secret":
+        return reveal_secret(root / "jev.env", payload.get("key"), payload.get("expected_revision"))
+    if action.startswith("data-"):
+        from . import data_management as data
+        if action == "data-status":
+            return data.status(root)
+        if action == "data-migrate":
+            return data.migrate(root)
+        if action == "data-backup":
+            _, saved = read_config(root / "jev.env")
+            return data.backup(root, saved.get("JEV_BACKUP_INCLUDE_CACHE", "true") == "true")
+        if action == "data-verify":
+            return data.verify_backup(root, payload.get("id", ""))
+        if action == "data-test":
+            _, saved = read_config(root / "jev.env")
+            from .db_drivers import test_target
+            if payload is not None:
+                request = SettingsUpdate.model_validate(payload)
+                _, _, _, saved = validate_configuration(root / "jev.env", request, desktop=True)
+            return test_target(saved)
+        if action == "data-preflight":
+            return data.preflight(root)
+        if action == "data-external-migrate":
+            return data.migrate_to_external(root)
+        if action == "data-external-rollback":
+            return data.rollback_from_external(root)
+        raise ValueError("不支持的数据管理操作。")
+    if action not in {"status", "start", "stop"}:
+        raise ValueError("不支持的桌面操作。")
+    from .process_control import _read_state, _start, _stop, _view
+    from .runtime import DeploymentGuard
+    name = "JevWorkspace.Desktop." + hashlib.sha256(str(root).casefold().encode()).hexdigest()[:20]
+    guard = DeploymentGuard(name=name, lock_path=root / ".jev-desktop.lock")
+    guard.name = name
+    if not guard.acquire():
+        raise ValueError("服务操作进行中，请稍后重试。")
+    try:
+        before = _view(root)
+        if action == "stop":
+            result = _stop(root, 30)
+        elif action == "start":
+            if before["status"] != "stopped":
+                raise ValueError("当前安装不是已停止状态，请刷新。")
+            from .core.deployment.environment import load_environment_file
+            load_environment_file(root / "jev.env")
+            os.environ["JEV_WORKSPACE_ROOT"] = str(root)
+            result = _start(Settings.from_environment(), 30)
+        else:
+            result = before
+        _, saved = read_config(root / "jev.env")
+        running = _read_state(root)
+        host = running["host"] if running else saved.get("JEV_HOST", "0.0.0.0")
+        port = int(running["port"] if running else saved.get("JEV_PORT", "8766"))
+        identity_file = root / "BUILD-IDENTITY.json"
+        identity = json.loads(identity_file.read_text(encoding="utf-8-sig")) if identity_file.exists() else {}
+        runtime = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (
+            root / "Runtime" / "jev-runtime.exe" if (root / "Runtime" / "jev-runtime.exe").is_file()
+            else root / "jev-workspace.exe"
+        )
+        return {**result, "data_root": str(root), "executable": str(runtime),
+                "profile": {"name": "installed", "revision": 1, "host": host, "port": port,
+                            "release_id": identity.get("release_id", "本机安装"),
+                            "content_hash": identity.get("source", {}).get("source_hash", "0" * 64),
+                            "test_only": saved.get("JEV_DEPLOYMENT_PROFILE") == "development"}}
+    finally:
+        guard.release()
+
+
+def main(root, action):
+    from .data_management import DataError
+    from .db_drivers import DriverError
+    try:
+        payload = None
+        if action in {"save-settings", "reveal-secret", "data-verify", "data-test"}:
+            raw = sys.stdin.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("配置请求过长。")
+            payload = json.loads(raw)
+        result = dispatch(root, action, payload)
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+        return 0
+    except HTTPException as error:
+        print(json.dumps({"ok": False, "error": error.detail, "status": error.status_code}, ensure_ascii=False))
+    except (DataError, DriverError) as error:
+        print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+    except ValueError:
+        print(json.dumps({"ok": False, "error": "操作未完成。请核对服务已停止、配置、数据库完整性或目标连接/TLS；原运行存储未切换。"}, ensure_ascii=False))
+    except Exception:  # noqa: BLE001 - redact arbitrary driver/validation details
+        # Never echo payload, passwords, environment or exception repr to the GUI/logs.
+        print(json.dumps({"ok": False, "error": "操作失败，请检查配置或服务状态。"}, ensure_ascii=False))
+    return 1

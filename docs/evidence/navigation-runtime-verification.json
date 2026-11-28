@@ -1,0 +1,15 @@
+{
+  "root": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\navigation-20261128-124004",
+  "port": 18893,
+  "real_business_writes": false,
+  "pid_before": 19912,
+  "gui_exit_kept_service_running": true,
+  "stop": "stopped",
+  "pid_after": 9752,
+  "task_configurations_preserved": true,
+  "frontend_available_after_restart": true,
+  "env_unchanged": true,
+  "tasks": 12,
+  "final_status": "stopped",
+  "port_closed": true
+}

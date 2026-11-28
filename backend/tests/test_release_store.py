@@ -1,0 +1,280 @@
+"""Release isolation tests never discover or touch an actual JEV service/port."""
+import json
+import os
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from jev_workspace.releases.store import ReleaseError, ReleaseStore, atomic_json, digest, immutable, safe_relative
+from jev_workspace.releases.controller import ReleaseController, clean_environment
+
+
+def bundle(tmp_path, name="r1", *, managed=True, frontend="<h1>one</h1>", legacy=False):
+    root = tmp_path / name / "jev-workspace"
+    root.mkdir(parents=True)
+    runtime_files = ({"jev-workspace.exe": b"fake-exe", "_internal/library.dll": b"shared-runtime"} if legacy else
+                     {"Runtime/jev-runtime.exe": b"fake-exe", "Runtime/_internal/library.dll": b"shared-runtime"})
+    for rel, content in {**runtime_files, "frontend/index.html": frontend.encode(),
+                         "jev.env": b"secret_config", "sqlite.db": b"not_a_real_database"}.items():
+        p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(content)
+    if managed:
+        atomic_json(root / "BUILD-IDENTITY.json", {"managed_protocol": 1, "data_contract": 1,
+            "source": {"status": "test_fixture", "source_hash": "a"*64}, "verification": "synthetic_not_runtime"})
+    atomic_json(root / "SHA256SUMS.json", [{"path": p.relative_to(root).as_posix(), "bytes": p.stat().st_size, "sha256": digest(p)}
+        for p in root.rglob("*") if p.is_file()])
+    return root
+
+
+@pytest.fixture
+def catalog(tmp_path):
+    store = ReleaseStore(tmp_path / "store")
+    b1 = bundle(tmp_path)
+    store.register(b1, "r1")
+    return store, b1
+
+
+@pytest.mark.parametrize("path", ["../outside", "/absolute", "C:/outside", "frontend/../../outside", "frontend\\file.js", "frontend/ads:secret", "frontend/./a", "frontend/a.", "frontend/a "])
+def test_reject_path_traversal_and_windows_ambiguity(path):
+    with pytest.raises(ReleaseError):
+        safe_relative(path)
+
+
+@pytest.mark.parametrize("path", ["jev.env", "sqlite.db", "attendance.sqlite3", "gateway/gateway.sqlite3", "frontend/test.db", "_internal/test.env", ".jev-service.json"])
+def test_mutable_state_is_never_shareable(path):
+    assert not immutable(path)
+
+
+def test_register_hardlinks_identical_content_but_never_data(catalog, tmp_path):
+    store, b1 = catalog
+    b2 = bundle(tmp_path, "r2", frontend="<h1>two</h1>")
+    store.register(b2, "r2")
+    assert os.path.samefile(store.payload("r1") / "Runtime/_internal/library.dll", store.payload("r2") / "Runtime/_internal/library.dll")
+    assert not os.path.samefile(store.payload("r1") / "frontend/index.html", store.payload("r2") / "frontend/index.html")
+    assert not (store.payload("r1") / "jev.env").exists()
+    assert not (store.payload("r1") / "sqlite.db").exists()
+    assert store.inventory()["storage"]["deduplicated_bytes"] > 0
+
+
+def test_duplicate_release_never_overwrites(catalog):
+    store, b1 = catalog
+    with pytest.raises(ReleaseError, match="已存在"):
+        store.register(b1, "r1")
+
+
+def test_source_hash_mismatch_refuses_import(tmp_path):
+    b = bundle(tmp_path)
+    (b / "frontend/index.html").write_text("changed")
+    with pytest.raises(ReleaseError, match="完整性"):
+        ReleaseStore(tmp_path / "store").register(b, "r1")
+
+
+def test_compaction_preserves_all_paths_and_writable_files(catalog):
+    store, source = catalog
+    before = {str(p.relative_to(source)): digest(p) for p in source.rglob("*") if p.is_file()}
+    data_inode = (source / "sqlite.db").stat().st_ino
+    preview = store.compact("r1", live_images=set())
+    assert preview["files_to_link"] == 3 and preview["linked_files"] == 0
+    result = store.compact("r1", apply=True, live_images=set())
+    assert result["linked_files"] == 3
+    assert before == {str(p.relative_to(source)): digest(p) for p in source.rglob("*") if p.is_file()}
+    assert (source / "sqlite.db").stat().st_ino == data_inode
+    assert os.path.samefile(source / "Runtime/jev-runtime.exe", store.payload("r1") / "Runtime/jev-runtime.exe")
+    assert store.compact("r1", apply=True, live_images=set())["linked_files"] == 0
+
+
+def test_running_source_cannot_be_compacted(catalog):
+    store, source = catalog
+    with pytest.raises(ReleaseError, match="运行"):
+        store.compact("r1", apply=True, live_images={str((source / "Runtime/jev-runtime.exe").resolve()).casefold()})
+
+
+def test_legacy_runtime_layout_remains_verifiable(tmp_path):
+    store = ReleaseStore(tmp_path / "store")
+    source = bundle(tmp_path, "legacy", legacy=True)
+    store.register(source, "legacy")
+    manifest = store.verify("legacy")
+    assert manifest["release_id"] == "legacy"
+    assert (store.payload("legacy") / "jev-workspace.exe").is_file()
+
+
+def test_manifest_and_extra_file_drift_are_detected(catalog):
+    store, _ = catalog
+    (store.payload("r1") / "unexpected.dll").write_text("drift")
+    with pytest.raises(ReleaseError, match="集合漂移"):
+        store.verify("r1")
+
+
+def test_changed_shared_object_invalidates_release(catalog):
+    store, _ = catalog
+    path = store.payload("r1") / "frontend/index.html"
+    path.chmod(0o600); path.write_text("changed")
+    with pytest.raises(ReleaseError, match="hash漂移"):
+        store.verify("r1")
+
+
+def test_catalog_lock_rejects_concurrent_mutation(catalog):
+    store, _ = catalog
+    with store.lock():
+        with pytest.raises(ReleaseError, match="另一版本操作"):
+            with store.lock():
+                pass
+
+
+def test_invalid_profile_id_cannot_escape(catalog):
+    controller = ReleaseController(catalog[0].root)
+    with pytest.raises(ReleaseError):
+        controller.profile_dir("../production")
+
+
+def test_create_profile_is_separate_safe_and_no_overwrite(catalog):
+    controller = ReleaseController(catalog[0].root)
+    p = controller.create_profile("candidate", "r1", 18884)
+    controller.validate_config(p)
+    assert p["test_only"] is False
+    assert controller.data(p) != catalog[1]
+    assert "secret_config" not in (controller.data(p) / "jev.env").read_text(encoding="utf-8")
+    with pytest.raises(ReleaseError):
+        controller.create_profile("candidate", "r1", 18885)
+    with pytest.raises(ReleaseError):
+        controller.create_profile("production", "r1", 8766)
+    with pytest.raises(ReleaseError):
+        controller.create_profile("duplicate-port", "r1", 18884)
+
+
+def test_legacy_archived_not_falsely_switchable(tmp_path):
+    c = ReleaseController(tmp_path / "store")
+    c.store.register(bundle(tmp_path, managed=False), "old")
+    with pytest.raises(ReleaseError, match="历史版本"):
+        c.create_profile("candidate", "old", 18884)
+
+
+def test_env_drift_and_wrong_revisions_fail_closed(catalog):
+    c = ReleaseController(catalog[0].root)
+    p = c.create_profile("candidate", "r1", 18884)
+    with pytest.raises(ReleaseError, match="过期"):
+        c.start("candidate", 0)
+    (c.data(p) / "jev.env").write_text("JEV_PORT=8766\n")
+    with pytest.raises(ReleaseError, match="hash漂移"):
+        c.start("candidate", 1)
+    with pytest.raises(ReleaseError, match="隔离合同"):
+        c.validate_config(p, hash_check=False)
+
+
+def test_identity_drift_refuses_other_root_or_frontend(catalog):
+    c = ReleaseController(catalog[0].root)
+    p = c.create_profile("candidate", "r1", 18884)
+    state = {"host": "127.0.0.1", "port": 18884, "release_id": "r1", "release_content_hash": p["content_hash"],
+             "frontend": "C:/wrong/frontend"}
+    with pytest.raises(ReleaseError, match="不一致"):
+        c.require_match(p, state)
+
+
+def test_switch_snapshots_sqlite_and_keeps_data(catalog, tmp_path, monkeypatch):
+    import sqlite3
+    c = ReleaseController(catalog[0].root)
+    c.store.register(bundle(tmp_path, "r2", frontend="second"), "r2")
+    p = c.create_profile("candidate", "r1", 18884)
+    monkeypatch.setattr(c, "require_stopped", lambda p: None)
+    with sqlite3.connect(c.data(p) / "sqlite.db") as db:
+        db.execute("create table sample(value text)")
+        db.execute("insert into sample values('preserve')")
+    original = digest(c.data(p) / "sqlite.db")
+    selected = c.select("candidate", "r2", 1)
+    assert selected["profile"]["revision"] == 2
+    assert selected["profile"]["previous_release_id"] == "r1"
+    assert digest(c.data(p) / "sqlite.db") == original
+    with sqlite3.connect(Path(selected["backup"]) / "sqlite.db") as db:
+        assert db.execute("select value from sample").fetchone()[0] == "preserve"
+    back = c.select("candidate", "r1", 2)
+    assert back["profile"]["release_id"] == "r1"
+    assert digest(c.data(p) / "sqlite.db") == original
+
+
+def test_switch_incompatible_contract_preserves_selection(catalog, tmp_path, monkeypatch):
+    c = ReleaseController(catalog[0].root)
+    c.store.register(bundle(tmp_path, "r2"), "r2")
+    p = c.create_profile("candidate", "r1", 18884)
+    monkeypatch.setattr(c, "require_stopped", lambda p: None)
+    file = c.store.root / "releases/r2/manifest.json"
+    value = json.loads(file.read_text(encoding="utf-8")); value["data_contract"] = 2
+    from jev_workspace.releases.store import identity
+    value["metadata_hash"] = identity({k:v for k,v in value.items() if k != "metadata_hash"}); atomic_json(file, value)
+    with pytest.raises(ReleaseError, match="数据合同"):
+        c.select("candidate", "r2", 1)
+    assert c.profile("candidate")["release_id"] == "r1"
+
+
+def test_clean_environment_never_inherits_business_or_python_settings(monkeypatch):
+    for key in ["JEV_API_KEY", "JEV_FRONTEND_DIR", "NX_TOKEN", "DINGTALK_SECRET", "PYTHONPATH"]:
+        monkeypatch.setenv(key, "sensitive")
+    result = clean_environment()
+    assert not any(key in result for key in ["JEV_API_KEY", "JEV_FRONTEND_DIR", "NX_TOKEN", "DINGTALK_SECRET", "PYTHONPATH"])
+    assert result["PYTHONUTF8"] == "1"
+
+
+def test_port_conflict_never_spawns_or_kills(catalog, monkeypatch):
+    import socket
+    c = ReleaseController(catalog[0].root)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0)); listener.listen()
+        port = listener.getsockname()[1]
+        c.create_profile("candidate", "r1", port)
+        monkeypatch.setattr(c, "state", lambda p: None)
+        monkeypatch.setattr(c, "require_stopped", lambda p: None)
+        guard = Mock(); monkeypatch.setattr(c, "_port_guard", lambda p: guard)
+        popen = Mock(); monkeypatch.setattr("jev_workspace.releases.controller.subprocess.Popen", popen)
+        with pytest.raises(ReleaseError, match="端口已被占用"):
+            c.start("candidate", 1)
+        popen.assert_not_called()
+        guard.release.assert_called_once()
+
+
+@pytest.mark.parametrize("parameter,encoding,capability", [("date","json","date_parameters"),("string","form","form_requests")])
+def test_semantic_data_guard_blocks_old_code_even_with_same_contract(catalog,tmp_path,monkeypatch,parameter,encoding,capability):
+    import sqlite3
+    from jev_workspace.gateway.storage import GatewayStore
+    from jev_workspace.releases.store import identity
+    c=ReleaseController(catalog[0].root)
+    b=bundle(tmp_path,"g5")
+    meta=json.loads((b/"BUILD-IDENTITY.json").read_text())
+    meta["capabilities"]=["date_parameters","form_requests","http_audit_rankings"]
+    atomic_json(b/"BUILD-IDENTITY.json",meta)
+    atomic_json(b/"SHA256SUMS.json",[{"path":p.relative_to(b).as_posix(),"bytes":p.stat().st_size,"sha256":digest(p)} for p in b.rglob("*") if p.is_file() and p.name!="SHA256SUMS.json"])
+    c.store.register(b,"g5")
+    p=c.create_profile("qa","g5",18884)
+    store=GatewayStore(c.data(p)/"gateway/gateway.sqlite3")
+    store.save("endpoints",{"path":"test","request_format":encoding,"parameters":[{"name":"x","type":parameter}]})
+    monkeypatch.setattr(c,"require_stopped",lambda p:None)
+    before=(c.profile_dir("qa")/"profile.json").read_bytes()
+    with pytest.raises(ReleaseError,match=capability):
+        c.select("qa","r1",1)
+    assert before==(c.profile_dir("qa")/"profile.json").read_bytes()
+    c.validate_data_compatibility(p,c.store.manifest("g5"))
+    # Tampering the code selection cannot bypass validation at start.
+    p.update(release_id="r1",content_hash=c.store.manifest("r1")["content_hash"]);c.save(p)
+    with pytest.raises(ReleaseError,match=capability):
+        c.start("qa",1)
+
+
+def test_capability_metadata_tampering_is_rejected(catalog):
+    store,_=catalog
+    path=store.root/"releases/r1/manifest.json"
+    value=json.loads(path.read_text());value["capabilities"]=["date_parameters"]
+    atomic_json(path,value)
+    with pytest.raises(ReleaseError,match="元数据hash漂移"):
+        store.manifest("r1")
+
+
+def test_manually_redirected_profile_cannot_start_formal_port(catalog):
+    c=ReleaseController(catalog[0].root);p=c.create_profile("qa","r1",18884)
+    p["port"]=8766;c.save(p)
+    with pytest.raises(ReleaseError):c.profile("qa")
+
+
+def test_register_dispatch_returns_compact_verified_manifest(tmp_path):
+    c=ReleaseController(tmp_path/'store')
+    result=c.dispatch({'action':'register','bundle':str(bundle(tmp_path)),'release_id':'r1'})
+    assert result['release_id']=='r1' and result['managed_protocol']==1
+    assert result['capabilities']==[] and result['content_hash']==c.store.verify('r1')['content_hash']
+    assert 'files' not in result and 'manifest' not in result

@@ -1,3 +1,5 @@
+import { publicationLabel, publicationSummary, publicationPayload } from './task-publication.js';
+import { confirmAction } from './component-library.js';
 import { api } from './api.js';
 import { clone, esc, steps, targetPath, expressionText, filterText, hasExpression, mappingFilled, mappingChecks, localIssues, cleanConfig, nextMappingIndex, entityIdentity, requiredMapping, syncTargetFields, detachSourceReferences, previewRecordKey, setConfigPath, sourceBusinessField, targetBillType, setMappingExpression, isTargetOrganizationCodeParameter, stepComplete } from './editor-model.js';
 import { icon, makeDialogWindow, openPicker, suspendParent, toggleDialogMaximized } from './ui.js';
@@ -8,7 +10,6 @@ import { notifyFeedback } from './component-library.js';
 let dialog, draft, original, catalog={}, connections={sources:[],targets:[]}, sourceTables=[], columns=new Map(), keyCandidates=new Map(), columnErrors=new Map();
 let ui, onSaved=()=>{}, expressionController, openEpoch=0;
 const $=selector=>dialog?.querySelector(selector);
-const statusNames={draft:'草案',saved:'已保存',validated:'已校验',enabled:'已启用',disabled:'已停用'};
 const typeNames={text:'文本',decimal:'小数',integer:'整数',date:'日期',datetime:'日期时间',boolean:'布尔'};
 const TARGET_TYPES=[
   ['supplier','供应商'],['material_group','存货组'],['material','存货档案'],['purchase_order','采购订单'],
@@ -30,7 +31,7 @@ const issueText=item=>{
   return `${label}${field}：${item.message}`;
 };
 function changed(){
-  ui.revision++;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError)feedback('有未保存修改',false,true);updateSteps();
+  ui.revision++;const discard=$('[data-action="discard-local"]');if(discard)discard.hidden=false;const publish=$('[data-action="publish"]');if(publish)publish.disabled=true;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError)feedback('有未保存修改',false,true);updateSteps();
 }
 function field(label,path,value,{readonly=false,required=false,type='text',hint=''}={}){
   return `<label class="editor-field"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}</span><input type="${type}" data-path="${esc(path)}" value="${esc(value)}" ${readonly?'readonly':''} ${required?'required':''}>${hint?`<small>${esc(hint)}</small>`:''}</label>`;
@@ -165,7 +166,7 @@ function ensure(){
   });
 }
 function shell(){
-  dialog.innerHTML=`<div class="task-editor-shell${ui.readOnlyOnly?' readonly-mode':''}"><header class="editor-head"><h2 id="editor-title">${ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务'}</h2><div class="editor-window-actions"><span class="tag tag-muted">${esc(statusNames[draft.status]||draft.status)} · 版本 ${esc(draft.version)}</span><button type="button" class="icon-close" data-action="collapse" aria-label="收起任务草稿" title="收起草稿">${icon('minimize')}</button><button type="button" class="icon-close" data-action="maximize" aria-label="最大化或还原编辑器" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-action="close" aria-label="关闭编辑器">${icon('close')}</button></div></header><nav class="editor-steps" aria-label="集成配置步骤">${steps.map(([id,label],i)=>`<button type="button" class="editor-step" data-step="${id}"><b>${i+1}</b><span><strong>${label}</strong><small data-step-label="${id}">待配置</small></span></button>`).join('')}</nav><section class="editor-body"><div class="editor-progress"><span data-progress-text></span><progress max="5" value="0" aria-label="配置检查进度"></progress><span data-issue-count></span></div><div id="editor-content" class="editor-scroll"></div></section><footer class="editor-foot"><span id="editor-feedback" class="editor-feedback" role="status"></span><div class="editor-actions"><button type="button" class="button secondary" data-action="check-step">检查本步</button><button type="button" class="button secondary" data-action="prev">上一步</button><button type="button" class="button primary" data-action="next">下一步${icon('arrow',16)}</button><button type="button" class="button primary" data-action="save">保存配置</button></div></footer></div>`;
+  dialog.innerHTML=`<div class="task-editor-shell${ui.readOnlyOnly?' readonly-mode':''}"><header class="editor-head"><h2 id="editor-title">${ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务'}</h2><div class="editor-window-actions"><span class="tag tag-muted">${draft.published_version==null?'未发布':draft.enabled?'已启用':'已停用'} · ${esc(publicationSummary(draft))}</span><button type="button" class="icon-close" data-action="collapse" aria-label="收起任务草稿" title="收起草稿">${icon('minimize')}</button><button type="button" class="icon-close" data-action="maximize" aria-label="最大化或还原编辑器" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-action="close" aria-label="关闭编辑器">${icon('close')}</button></div></header><nav class="editor-steps" aria-label="集成配置步骤">${steps.map(([id,label],i)=>`<button type="button" class="editor-step" data-step="${id}"><b>${i+1}</b><span><strong>${label}</strong><small data-step-label="${id}">待配置</small></span></button>`).join('')}</nav><section class="editor-body"><div class="editor-progress"><span data-progress-text></span><progress max="5" value="0" aria-label="配置检查进度"></progress><span data-issue-count></span></div><div id="editor-content" class="editor-scroll"></div></section><footer class="editor-foot"><span id="editor-feedback" class="editor-feedback" role="status"></span><div class="editor-actions"><button type="button" class="button secondary" data-action="discard-local" hidden>放弃本次修改</button><button type="button" class="button secondary" data-action="check-step">检查本步</button><button type="button" class="button secondary" data-action="prev">上一步</button><button type="button" class="button primary" data-action="next">下一步${icon('arrow',16)}</button><button type="button" class="button secondary" data-action="save">保存草稿</button><button type="button" class="button primary" data-action="publish">发布</button><button type="button" class="button secondary" data-action="discard-draft">放弃草稿修改</button></div></footer></div>`;
 }
 function updateSteps(){
   if(!draft || !$('#editor-title'))return;
@@ -196,6 +197,12 @@ function render(){
   $('[data-action="prev"]').hidden=ui.readOnlyOnly;
   $('[data-action="next"]').hidden=ui.readOnlyOnly||ui.step==='preview'||ui.step==='readonly';
   $('[data-action="save"]').hidden=ui.readOnlyOnly;
+  $('[data-action="publish"]').hidden=ui.readOnlyOnly;
+  $('[data-action="publish"]').disabled=ui.isNew||Boolean(ui.revision)||!draft.has_unpublished_changes;
+  $('[data-action="publish"]').title=ui.isNew||ui.revision?'请先保存当前草稿':'校验后发布；不自动启用任务';
+  $('[data-action="discard-local"]').hidden=ui.readOnlyOnly||!ui.revision;
+  $('[data-action="discard-draft"]').hidden=ui.readOnlyOnly||draft.published_version==null||!draft.has_unpublished_changes;
+
   $('[data-action="check-step"]').hidden=ui.readOnlyOnly;
   $('[data-action="check-step"]').disabled=false;
   $('[data-action="check-step"]').title='只检查当前配置，不执行目标写入。';
@@ -222,7 +229,7 @@ function renderBasic(){
     const account=item?.account_id||draft.target_account||'';
     return `<section class="editor-section connection-summary" data-symmetry="connection">${cardHead(isSource?'来源连接':'目标连接',isSource?'选择连接名称后自动回填来源数据库。':'选择连接名称后自动回填账套 ID；名称只用于识别，提交使用 ID。',item?'已绑定':'待选择',`<button type="button" class="button secondary" data-test="${kind}" ${item?'':'disabled'}>测试${isSource?'来源':'目标'}连接</button>`)}<div class="editor-grid two">${select(isSource?'来源连接':'目标连接',isSource?'source_id':'target_profile_id',selectedId,connectionChoices(isSource?'sources':'targets'),true)}${field(isSource?'来源数据库':'账套 ID',isSource?'source_database':'target_account',isSource?draft.source_database:account,{readonly:true,required:true,hint:isSource?'来自来源连接配置，不在任务中手写。':'来自目标连接绑定；实际请求使用此 ID，不使用显示名称。'})}</div><dl class="connection-facts"><div><dt>连接名称</dt><dd>${esc(item?.name||item?.id||'尚未绑定')}</dd></div><div><dt>连接 ID</dt><dd><code>${esc(item?.id||'尚未绑定')}</code></dd></div><div><dt>${isSource?'服务器 / 数据库':'目标系统根地址 / 账套 ID'}</dt><dd>${esc(isSource?`${item?.server||item?.host||'尚未配置'} / ${item?.database||draft.source_database||'未配置'}`:`${item?.base_url||'尚未配置'} / ${account||'未配置'}`)}</dd></div><div><dt>密码状态</dt><dd>${item?.password_saved?'已保存 · 无需重复输入':'未配置'}</dd></div></dl><div class="connection-test"><span class="${ui[kind+'Test']?.ok?'success-text':ui[kind+'Test']?'error-text':'muted'}">${esc(ui[kind+'Test']?.message||'尚未测试；已选择不代表连接可用')}</span></div></section>`;
   };
-  return `<div class="editor-inline-note"><span>任务基本信息</span><small>* 为必填；连接显示名称，实际请求使用连接 ID、数据库名和账套 ID。</small></div>${ui.loadErrors.length?`<div class="notice error-text">${ui.loadErrors.map(esc).join('；')}</div>`:''}${ui.targetMetadataError?`<div class="notice error-text">${esc(ui.targetMetadataError)}</div>`:''}<section class="editor-section">${cardHead('任务身份','保存、预检和启用只按实际配置校验；不再设置额外业务确认门禁。','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`) }<div class="editor-grid two">${field('任务名称','name',draft.name,{required:true})}${field('任务备注','remark',draft.remark,{hint:'备注仅作业务说明，不作为保存、预检或启用的门禁。'})}</div><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>配置版本 <code>${esc(draft.version||1)}</code> · 每次保存实际变更自动 +1；当前仅保留最新配置，不提供历史版本回滚。</span></div></section><div class="symmetric-grid">${linkCard('source',source)}${linkCard('target',target)}</div><section class="editor-section">${cardHead('执行策略','目标业务对象固定使用目标系统适配器目录；动作链和执行时机在此维护。','02')}<div class="editor-grid four">${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value,label])=>({value,label})),true)}${select('目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${scheduleSelect()}</div>${draft.target_type==='material_group'?'<p class="notice">物料组是分组目录，使用 GroupSave 保存；不是物料单据，不能把分组内码传给物料 Submit/Audit。此任务仅保存，其他单据/基础资料可选择保存 → 提交 → 审核。</p>':''}<div class="reference-code-note"><strong>基础资料编码规则</strong><span>仓库、单位、组织、供应商、物料、部门等引用字段按目标字段目录使用目标系统编码（通常为 <code>*.FNumber</code>）；名称不能直接填入编码字段，须先建立映射或进行明确的唯一匹配解析。是否必填以对象目录及当前账套校验为准，实际编码须在同一账套确认。</span></div></section><section class="editor-section">${cardHead('业务参数','只展示当前任务需要的定位、对象和业务参数；不推断生产编码。')}<details class="parameter-details" open><summary>触发参数与目标对象 <span>${esc(draft.target_options?.trigger_selector||'待确认')}</span></summary>${routeEditor()}</details><details class="parameter-details"><summary>变量与函数 <span>字段填充时引用</span></summary><div class="notice parameter-placement-note"><strong>全局业务参数已移出基础信息</strong><span>库存组织、明细数量、采购员、货主、保管者和税率倍率不再在这里硬编码。请在第四步字段映射中选择来源字段、共享变量、函数或“目标系统账套全局参数”。库存状态编码 <code>KCZT01_SYS</code>、结算币别编码 <code>PRE001</code> 和当前账套组织会从固定值目录插入，不能在此定义共享常量。</span></div><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量；点击“共享变量”新增。</span>'}</div></details></section>`;
+  return `<div class="editor-inline-note"><span>任务基本信息</span><small>* 为必填；连接显示名称，实际请求使用连接 ID、数据库名和账套 ID。</small></div>${ui.loadErrors.length?`<div class="notice error-text">${ui.loadErrors.map(esc).join('；')}</div>`:''}${ui.targetMetadataError?`<div class="notice error-text">${esc(ui.targetMetadataError)}</div>`:''}<section class="editor-section">${cardHead('任务身份','保存用于保留编辑进度；发布前检查来源、映射及目标约束。','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`) }<div class="editor-grid two">${field('任务名称','name',draft.name,{required:true})}${field('任务备注','remark',draft.remark,{hint:'备注仅作业务说明，不作为保存、预检或启用的门禁。'})}</div><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>发布版本 <code>${esc(publicationLabel(draft))}</code> · 保存仅更新草稿，发布才生效；启停不增加版本。</span></div></section><div class="symmetric-grid">${linkCard('source',source)}${linkCard('target',target)}</div><section class="editor-section">${cardHead('执行策略','目标业务对象固定使用目标系统适配器目录；动作链和执行时机在此维护。','02')}<div class="editor-grid four">${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value,label])=>({value,label})),true)}${select('目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${scheduleSelect()}</div>${draft.target_type==='material_group'?'<p class="notice">物料组是分组目录，使用 GroupSave 保存；不是物料单据，不能把分组内码传给物料 Submit/Audit。此任务仅保存，其他单据/基础资料可选择保存 → 提交 → 审核。</p>':''}<div class="reference-code-note"><strong>基础资料编码规则</strong><span>仓库、单位、组织、供应商、物料、部门等引用字段按目标字段目录使用目标系统编码（通常为 <code>*.FNumber</code>）；名称不能直接填入编码字段，须先建立映射或进行明确的唯一匹配解析。是否必填以对象目录及当前账套校验为准，实际编码须在同一账套确认。</span></div></section><section class="editor-section">${cardHead('业务参数','只展示当前任务需要的定位、对象和业务参数；不推断生产编码。')}<details class="parameter-details" open><summary>触发参数与目标对象 <span>${esc(draft.target_options?.trigger_selector||'待确认')}</span></summary>${routeEditor()}</details><details class="parameter-details"><summary>变量与函数 <span>字段填充时引用</span></summary><div class="notice parameter-placement-note"><strong>全局业务参数已移出基础信息</strong><span>库存组织、明细数量、采购员、货主、保管者和税率倍率不再在这里硬编码。请在第四步字段映射中选择来源字段、共享变量、函数或“目标系统账套全局参数”。库存状态编码 <code>KCZT01_SYS</code>、结算币别编码 <code>PRE001</code> 和当前账套组织会从固定值目录插入，不能在此定义共享常量。</span></div><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量；点击“共享变量”新增。</span>'}</div></details></section>`;
 }
 const routeBillTypeChoices=()=>{
   if(ui.targetMetadata?.code===draft.target_type&&ui.targetMetadata.bill_types?.length)return ui.targetMetadata.bill_types.map(item=>({value:item.value,label:`${item.label} · ${item.value}`}));
@@ -237,7 +244,7 @@ function routeEditor(){
   const triggerItems=(catalog.trigger_selectors||[]).map(item=>({value:item.code,label:item.label}));
   const selector=draft.target_options?.trigger_selector||'',root=draft.source_entities?.[0],rootAlias=root?.alias||root?.name||'来源主表';
   const lookupField=selector==='record_id'?`<label class="editor-field"><span>RecordID 查找字段</span>${pick('来源主表.RecordID',`${rootAlias}.RecordID`,'',true)}<small>固定使用来源主表的 RecordID 接收触发值；找到记录后再转换为第二步配置的记录唯一键。</small></label>`:selector==='business_no'?`<label class="editor-field"><span>业务编号字段<b class="required-mark"> *</b></span>${pick('选择来源主表业务编号字段',businessField,`data-route-business-key`)}<small>只在“按业务编号触发”时使用；必须来自来源主表，并保持前导零。</small></label>`:`<label class="editor-field"><span>触发查找字段</span>${pick('请先选择触发参数类型','', '',true)}<small>选择后系统会明确显示本次触发到底查询哪个来源字段。</small></label>`;
-  return `<div class="editor-grid two">${select('触发参数类型','target_options/trigger_selector',selector,triggerItems,true)}${select('任务状态','status',draft.status||'draft',[['draft','草案'],['saved','已保存'],['enabled','启用'],['disabled','禁用'],['suspended','挂起']])}${lookupField}${formItems.length?select('目标表单标识','target_options/route_review/form_id',route.form_id||formId,formItems,true):field('目标表单标识','target_options/route_review/form_id',route.form_id,{hint:'当前目标对象未提供适配器枚举；必须填写目标服务返回的实际 FormId，不能填写显示名称。'})}${billTypes.length?select('单据类型标识','target_options/route_review/bill_type',route.bill_type||'',billTypes,false):field('单据类型标识','target_options/route_review/bill_type',route.bill_type,{hint:'当前服务未返回单据类型枚举；必须填写当前目标环境的实际单据类型编码，不能填写显示名称。'})}</div><div class="notice"><strong>定位链路</strong><span>第一步的触发字段只负责“找到哪条记录”；第二步的记录唯一键负责“后续如何稳定读取和去重”；变更检测字段只负责识别记录是否已变化，三者不能互相替代。</span></div>${route.form_id?`<div class="route-code-note"><span>当前表单：<code>${esc(route.form_id)}</code></span>${route.bill_type?`<span>当前单据类型：<code>${esc(route.bill_type)}</code></span>`:''}</div>`:''}`;
+  return `<div class="editor-grid two">${select('触发参数类型','target_options/trigger_selector',selector,triggerItems,true)}${field('运行状态','runtime_status',draft.published_version==null?'未发布':(draft.enabled?'已启用':'已停用'),{readonly:true,hint:'在任务列表独立启停；编辑草稿不改变当前运行状态。'})}${lookupField}${formItems.length?select('目标表单标识','target_options/route_review/form_id',route.form_id||formId,formItems,true):field('目标表单标识','target_options/route_review/form_id',route.form_id,{hint:'当前目标对象未提供适配器枚举；必须填写目标服务返回的实际 FormId，不能填写显示名称。'})}${billTypes.length?select('单据类型标识','target_options/route_review/bill_type',route.bill_type||'',billTypes,false):field('单据类型标识','target_options/route_review/bill_type',route.bill_type,{hint:'当前服务未返回单据类型枚举；必须填写当前目标环境的实际单据类型编码，不能填写显示名称。'})}</div><div class="notice"><strong>定位链路</strong><span>第一步的触发字段只负责“找到哪条记录”；第二步的记录唯一键负责“后续如何稳定读取和去重”；变更检测字段只负责识别记录是否已变化，三者不能互相替代。</span></div>${route.form_id?`<div class="route-code-note"><span>当前表单：<code>${esc(route.form_id)}</code></span>${route.bill_type?`<span>当前单据类型：<code>${esc(route.bill_type)}</code></span>`:''}</div>`:''}`;
 }
 function businessEditor(){
   const specs=(catalog.business_parameters||[]).filter(i=>i.editable!==false&&BASIC_GLOBAL_PARAMETER_KEYS.has(i.key)),groups=[...new Set(specs.map(s=>s.key.split('.')[0]))];
@@ -380,6 +387,7 @@ async function handleClick(event){
   const readonly=event.target.closest('[data-readonly]');if(readonly)return readOnly(readonly.dataset.readonly);
   const action=event.target.closest('[data-action]')?.dataset.action;
   if(action==='close')return closeEditor();
+  if(action==='discard-local'){if(!await confirmAction({title:'放弃本次修改',message:'只丢弃当前未保存的编辑；已保存草稿和已发布任务均不改变。',confirmText:'放弃修改',cancelText:'继续编辑'}))return;ui.revision=0;return closeEditor();}
   if(action==='collapse'){dialog.close();renderDock();return;}
   if(action==='maximize'){toggleDialogMaximized(dialog);return;}
   if(action==='check-step')return perform('正在检查本步…',checkStep);
@@ -398,13 +406,25 @@ async function handleClick(event){
   if(action==='add-source')return chooseSource();
   if(action==='add-mapping'){draft.mappings.push({target:'',expression:{kind:'field',value:''},scope:'header',required:false,target_type:'text',use_target_default:false});ui.selectedMapping=draft.mappings.length-1;changed();render();return;}
   if(action==='validate')return checkStep();
-  if(action==='save')return perform('正在保存当前配置…',async()=>{
-    await parseFilters();await reviewDependencies();await refreshTargetMetadata();ui.reviewVisible=true;const local=issues();if(local.length){ui.step=local[0].step;render();feedback(local.map(item=>item.message).join('；'),true);return;}
-    const validation=await api.integration.validate(cleanConfig(draft));ui.validation=validation;if(validation.valid===false){const remote=backendIssues(validation);ui.step=issueStep(remote[0]);render();feedback(remote.map(issueText).join('；')||(validation.errors||[]).join('；')||'后端结构校验未通过。',true);return;}
-    const response=ui.isNew?await api.integration.createTask(cleanConfig(draft)):await api.integration.save(draft.id,cleanConfig(draft));draft=clone(response.config||response);original=clone(draft);ui.isNew=false;ui.revision=0;ui.validation=validation;ui.filterText=filterText(draft.filters);ui.filterDirty=false;render();feedback(`已保存 · 版本 ${draft.version}；修改后的任务需显式启用。`);onSaved(draft);
+  if(action==='save')return perform('正在保存草稿…',async()=>{
+    await parseFilters();
+    const response=ui.isNew?await api.integration.createTask(cleanConfig(draft)):await api.integration.save(draft.id,cleanConfig(draft));
+    draft=clone(response.config||response);original=clone(draft);ui.isNew=false;ui.revision=0;ui.validation=null;ui.preview=null;ui.filterText=filterText(draft.filters);ui.filterDirty=false;render();
+    feedback(`草稿已保存 · ${publicationSummary(draft)}；当前运行配置未改变。`);onSaved(draft);
   });
-  if(action==='preview')return perform('正在读取已保存版本的真实预览…',async()=>{
-    if(ui.revision||ui.isNew)throw new Error('请先保存当前修改，再读取已保存版本的预览。');const raw=ui.previewInputs.record_key.trim();
+  if(action==='publish'||action==='discard-draft')return perform(action==='publish'?'正在校验并发布…':'正在恢复发布配置…',async()=>{
+    if(ui.isNew||ui.revision)throw new Error('请先保存当前修改，再操作已保存草稿。');
+    const publishing=action==='publish';
+    if(!await confirmAction({title:publishing?'发布任务':'放弃草稿修改',
+      message:publishing?`发布“${draft.name}”？通过校验后，后续执行将使用新配置。${draft.enabled?'任务保持启用。':'发布后仍停用，请在列表中显式启用。'}`:'将已保存草稿恢复为当前发布配置；未发布修改将丢失，运行配置不变。',
+      confirmText:publishing?'确认发布':'放弃修改',tone:'warning'}))return;
+    draft=clone(await (publishing?api.integration.publish(draft.id,publicationPayload(draft)):api.integration.discardDraft(draft.id,publicationPayload(draft))));
+    original=clone(draft);ui.revision=0;ui.validation=null;ui.preview=null;ui.filterText=filterText(draft.filters);ui.filterDirty=false;ui.targetMetadata=draft.target_options?.target_metadata_review||null;render();
+    if(!publishing){await Promise.all([loadSource(),loadTargetOrganizations(),reviewDependencies()]);render();}
+    feedback(publishing?`已发布 ${publicationLabel(draft)} · ${draft.enabled?'运行中':'未启用'}`:'已恢复为发布配置。');onSaved(draft);
+  });
+  if(action==='preview')return perform('正在读取已保存草稿的真实预览…',async()=>{
+    if(ui.revision||ui.isNew)throw new Error('请先保存当前修改，再读取已保存草稿的预览。');const raw=ui.previewInputs.record_key.trim();
     const limits=['document_limit','row_limit'].map(key=>Number(ui.previewInputs[key]));if(limits.some(number=>!Number.isInteger(number)||number<1))throw new Error('预览上限必须为正整数。');
     ui.preview=await api.integration.preview(draft.id,{record_key:raw?previewRecordKey(raw,draft.target_options?.trigger_selector):null,document_limit:limits[0],row_limit:limits[1]});render();feedback('已读取真实预览，未提交目标系统。');
   });
@@ -487,7 +507,7 @@ async function testConnection(kind){
 async function readOnly(kind){
   for(const input of dialog.querySelectorAll('[data-recon]'))ui.recon[input.dataset.recon]=input.value;
   return perform('正在请求只读接口…',async()=>{
-    if(ui.isNew||ui.revision)throw new Error('只读核查使用已保存配置，请先保存。');
+    if(ui.isNew||ui.revision||draft.has_unpublished_changes)throw new Error('核查与对账只使用已发布配置；请先发布或放弃草稿修改，避免证据归属混淆。');
     if(kind==='plan')ui.readonlyResult=await api.integration.readonlyPlan(draft.id);
     if(kind==='inspection')ui.readonlyResult=await api.integration.runInspection(draft.id);
     if(kind==='runs')ui.readonlyResult=await api.integration.readonlyRuns(draft.id);
@@ -499,20 +519,20 @@ function renderDock(){
   document.querySelector('#task-draft-dock')?.remove();const dock=document.createElement('button');dock.id='task-draft-dock';dock.className='task-draft-dock';dock.innerHTML=`${icon('edit',18)}<span>继续配置 · ${esc(draft.name||'新建任务')}</span>${icon('restore',16)}`;dock.addEventListener('click',()=>{dock.remove();dialog.showModal();});document.body.append(dock);
 }
 function closeEditor(){
-  if(ui.busy)return;
-  if(ui.revision){feedback('草稿已收起，未保存的修改仍保留；点击右下方继续配置。');dialog.close();renderDock();return;}
+  if(ui?.busy)return;
+  if(ui?.revision){feedback('草稿已收起，未保存的修改仍保留；点击右下方继续配置。');dialog.close();renderDock();return;}
   dialog.close();document.querySelector('#task-draft-dock')?.remove();openEpoch++;draft=null;expressionController?.dispose();
 }
 async function loadEditor(id,callback,startStep='basic',readOnlyOnly=false){
   ensure();
   if(draft && (dialog.open||ui.revision)){if(!dialog.open){document.querySelector('#task-draft-dock')?.remove();dialog.showModal();}feedback('当前草稿尚在编辑，请先保存；不会用另一项任务覆盖。',true);return;}
   const epoch=++openEpoch;onSaved=callback||(()=>{});
-  dialog.classList.add('maximized');dialog.innerHTML='<div class="editor-loading"><h2>正在读取任务与目录</h2></div>';dialog.showModal();
+  dialog.classList.add('maximized');dialog.innerHTML='<div class="editor-loading"><h2>正在读取任务与目录</h2><button type="button" class="button secondary" data-action="close">取消并返回任务列表</button></div>';dialog.showModal();
   ui={step:startStep,isNew:!id,readOnlyOnly,revision:0,visited:new Set(),reviewVisible:false,validation:null,preview:null,filterText:'',filterDirty:false,filterError:'',sourceError:'',loadErrors:[],removedReferences:[],feedback:'配置已读取',feedbackError:false,targetOrganizations:[],targetOrganizationsError:'',directorySelected:new Set(),selectedEntity:-1,selectedMapping:0,sourceSearch:'',fieldSearch:'',mappingSearch:'',previewInputs:{record_key:'',document_limit:'10',row_limit:'100'},recon:{fields:'',keys:'',detail_fields:'',detail_keys:''},busy:false};
   try{
-    draft=id?clone(await api.integration.task(id)):{id:`task-${crypto.randomUUID()}`,name:'',target_system:'kingdee',target_type:'',source_id:'',source_database:'',target_account:'',target_profile_id:'',execution_mode:'manual',schedule:'',enabled:false,status:'draft',source_entities:[],joins:[],filters:[],mappings:[],target_actions:['Save','Submit','Audit'],target_options:{},version:1,remark:'',detail_entity:''};
+    const loaded=id?clone(await (readOnlyOnly?api.integration.published(id):api.integration.task(id))):{id:`task-${crypto.randomUUID()}`,name:'',target_system:'kingdee',target_type:'',source_id:'',source_database:'',target_account:'',target_profile_id:'',execution_mode:'manual',schedule:'',enabled:false,status:'draft',published_version:null,has_unpublished_changes:true,source_entities:[],joins:[],filters:[],mappings:[],target_actions:['Save','Submit','Audit'],target_options:{},version:1,remark:'',detail_entity:''};
     if(epoch!==openEpoch)return;
-    draft=draft.config||draft;draft.target_options??={};draft.target_options.shared_context??={variables:{}};draft.target_options.shared_context.variables??={};original=clone(draft);ui.targetMetadata=draft.target_options?.target_metadata_review||null;
+    draft=loaded.config||loaded;if(readOnlyOnly){draft.published_version=draft.version;draft.has_unpublished_changes=false;}draft.target_options??={};draft.target_options.shared_context??={variables:{}};draft.target_options.shared_context.variables??={};original=clone(draft);ui.targetMetadata=draft.target_options?.target_metadata_review||null;
     const result=await Promise.allSettled([api.integration.catalog(),api.integration.sources(),api.integration.targets()]);if(epoch!==openEpoch)return;
     catalog=result[0].status==='fulfilled'?result[0].value:{};connections={sources:result[1].status==='fulfilled'?result[1].value.items||[]:[],targets:result[2].status==='fulfilled'?result[2].value.items||[]:[]};result.forEach((r,i)=>{if(r.status==='rejected')ui.loadErrors.push(`${['业务目录','来源连接','目标连接'][i]}：${r.reason.message}`);});
     ui.filterText=filterText(draft.filters);render();
@@ -524,9 +544,11 @@ async function loadEditor(id,callback,startStep='basic',readOnlyOnly=false){
     if(draft.target_type&&draft.target_profile_id&&draft.target_account)background.push(refreshTargetMetadata().then(()=>{if(epoch===openEpoch)render();}).catch(()=>{}));
     await Promise.allSettled(background);
     if(epoch===openEpoch)render();
-  }catch(error){draft=null;dialog.close();throw error;}
+  }catch(error){if(epoch!==openEpoch)return;draft=null;dialog.close();throw error;}
 }
 export const openTaskEditor=(id,callback)=>loadEditor(id,callback,'basic',false);
 export const openNewTaskEditor=callback=>loadEditor(null,callback,'basic',false);
 
 
+
+export const taskEditorNeedsProtection=()=>Boolean(ui?.revision||ui?.busy);
