@@ -12,6 +12,10 @@ if(args.Length==3&&args[0]=="--integration-components")
 {
  await ComponentIntegration(Path.GetFullPath(args[1]),Path.GetFullPath(args[2]));return;
 }
+if(args.Length==4&&args[0]=="--integration-adopt")
+{
+ await AdjacentDatabaseIntegration(Path.GetFullPath(args[1]),Path.GetFullPath(args[2]),Path.GetFullPath(args[3]));return;
+}
 
 var passed=0;var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-tests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 void Case(string name,Action test,bool reject=false){var failed=false;try{test();}catch{failed=true;}if(failed!=reject)throw new Exception(name+" unexpected result");passed++;Console.WriteLine("PASS "+name);}
@@ -70,6 +74,32 @@ static async Task Integration(string package)
 }
 
 static int FreePort(){var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();var port=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();return port;}
+
+static async Task AdjacentDatabaseIntegration(string package,string sourceDatabase,string sourceCacheDatabase)
+{
+ var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-adopt-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=new InstallLayout(root,Path.Combine(root,"Jev.Launcher.exe"),Path.Combine(root,"store"),Path.Combine(root,"downloads"),Path.Combine(root,"staging"),Path.Combine(root,"launcher.settings.json"),Path.Combine(root,"bootstrap-state.json"));
+ var adjacentDatabase=Path.Combine(root,"sqlite.db");var adjacentCacheDatabase=Path.Combine(root,"cache.db");File.Copy(sourceDatabase,adjacentDatabase);File.Copy(sourceCacheDatabase,adjacentCacheDatabase);var databaseHash=Hash(adjacentDatabase);var cacheHash=Hash(adjacentCacheDatabase);
+ var port=FreePort();var handler=new ReleaseHandler(package);handler.Manifest=handler.BuildManifest("integration-adopt",port);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
+ try
+ {
+  var app=new BootstrapApplication(layout,http,progress,new Uri("https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/latest/download/jev-release-manifest.json"),(_,_)=>{},TimeSpan.FromSeconds(3));await app.RunAsync(new BootstrapOptions(false,null));
+  var controller=new ManagedController(layout,layout.Controller("integration-adopt"));var status=controller.Status("production");if(status.GetProperty("status").GetString()!="running")throw new Exception("adopted install not running");var data=status.GetProperty("data_root").GetString()!;
+  var profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
+  if(Hash(adjacentDatabase)!=databaseHash||Hash(adjacentCacheDatabase)!=cacheHash)throw new Exception("adjacent databases changed");
+  if(Hash(Path.Combine(data,"sqlite.db"))!=databaseHash||Hash(Path.Combine(data,"cache.db"))!=cacheHash)throw new Exception("profile databases differ from adjacent sources");
+  Console.WriteLine("PASS integration-adjacent-databases-adopted");
+ }
+ finally
+ {
+  try
+  {
+   var profileFile=Path.Combine(layout.Store,"profiles","production","profile.json");if(File.Exists(profileFile)){using var doc=System.Text.Json.JsonDocument.Parse(File.ReadAllText(profileFile));var release=doc.RootElement.GetProperty("release_id").GetString()!;var controller=new ManagedController(layout,layout.Controller(release));var status=controller.Status("production");if(status.GetProperty("status").GetString()!="stopped"){var profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);}}
+   foreach(var file in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);Directory.Delete(root,true);
+  }catch{}
+ }
+}
+
+static string Hash(string path){using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}
 
 static async Task ComponentIntegration(string manifestPath,string assets)
 {
