@@ -11,7 +11,7 @@ public static class Program
  {
   try
   {
-   var options=BootstrapOptions.Parse(args);var layout=InstallLayout.Default().WithConfig(options.ConfigFile);var current=Environment.ProcessPath??throw new InvalidOperationException("无法确定JEV引导程序路径。");
+   var options=BootstrapOptions.Parse(args);var current=Environment.ProcessPath??throw new InvalidOperationException("无法确定JEV引导程序路径。");var layout=InstallLayout.ForExecutable(current).WithConfig(options.ConfigFile);
    if(!layout.IsStableExecutable(current)){InstallStableEntry(current,layout.BootstrapExecutable,args);return 0;}
    using var progress=new BootstrapProgress();using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=true}){Timeout=TimeSpan.FromMinutes(20)};
    http.DefaultRequestHeaders.UserAgent.ParseAdd("JEV-Bootstrap/0.1.0");await new BootstrapApplication(layout,http,progress,StableManifest).RunAsync(options);return 0;

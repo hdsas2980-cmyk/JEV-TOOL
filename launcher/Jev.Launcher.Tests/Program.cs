@@ -73,6 +73,8 @@ Case("local-rejects-other-root",()=>local.ValidateStatus(JsonSerializer.Serializ
 Case("local-rejects-other-exe",()=>local.ValidateStatus(JsonSerializer.SerializeToElement(new{data_root=package,executable=exe})),true);
 Case("local-missing-install-refused",()=>LauncherSettings.Local(Path.Combine(work,"absent")),true);
 Case("local-runtime-path-is-internal",()=>{if(local.Controller!=Path.Combine(package,"Runtime","jev-runtime.exe"))throw new Exception(local.Controller);});
+Case("managed-directory-paths-are-visible",()=>{if(bound.InstallDirectory()!=work||bound.DataDirectory()!=instance.DataRoot)throw new Exception();});
+Case("local-directory-paths-are-visible",()=>{if(local.InstallDirectory()!=package||local.DataDirectory()!=package)throw new Exception();});
 Case("launcher-location-uses-root-entry",()=>{if(LauncherLocation.EntryDirectory(@"C:\JEV\Jev.Launcher.exe")!=@"C:\JEV")throw new Exception();});
 Case("launcher-location-rejects-empty",()=>LauncherLocation.EntryDirectory(" "),true);
 Case("launcher-location-rejects-relative",()=>LauncherLocation.EntryDirectory(@"GUI\Jev.Launcher.exe"),true);
@@ -91,6 +93,8 @@ var mainCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","MainWind
 var appCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","App.xaml.cs"));
 var runtimeJobCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","RuntimeJob.cs"));
 Case("data-ui-separates-connection-backup-runtime",()=>{foreach(var marker in new[]{"数据库连接","备份计划","运行存储与迁移"})if(!xaml.Contains(marker))throw new Exception(marker);});
+Case("service-ui-shows-install-and-data-paths",()=>{foreach(var marker in new[]{"InstallPathText","DataPathText","打开安装目录","打开数据目录"})if(!xaml.Contains(marker)&&!mainCode.Contains(marker))throw new Exception(marker);});
+Case("managed-desktop-control-uses-data-root",()=>{var clientCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","LauncherClient.cs"));if(clientCode.Contains("请使用安装包内的 JEV 程序编辑参数")||!clientCode.Contains("Settings.Instance?.DataRoot"))throw new Exception();});
 Case("data-ui-tests-current-values-without-save",()=>{if(!xaml.Contains("测试使用当前填写值")||!dataCode.Contains("expected_revision")||!dataCode.Contains("ConnectionValues()"))throw new Exception();});
 Case("data-ui-dynamic-engine-fields",()=>{foreach(var marker in new[]{"StorageSqliteChoice","StorageMssqlChoice","StorageMysqlChoice","StorageTlsPanel","StorageBackupToolPanel"})if(!xaml.Contains(marker)&&!dataCode.Contains(marker))throw new Exception(marker);});
 Case("settings-ui-labels-above-inputs",()=>{if(mainCode.Contains("row.ColumnDefinitions")||!mainCode.Contains("content.Children.Add(input)"))throw new Exception();});

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
   _client=client;_instance=client.Settings.Instance!;_startHidden=startHidden;_startupConfig=startupConfig;InitializeComponent();
   CurrentVersion.Text=Instance.ReleaseId;EndpointText.Text=$"http://{Instance.Host}:{Instance.Port}";
   RuntimeType.Text=Instance.TestOnly?"开发环境":"本机安装";
+  InstallPathText.Text=_client.Settings.InstallDirectory();DataPathText.Text=_client.Settings.DataDirectory();
   _tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,Text="JEV · 状态待核对",Visible=true};
   var menu=new Forms.ContextMenuStrip();menu.Items.Add("打开控制台",null,(_,_)=>RestoreWindow());
   _trayOpen=(Forms.ToolStripMenuItem)menu.Items.Add("打开 JEV 工作台",null,(_,_)=>OpenWorkspace());
@@ -172,6 +173,9 @@ public partial class MainWindow : Window
   }catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;SettingsPanel.IsEnabled=true;SaveSettingsButton.IsEnabled=true;ReloadSettingsButton.IsEnabled=true;}
  }
  private void LogsClick(object sender,RoutedEventArgs e){try{Process.Start(new ProcessStartInfo(_client.Settings.LogDirectory()){UseShellExecute=true});}catch(Exception ex){Notify(ex.Message,true);}}
+ private void InstallDirectoryClick(object sender,RoutedEventArgs e)=>OpenDirectory(_client.Settings.InstallDirectory(),"安装目录");
+ private void DataDirectoryClick(object sender,RoutedEventArgs e)=>OpenDirectory(_client.Settings.DataDirectory(),"数据目录");
+ private void OpenDirectory(string path,string label){try{if(!Directory.Exists(path))throw new InvalidOperationException(label+"不存在。");Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch(Exception ex){Notify("无法打开"+label+"："+ex.Message,true);}}
  private string Diagnostic()=>string.Join(Environment.NewLine,new[]{"JEV 诊断",$"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss zzz}",$"状态：{Friendly(_status)}",$"核对时间：{(_checked.HasValue?_checked.Value.ToString("yyyy-MM-dd HH:mm:ss"):"尚未核对")}",$"当前构建：{Instance.ReleaseId}",$"内容指纹：{Instance.ContentHash}",$"环境：{(Instance.TestOnly?"开发环境":"本机安装")}",$"本机地址：http://{Instance.Host}:{Instance.Port}",PidText.Text,"","本次控制操作（不包含控制器原始输出）："}.Concat(_events));
  private void DiagnosticClick(object sender,RoutedEventArgs e){
   var dialog=new Window{Title="JEV · 本机诊断",Owner=this,Width=760,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(244,247,245))};

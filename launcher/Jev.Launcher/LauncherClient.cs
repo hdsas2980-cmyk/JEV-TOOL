@@ -54,6 +54,8 @@ public sealed record LauncherSettings(string Store,string Controller,string Cont
   if(!Directory.Exists(path))throw new InvalidOperationException("当前安装尚未产生日志目录；没有打开其他目录。");
   for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)if((d.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("日志目录包含重解析点，拒绝跳转。");return path;
  }
+ public string InstallDirectory()=>PackageRoot??Path.GetDirectoryName(Store)??throw new InvalidOperationException("无法确定安装目录。");
+ public string DataDirectory()=>Instance?.DataRoot??throw new InvalidOperationException("无法确定数据目录。");
  internal static bool SamePath(string a,string b)=>Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase);
  public void ValidateController(){
   if(PackageRoot!=null){ValidateBinding();return;}
@@ -96,9 +98,11 @@ public sealed class LauncherClient
  public Task<JsonElement> DataAsync(string action,object? payload=null)=>DesktopAsync(action,payload);
  public Task<JsonElement> RevealSecretAsync(string key,string revision)=>DesktopAsync("reveal-secret",new{key,expected_revision=revision});
  private async Task<JsonElement> DesktopAsync(string action,object? payload=null){
-  if(Settings.PackageRoot==null)throw new InvalidOperationException("请使用安装包内的 JEV 程序编辑参数。");
-  var info=new ProcessStartInfo(Settings.Controller){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=payload!=null,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,WorkingDirectory=Settings.PackageRoot};
-  info.ArgumentList.Add("--root");info.ArgumentList.Add(Settings.PackageRoot);info.ArgumentList.Add("--desktop-control");info.ArgumentList.Add(action);
+  var root=Settings.PackageRoot??Settings.Instance?.DataRoot??throw new InvalidOperationException("未绑定当前安装数据目录。");
+  if(Settings.PackageRoot==null)await Task.Run(()=>{Settings.ValidateBinding();Settings.ValidateController();});
+  if(!Directory.Exists(root))throw new InvalidOperationException("当前安装数据目录不存在。");
+  var info=new ProcessStartInfo(Settings.Controller){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=payload!=null,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,WorkingDirectory=root};
+  info.ArgumentList.Add("--root");info.ArgumentList.Add(root);info.ArgumentList.Add("--desktop-control");info.ArgumentList.Add(action);
   foreach(var key in new List<string>(info.Environment.Keys))if(key.StartsWith("JEV_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("NX_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("DINGTALK_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("PYTHON",StringComparison.OrdinalIgnoreCase))info.Environment.Remove(key);
   using var process=Process.Start(info)??throw new InvalidOperationException("无法启动配置服务。");
   var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();

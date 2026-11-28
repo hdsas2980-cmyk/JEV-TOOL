@@ -49,7 +49,7 @@ JEV\
 
 ### 在线引导与增量更新
 
-公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行固定到 `%LOCALAPPDATA%\JEV`，下载并校验完整编译环境，创建受管正式 profile、双库和随机管理员/API 密钥，通过 HTTP 健康检查后再打开 GUI。
+公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行以该 EXE 所在目录作为安装根目录，在同目录生成规范入口、版本仓、下载缓存和稳定数据目录，创建受管正式 profile、双库和随机管理员/API 密钥，通过 HTTP 健康检查后再打开 GUI。
 
 完整离线包固定命名为 `release-20261128-143214-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；后续版本按组件 SHA-256 复用本地缓存。程序版本进入不可变 Release Store，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
 

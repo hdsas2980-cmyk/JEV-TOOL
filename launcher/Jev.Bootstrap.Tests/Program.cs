@@ -15,6 +15,9 @@ if(args.Length==3&&args[0]=="--integration-components")
 
 var passed=0;var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-tests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 void Case(string name,Action test,bool reject=false){var failed=false;try{test();}catch{failed=true;}if(failed!=reject)throw new Exception(name+" unexpected result");passed++;Console.WriteLine("PASS "+name);}
+var entryDirectory=Path.Combine(root,"entry");Directory.CreateDirectory(entryDirectory);var remoteEntry=Path.Combine(entryDirectory,"remote-Jev.Launcher.exe");File.WriteAllText(remoteEntry,"fixture");var entryLayout=InstallLayout.ForExecutable(remoteEntry);
+Case("layout-installs-beside-remote-entry",()=>{if(entryLayout.Root!=entryDirectory||entryLayout.BootstrapExecutable!=Path.Combine(entryDirectory,"Jev.Launcher.exe")||entryLayout.Store!=Path.Combine(entryDirectory,"store")||entryLayout.Downloads!=Path.Combine(entryDirectory,"downloads"))throw new Exception();});
+Case("layout-rejects-relative-entry",()=>InstallLayout.ForExecutable("remote-Jev.Launcher.exe"),true);
 Case("arguments",()=>{var value=BootstrapOptions.Parse(["--startup","--config",Path.Combine(root,"x.json")]);if(!value.Startup||value.ConfigFile==null)throw new Exception();});
 Case("arguments-reject-unknown",()=>BootstrapOptions.Parse(["--candidate"]),true);
 var assetBytes=System.Text.Encoding.UTF8.GetBytes("asset");var sha=Convert.ToHexString(SHA256.HashData(assetBytes)).ToLowerInvariant();
