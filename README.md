@@ -1,6 +1,6 @@
 # JEV工作台
 
-JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶和集成领域代码均位于本项目 `backend/src/jev_workspace/core`，运行、测试和打包不依赖相邻旧工程。当前目录同时保留早期设计审核原型和正式前端/后端实现；正式运行入口是 `backend` 发布包，不使用原型中的演示数据。
+JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶和集成领域代码均位于本项目 `backend/src/jev_workspace/core`，运行、测试和打包不依赖相邻旧工程。仓库只保留正式前端、后端、Launcher、测试和已脱敏交付证据；本地样本、来源侧审计信息、恢复的 Delphi 代码和历史原型不进入版本库。
 
 ## 当前正式实现
 
@@ -71,7 +71,7 @@ npm run build
 Get-ChildItem src -Filter *.js | ForEach-Object { node --check $_.FullName }
 ```
 
-`design/design-tokens.json` 是设计令牌唯一来源；`scripts/build-tokens.mjs` 生成正式前端使用的 `frontend/src/tokens.css`。`prototype/` 仅作为历史审核参考，不是正式运行入口。
+`design/design-tokens.json` 是设计令牌唯一来源；`scripts/build-tokens.mjs` 生成正式前端使用的 `frontend/src/tokens.css`。历史原型仅保留在本地参考目录，不属于正式源码和发布输入。
 
 ## 后端回归
 
@@ -87,7 +87,6 @@ Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
 - `frontend/`：正式 Web 前端，无 mock/fixture 业务数据。
 - `backend/`：headless FastAPI 工厂、管理 API、NX 触发 API 和 Windows 打包脚本。
 - `design/`：设计令牌与 AppShell 规范。
-- `prototype/`：历史审核原型，不参与正式服务。
 - `docs/`：评估、契约和交付说明。
 - `artifacts/`：测试证据、回滚点和联调记录，不放密码、API Key 或 access token。
 - `launcher/`：Windows WPF 主程序源码；业务逻辑不在此重复实现。

@@ -68,3 +68,10 @@ desktop.ini
 /launcher/**/obj/
 /launcher/dist/
 /.tools/
+
+# Local samples, source-side audits, recovered Delphi code and prototypes
+/样本/
+/audit-*.json
+/tmp_render*.txt
+/ImgTool-delphi/
+/prototype/
