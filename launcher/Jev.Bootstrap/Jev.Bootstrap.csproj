@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <RuntimeIdentifier Condition="'$(BootstrapNativeAot)' == 'true'">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(BootstrapNativeAot)' == 'true'">true</SelfContained>
+    <PublishAot Condition="'$(BootstrapNativeAot)' == 'true'">true</PublishAot>
+    <PublishSingleFile Condition="'$(BootstrapNativeAot)' == 'true'">true</PublishSingleFile>
+    <RuntimeFrameworkVersion Condition="'$(BootstrapNativeAot)' == 'true'">9.0.22</RuntimeFrameworkVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IlcOptimizationPreference>Size</IlcOptimizationPreference>
+    <StripSymbols>true</StripSymbols>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Jev.Launcher</AssemblyName>
+    <RootNamespace>Jev.Bootstrap</RootNamespace>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>..\Jev.Launcher\Assets\jev.ico</ApplicationIcon>
+  </PropertyGroup>
+</Project>

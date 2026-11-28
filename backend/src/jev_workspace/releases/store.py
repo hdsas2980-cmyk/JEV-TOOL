@@ -317,6 +317,66 @@ class ReleaseStore:
             self.journal("compacted", **result)
         return result
 
+    def prune(self, keep_release_ids):
+        """Retain explicit/profile rollback releases and collect unreferenced objects."""
+        keep = {identifier(value) for value in keep_release_ids}
+        profiles = self.root / "profiles"
+        if profiles.exists():
+            for path in profiles.glob("*/profile.json"):
+                try:
+                    profile = read_json(path, 65536)
+                except (OSError, ValueError, ReleaseError) as exc:
+                    raise ReleaseError("运行配置无法核验，拒绝清理任何版本。") from exc
+                for key in ("release_id", "previous_release_id"):
+                    value = profile.get(key)
+                    if value:
+                        keep.add(identifier(value))
+        removed = []
+        releases = self.root / "releases"
+        for path in sorted(releases.iterdir()):
+            if path.name.startswith(".") or path.name in keep:
+                continue
+            identifier(path.name)
+            no_links(path)
+            manifest = self.manifest(path.name)
+            self.verify(path.name)
+            for row in manifest["files"]:
+                target = no_links(path / "payload" / row["path"])
+                if target.exists():
+                    if os.name == "nt":
+                        target.chmod(stat.S_IREAD | stat.S_IWRITE)
+                    target.unlink()
+            for folder in sorted((p for p in path.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+                no_links(folder)
+                folder.rmdir()
+            (path / "manifest.json").unlink()
+            path.rmdir()
+            removed.append(path.name)
+        referenced = set()
+        for path in releases.glob("*/manifest.json"):
+            manifest = read_json(path)
+            referenced.update(row["sha256"] for row in manifest.get("files", []))
+        removed_objects = 0
+        removed_bytes = 0
+        for obj in (self.root / "objects").glob("*/*"):
+            if not obj.is_file() or obj.name.startswith(".") or obj.name in referenced:
+                continue
+            no_links(obj)
+            removed_bytes += obj.stat().st_size
+            if os.name == "nt":
+                obj.chmod(stat.S_IREAD | stat.S_IWRITE)
+            obj.unlink()
+            removed_objects += 1
+        if os.name == "nt":
+            for sha in referenced:
+                obj = self.root / "objects" / sha[:2] / sha
+                if obj.is_file():
+                    obj.chmod(stat.S_IREAD)
+        self.journal("pruned", keep=sorted(keep), removed=removed,
+                     removed_objects=removed_objects, removed_bytes=removed_bytes)
+        return {"kept": sorted(keep), "removed": removed,
+                "removed_objects": removed_objects, "removed_bytes": removed_bytes}
+
     def inventory(self):
         versions, errors = [], []
         for path in sorted((self.root / "releases").iterdir(), reverse=True):

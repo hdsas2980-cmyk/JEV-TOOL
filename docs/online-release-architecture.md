@@ -1,0 +1,25 @@
+# JEV 在线引导与增量发布
+
+## 两阶段交付边界
+
+1. `Jev.Launcher.exe` 是唯一面向用户的入口。NativeAOT 引导程序约 6 MiB，不依赖预装 .NET，不显示命令行窗口。首次运行把入口固定到 `%LOCALAPPDATA%\JEV`，从公开 GitHub Release 下载、校验并安装完整 JEV。
+2. 完整 GUI 与 Python 服务仍是独立受管进程。程序文件进入不可变 Release Store，现场配置和 `sqlite.db/cache.db` 位于稳定 profile 数据目录，更新不覆盖数据。
+3. 稳定渠道同时发布完整包 `release-20261128-143214-portable.zip` 和六个组件包。首次安装可组装全部组件；后续按组件 SHA-256 复用本地下载缓存，仅下载变化组件。
+4. 新版本只有在 Release Store 校验、服务启动和 `/v1/health` 通过后才写为当前版本。失败时回到上一个健康版本；清理只保留当前版本和一个回滚版本。
+
+## 安全与运行规则
+
+- 所有下载资产必须是 GitHub HTTPS、固定大小和 SHA-256；ZIP 拒绝绝对路径、`..`、重复路径和符号链接。
+- 网络失败时只启动已安装版本，不破坏当前安装。
+- 正式 profile 可以使用 8766；测试候选仍禁止占用 8766。
+- GUI 不暴露候选列表或任意版本切换；回滚是更新失败时的内部恢复能力。
+- SHA-256 提供完整性校验，但不独立证明发布者身份。当前发布依赖 GitHub 账号、仓库与 Release 权限；后续如配置离线发布私钥，可在同一清单协议增加签名而不改变安装布局。
+
+## 发布资产
+
+- `Jev.Launcher.exe`
+- `release-20261128-143214-portable.zip`
+- `release-20261128-143214-portable.zip.sha256`
+- `release-20261128-143214-component-{core,frontend,gui,runtime-core,runtime-database,runtime-vision}.zip`
+- `jev-release-manifest.json`
+- `jev-release-manifest.json.sha256`

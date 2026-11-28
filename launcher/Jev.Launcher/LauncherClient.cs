@@ -8,7 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 namespace Jev.Launcher;
-public sealed record LauncherSettings(string Store,string Controller,string ControllerSha256,string ControllerManifest,string ManifestSha256, InstalledInstance? Instance=null, string? PackageRoot=null)
+public sealed record LauncherSettings(string Store,string Controller,string ControllerSha256,string ControllerManifest,string ManifestSha256, InstalledInstance? Instance=null, string? PackageRoot=null, string? UserLauncher=null)
 {
  public static string RuntimeController(string root)=>Path.Combine(Path.GetFullPath(root),"Runtime","jev-runtime.exe");
  public static LauncherSettings Local(string root){
@@ -22,14 +22,15 @@ public sealed record LauncherSettings(string Store,string Controller,string Cont
   if(value.GetProperty("format").GetString()!="jev-service-console-v1")throw new InvalidOperationException("这不是单实例安装绑定；请由发布维护流程生成，不再支持候选管理配置。");
   var i=value.GetProperty("installed_instance");
   var instance=new InstalledInstance(i.GetProperty("profile").GetString()!,i.GetProperty("release_id").GetString()!,i.GetProperty("content_hash").GetString()!,Path.GetFullPath(i.GetProperty("data_root").GetString()!),i.GetProperty("host").GetString()!,i.GetProperty("port").GetInt32(),i.GetProperty("test_only").GetBoolean());
-  var settings=new LauncherSettings(Path.GetFullPath(value.GetProperty("store").GetString()!),Path.GetFullPath(value.GetProperty("controller").GetString()!),value.GetProperty("controller_sha256").GetString()!,Path.GetFullPath(value.GetProperty("controller_manifest").GetString()!),value.GetProperty("controller_manifest_sha256").GetString()!,instance);
+  var userLauncher=value.TryGetProperty("user_launcher",out var entry)&&!string.IsNullOrWhiteSpace(entry.GetString())?Path.GetFullPath(entry.GetString()!):null;
+  var settings=new LauncherSettings(Path.GetFullPath(value.GetProperty("store").GetString()!),Path.GetFullPath(value.GetProperty("controller").GetString()!),value.GetProperty("controller_sha256").GetString()!,Path.GetFullPath(value.GetProperty("controller_manifest").GetString()!),value.GetProperty("controller_manifest_sha256").GetString()!,instance,null,userLauncher);
   settings.ValidateBinding();settings.ValidateController();return settings;
  }
  public void ValidateBinding(){
   if(PackageRoot!=null){if(!SamePath(Controller,RuntimeController(PackageRoot))||!File.Exists(Controller))throw new InvalidOperationException("内部Python运行时缺失。");return;}
   var i=Instance??throw new InvalidOperationException("尚未绑定当前安装；不会搜索或挑选其他版本。");
   if(!System.Text.RegularExpressions.Regex.IsMatch(i.Profile,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||i.Profile.Contains("..")||!System.Text.RegularExpressions.Regex.IsMatch(i.ReleaseId,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||i.ReleaseId.Contains(".."))throw new InvalidOperationException("安装身份格式无效。");
-  if(i.Host!="127.0.0.1"||i.Port<1024||i.Port>65535||i.Port==8766)throw new InvalidOperationException("本机验收绑定无效；正式8766尚未纳管。");
+  if(i.Host!="127.0.0.1"||i.Port<1024||i.Port>65535||(i.TestOnly&&i.Port==8766))throw new InvalidOperationException("本机安装绑定无效。");
   if(!System.Text.RegularExpressions.Regex.IsMatch(i.ContentHash,@"^[0-9a-f]{64}$")||ControllerSha256.Length!=64)throw new InvalidOperationException("安装指纹无效。");
   if(!SamePath(i.DataRoot,Path.Combine(Store,"profiles",i.Profile,"data"))||!SamePath(ControllerManifest,Path.Combine(Store,"releases",i.ReleaseId,"manifest.json")))throw new InvalidOperationException("安装绑定路径不一致。");
   using var manifest=JsonDocument.Parse(File.ReadAllText(ControllerManifest,Encoding.UTF8));

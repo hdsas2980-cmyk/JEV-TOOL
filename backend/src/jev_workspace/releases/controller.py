@@ -52,8 +52,12 @@ class ReleaseController:
         value = read_json(self.profile_dir(name) / "profile.json", 65536)
         if value.get("name") != name or value.get("format") != "jev-profile-v1":
             raise ReleaseError("运行配置身份不匹配。")
-        if value.get("host") != "127.0.0.1" or type(value.get("port")) is not int or not 1024 <= value["port"] <= 65535 or value["port"] == 8766:
-            raise ReleaseError("首版启动壳仅管理本机1024以上端口。")
+        port = value.get("port")
+        test_only = value.get("test_only") is True
+        if value.get("host") != "127.0.0.1" or type(port) is not int or not 1024 <= port <= 65535:
+            raise ReleaseError("启动壳仅管理本机1024以上端口。")
+        if test_only and port == 8766:
+            raise ReleaseError("候选实例不得占用正式8766端口。")
         return value
 
     def data(self, profile):
@@ -64,8 +68,10 @@ class ReleaseController:
 
     def create_profile(self, name, release_id, port=8884, *, test_only=False):
         identifier(name)
-        if type(port) is not int or not 1024 <= port <= 65535 or port == 8766:
-            raise ReleaseError("本轮不纳管/恢复正式8766；请选择1024以上的独立候选端口。")
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ReleaseError("端口必须位于1024到65535之间。")
+        if test_only and port == 8766:
+            raise ReleaseError("候选实例不得占用正式8766端口。")
         if self.profile_dir(name).exists():
             raise ReleaseError("配置已存在，禁止覆盖数据库或环境。")
         manifest = self.store.manifest(release_id)
@@ -78,7 +84,7 @@ class ReleaseController:
         folder = self.profile_dir(name)
         data = folder / "data"
         data.mkdir(parents=True)
-        env = (f"# 独立候选配置，不承接正式业务数据\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
+        env = (f"# {'独立候选配置，不承接正式业务数据' if test_only else 'JEV受管正式安装配置'}\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
                f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
                f"JEV_DEV_AUTO_LOGIN={'true' if test_only else 'false'}\n"
                "JEV_OCR_WARMUP=false\nJEV_GATEWAY_ENABLED=true\nJEV_GATEWAY_ALLOW_WRITES=false\n"
@@ -119,7 +125,7 @@ class ReleaseController:
                     "JEV_DEPLOYMENT_PROFILE": "development" if profile["test_only"] else "production",
                     "JEV_DEV_AUTO_LOGIN": "true" if profile["test_only"] else "false"}
         if any(values.get(k) != v for k, v in required.items()):
-            raise ReleaseError("配置违反候选隔离合同（端口/开发身份/调度/写入）；未自动修正。")
+            raise ReleaseError("配置违反受管安装合同（端口/身份/调度/写入）；未自动修正。")
         forbidden = {"JEV_FRONTEND_DIR", "JEV_WORKSPACE_ROOT", "JEV_CONFIG_FILE", "JEV_RELEASE_ID",
                      "JEV_RELEASE_CONTENT_HASH", "JEV_KINGDEE_DB_FILE", "JEV_ATTENDANCE_DB_FILE"}
         if forbidden.intersection(values):
@@ -352,8 +358,10 @@ class ReleaseController:
         self.cas(profile, revision)
         self.require_stopped(profile)
         self.validate_config(profile)
-        if type(port) is not int or not 1024 <= port <= 65535 or port == 8766:
-            raise ReleaseError("仅允许独立候选端口；正式8766仍需另行授权。")
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ReleaseError("端口必须位于1024到65535之间。")
+        if profile.get("test_only") and port == 8766:
+            raise ReleaseError("候选实例不得占用正式8766端口。")
         if any(p.get("name") != name and p.get("port") == port for p in self.list_profiles()):
             raise ReleaseError("该端口已分配给另一个配置。")
         self.snapshot(profile)
@@ -390,6 +398,11 @@ class ReleaseController:
                 return {k: manifest[k] for k in ("release_id", "content_hash", "logical_bytes", "managed_protocol", "capabilities")}
             if action == "compact":
                 return self.store.compact(request["release_id"], apply=request.get("apply") is True)
+            if action == "prune":
+                keep = request.get("keep", [])
+                if not isinstance(keep, list) or len(keep) > 4:
+                    raise ReleaseError("保留版本列表无效。")
+                return self.store.prune(keep)
             if action == "create-profile":
                 return self.create_profile(request["profile"], request["release_id"], request.get("port", 8884), test_only=request.get("test_only") is True)
             if action == "start":

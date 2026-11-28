@@ -180,7 +180,7 @@ public partial class MainWindow : Window
   var text=new TextBox{Text=Diagnostic(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalContentAlignment=VerticalAlignment.Top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,0,0,14)};System.Windows.Automation.AutomationProperties.SetName(text,"诊断摘要");panel.Children.Add(text);
   copy.Click+=(_,_)=>{try{Clipboard.SetText(text.Text);copy.Content="已复制";}catch{copy.Content="复制失败，请手动选择";}};close.Click+=(_,_)=>dialog.Close();dialog.Content=panel;dialog.ShowDialog();
  }
- private string LauncherExecutable()=>Environment.ProcessPath??throw new InvalidOperationException("无法确定Launcher程序路径。");
+ private string LauncherExecutable()=>_client.Settings.UserLauncher??Environment.ProcessPath??throw new InvalidOperationException("无法确定Launcher程序路径。");
  private void RefreshStartupSetting(){
   try{if(_client.Settings.PackageRoot!=null)StartupRegistration.MigrateLegacyEntry(LauncherExecutable(),_startupConfig);StartupCheck.IsChecked=StartupRegistration.IsEnabled(LauncherExecutable(),_startupConfig);StartupCheck.IsEnabled=true;StartupStatusText.Text=StartupCheck.IsChecked==true?"已启用 · 登录后自动启动服务":"未启用 · 需手动启动服务";}
   catch(Exception ex){StartupCheck.IsChecked=false;StartupCheck.IsEnabled=false;StartupStatusText.Text="无法读取开机启动状态";StartupCheck.ToolTip=ex.Message;}

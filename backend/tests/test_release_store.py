@@ -136,8 +136,8 @@ def test_create_profile_is_separate_safe_and_no_overwrite(catalog):
     assert "secret_config" not in (controller.data(p) / "jev.env").read_text(encoding="utf-8")
     with pytest.raises(ReleaseError):
         controller.create_profile("candidate", "r1", 18885)
-    with pytest.raises(ReleaseError):
-        controller.create_profile("production", "r1", 8766)
+    production = controller.create_profile("production", "r1", 8766)
+    assert production["test_only"] is False and production["port"] == 8766
     with pytest.raises(ReleaseError):
         controller.create_profile("duplicate-port", "r1", 18884)
 
@@ -157,7 +157,7 @@ def test_env_drift_and_wrong_revisions_fail_closed(catalog):
     (c.data(p) / "jev.env").write_text("JEV_PORT=8766\n")
     with pytest.raises(ReleaseError, match="hash漂移"):
         c.start("candidate", 1)
-    with pytest.raises(ReleaseError, match="隔离合同"):
+    with pytest.raises(ReleaseError, match="安装合同"):
         c.validate_config(p, hash_check=False)
 
 
@@ -267,9 +267,23 @@ def test_capability_metadata_tampering_is_rejected(catalog):
 
 
 def test_manually_redirected_profile_cannot_start_formal_port(catalog):
-    c=ReleaseController(catalog[0].root);p=c.create_profile("qa","r1",18884)
+    c=ReleaseController(catalog[0].root);p=c.create_profile("qa","r1",18884,test_only=True)
     p["port"]=8766;c.save(p)
     with pytest.raises(ReleaseError):c.profile("qa")
+
+
+def test_prune_retains_current_and_previous_and_collects_objects(tmp_path):
+    store=ReleaseStore(tmp_path/"store")
+    for name,text in (("r1","one"),("r2","two"),("r3","three")):
+        store.register(bundle(tmp_path,name,frontend=text),name)
+    controller=ReleaseController(store.root)
+    profile=controller.create_profile("production","r2",8766)
+    profile["previous_release_id"]="r1";controller.save(profile)
+    result=store.prune(["r2"])
+    assert result["removed"]==["r3"]
+    assert (store.root/"releases/r1").is_dir() and (store.root/"releases/r2").is_dir()
+    assert not (store.root/"releases/r3").exists()
+    store.verify("r1");store.verify("r2")
 
 
 def test_register_dispatch_returns_compact_verified_manifest(tmp_path):

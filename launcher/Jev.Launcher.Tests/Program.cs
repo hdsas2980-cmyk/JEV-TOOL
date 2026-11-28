@@ -29,8 +29,9 @@ var instance=new InstalledInstance("qa",release,hash,Path.Combine(store,"profile
 var bound=new LauncherSettings(store,exe,Hash(exe),manifestFile,Hash(manifestFile),instance);
 Case("binding-exact-current-install",()=>{bound.ValidateBinding();bound.ValidateController();});
 Case("missing-binding-refuses-default",()=> (bound with {Instance=null}).ValidateBinding(),true);
-foreach(var bad in new[]{instance with {Profile="../bad"},instance with {ReleaseId="other"},instance with {ContentHash=new string('b',64)},instance with {Port=8766},instance with {Host="0.0.0.0"},instance with {DataRoot=Path.Combine(work,"elsewhere")}})
- Case("binding-refuses-drift-"+passed,()=> (bound with {Instance=bad}).ValidateBinding(),true);
+ foreach(var bad in new[]{instance with {Profile="../bad"},instance with {ReleaseId="other"},instance with {ContentHash=new string('b',64)},instance with {Port=8766},instance with {Host="0.0.0.0"},instance with {DataRoot=Path.Combine(work,"elsewhere")}})
+  Case("binding-refuses-drift-"+passed,()=> (bound with {Instance=bad}).ValidateBinding(),true);
+ Case("binding-allows-production-8766",()=> (bound with {Instance=instance with {Port=8766,TestOnly=false}}).ValidateBinding());
 JsonElement State(InstalledInstance i,int revision=4,string? executable=null)=>JsonSerializer.SerializeToElement(new{profile=new{name=i.Profile,release_id=i.ReleaseId,content_hash=i.ContentHash,host=i.Host,port=i.Port,test_only=i.TestOnly,revision},data_root=i.DataRoot,executable=executable??exe,status="stopped",pid=(int?)null});
 Case("status-exact-install",()=>bound.ValidateStatus(State(instance)));
 foreach(var bad in new[]{instance with {Profile="other"},instance with {ReleaseId="other"},instance with {ContentHash=new string('b',64)},instance with {Port=18887},instance with {Host="localhost"},instance with {TestOnly=false},instance with {DataRoot=work}})
