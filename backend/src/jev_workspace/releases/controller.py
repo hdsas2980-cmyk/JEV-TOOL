@@ -66,7 +66,8 @@ class ReleaseController:
     def save(self, profile):
         atomic_json(self.profile_dir(profile["name"]) / "profile.json", profile)
 
-    def create_profile(self, name, release_id, port=8884, *, test_only=False):
+    def create_profile(self, name, release_id, port=8884, *, test_only=False,
+                       adopt_adjacent_databases=False):
         identifier(name)
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ReleaseError("端口必须位于1024到65535之间。")
@@ -83,22 +84,40 @@ class ReleaseController:
                 raise ReleaseError("端口已分配给另一运行配置；不会自动换端口。")
         folder = self.profile_dir(name)
         data = folder / "data"
-        data.mkdir(parents=True)
-        env = (f"# {'独立候选配置，不承接正式业务数据' if test_only else 'JEV受管正式安装配置'}\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
-               f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
-               f"JEV_DEV_AUTO_LOGIN={'true' if test_only else 'false'}\n"
-               "JEV_OCR_WARMUP=false\nJEV_GATEWAY_ENABLED=true\nJEV_GATEWAY_ALLOW_WRITES=false\n"
-               "JEV_ATTENDANCE_SCHEDULER_ENABLED=false\nJEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false\n"
-               f"JEV_ADMIN_PASSWORD={secrets.token_urlsafe(32)}\nJEV_API_KEY={secrets.token_urlsafe(32)}\n")
-        (data / "jev.env").write_text(env, encoding="utf-8")
-        profile = {"format": "jev-profile-v1", "name": name, "release_id": release_id,
-                   "content_hash": manifest["content_hash"], "data_contract": 1,
-                   "host": "127.0.0.1", "port": port, "test_only": bool(test_only),
-                   "revision": 1, "previous_release_id": None, "created_at": stamp(),
-                   "config_hash": digest(data / "jev.env")}
-        self.save(profile)
-        self.store.journal("profile_created", profile=name, release_id=release_id, port=port, test_only=bool(test_only))
-        return profile
+        adopted = []
+        try:
+            data.mkdir(parents=True)
+            env = (f"# {'独立候选配置，不承接正式业务数据' if test_only else 'JEV受管正式安装配置'}\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
+                   f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
+                   f"JEV_DEV_AUTO_LOGIN={'true' if test_only else 'false'}\n"
+                   "JEV_OCR_WARMUP=false\nJEV_GATEWAY_ENABLED=true\nJEV_GATEWAY_ALLOW_WRITES=false\n"
+                   "JEV_ATTENDANCE_SCHEDULER_ENABLED=false\nJEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false\n"
+                   f"JEV_ADMIN_PASSWORD={secrets.token_urlsafe(32)}\nJEV_API_KEY={secrets.token_urlsafe(32)}\n")
+            (data / "jev.env").write_text(env, encoding="utf-8")
+            if adopt_adjacent_databases and not test_only:
+                from ..cli import _upgrade_imported_unified_schema, import_database
+                legacy_root = no_links(self.store.root.parent)
+                core_source = no_links(legacy_root / "sqlite.db")
+                cache_source = no_links(legacy_root / "cache.db")
+                if core_source.is_file():
+                    import_database(core_source, data / "sqlite.db")
+                    _upgrade_imported_unified_schema(data, data / "sqlite.db")
+                    adopted.append({"name": "sqlite.db", "sha256": digest(core_source)})
+                if cache_source.is_file():
+                    import_database(cache_source, data / "cache.db")
+                    adopted.append({"name": "cache.db", "sha256": digest(cache_source)})
+            profile = {"format": "jev-profile-v1", "name": name, "release_id": release_id,
+                       "content_hash": manifest["content_hash"], "data_contract": 1,
+                       "host": "127.0.0.1", "port": port, "test_only": bool(test_only),
+                       "revision": 1, "previous_release_id": None, "created_at": stamp(),
+                       "config_hash": digest(data / "jev.env")}
+            self.save(profile)
+            self.store.journal("profile_created", profile=name, release_id=release_id, port=port,
+                               test_only=bool(test_only), adopted_databases=adopted)
+            return profile
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
 
     def list_profiles(self):
         result = []
@@ -404,7 +423,9 @@ class ReleaseController:
                     raise ReleaseError("保留版本列表无效。")
                 return self.store.prune(keep)
             if action == "create-profile":
-                return self.create_profile(request["profile"], request["release_id"], request.get("port", 8884), test_only=request.get("test_only") is True)
+                return self.create_profile(request["profile"], request["release_id"], request.get("port", 8884),
+                                           test_only=request.get("test_only") is True,
+                                           adopt_adjacent_databases=request.get("adopt_adjacent_databases") is True)
             if action == "start":
                 return self.start(request["profile"], request.get("revision"))
             if action == "stop":

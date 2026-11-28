@@ -142,6 +142,26 @@ def test_create_profile_is_separate_safe_and_no_overwrite(catalog):
         controller.create_profile("duplicate-port", "r1", 18884)
 
 
+def test_first_managed_profile_adopts_adjacent_databases_without_changing_sources(catalog):
+    import sqlite3
+    controller = ReleaseController(catalog[0].root)
+    core = catalog[0].root.parent / "sqlite.db"
+    cache = catalog[0].root.parent / "cache.db"
+    with sqlite3.connect(core) as db:
+        db.execute("create table preserved_connection(id text primary key)")
+        db.execute("insert into preserved_connection values('source-1')")
+    with sqlite3.connect(cache) as db:
+        db.execute("create table preserved_cache(id text primary key)")
+        db.execute("insert into preserved_cache values('record-1')")
+    before = {path.name: digest(path) for path in (core, cache)}
+    profile = controller.create_profile("production", "r1", 8766, adopt_adjacent_databases=True)
+    with sqlite3.connect(controller.data(profile) / "sqlite.db") as db:
+        assert db.execute("select id from preserved_connection").fetchone()[0] == "source-1"
+    with sqlite3.connect(controller.data(profile) / "cache.db") as db:
+        assert db.execute("select id from preserved_cache").fetchone()[0] == "record-1"
+    assert before == {path.name: digest(path) for path in (core, cache)}
+
+
 def test_legacy_archived_not_falsely_switchable(tmp_path):
     c = ReleaseController(tmp_path / "store")
     c.store.register(bundle(tmp_path, managed=False), "old")

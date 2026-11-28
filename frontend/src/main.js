@@ -361,8 +361,8 @@ function renderIntegration() {
   if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
   const items = Array.isArray(state.data?.items) ? state.data.items : [];
   if (state.context === 'overview') return renderApiDocs('integration');
-  if (state.context === 'sources') return pageFrame('来源链接', '来源连接与数据目录', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据由独立管理面维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  if (state.context === 'sources') return pageFrame('来源链接', '来源连接、真实目录发现与只读凭据维护', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-source-connection">新增来源连接</button>');
+  if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-target-connection">新增目标连接</button>');
   if (state.context === 'logs') { const suffix = state.integrationLogTask ? ` · ${escapeHtml(state.integrationLogTask)}` : ''; return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文' + suffix, renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>' + (state.integrationLogTask ? '<button type="button" class="button secondary" data-action="clear-log-filter">查看全部日志</button>' : '')); }
   return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="count-badge">' + items.length + '</span></div><span class="toolbar-note">保存草稿 · 发布生效 · 启停不改版本</span></div>' + renderTaskTable(items) + '</section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
 }
@@ -593,6 +593,8 @@ async function handleAction(action, source = null) {
   if (action === 'clear-log-filter') return navigation.navigate({module:'integration',context:'logs'});
   if (action === 'close-execution-query') { state.executionQuery=null; renderContent(); return; }
   if (action === 'new-task') return openNewTaskEditor(reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if (action === 'new-source-connection') return openConnectionEditor('source', null, reloadCurrentPage());
+  if (action === 'new-target-connection') return openConnectionEditor('target', null, reloadCurrentPage());
   if (action === 'sync-people') return runAttendanceSync('people');
   if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }
   if (action === 'ocr-template-create') return openOcrTemplateEditor(null, reloadCurrentPage());

@@ -55,6 +55,8 @@ JEV\
 
 默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
 
+发布包不携带现场业务数据库或连接凭据。首次受管安装若在 `Jev.Launcher.exe` 同目录发现既有 `sqlite.db`、`cache.db`，会通过 SQLite 只读备份导入稳定数据目录，来源文件不删除、不覆盖；以后升级持续复用该数据目录。换电脑或更换 Windows 账号后，DPAPI 凭据需要在“集成服务 → 来源链接 / 目标链接”中使用新增按钮重新录入。
+
 生产目录落位后，由管理员明确指定实际运行服务的Windows账号并收紧ACL：
 
 ```powershell

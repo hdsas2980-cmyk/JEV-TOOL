@@ -34,7 +34,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
      }
      else
      {
-      var profileResult=controller.Call(new JsonObject{{"action","create-profile"},{"profile",manifest.Profile},{"release_id",manifest.ReleaseId},{"port",manifest.Port},{"test_only",false}},120);
+      var profileResult=controller.Call(new JsonObject{{"action","create-profile"},{"profile",manifest.Profile},{"release_id",manifest.ReleaseId},{"port",manifest.Port},{"test_only",false},{"adopt_adjacent_databases",true}},120);
       selected=ManagedProfile.Parse(profileResult) with {DataRoot=Path.Combine(layout.Store,"profiles",manifest.Profile,"data")};
      }
     }
