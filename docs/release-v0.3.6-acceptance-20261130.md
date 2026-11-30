@@ -82,3 +82,13 @@
 - `docs/development/JEV-GENERIC-COLLECTION-ASSESSMENT-20261130.md`
 - 本地详细证据：`backend/dist/evidence/v0.3.6/`，最终包证据在其`final/`子目录。
 - 公开远端核验结果另记发布回执；本文测试通过不替代远程发布成功回执。
+
+## 正式发布回执
+
+- GitHub已正式发布（非草稿、非预发布），latest为v0.3.6，标题JEV 0.3.6。
+- 版本源码提交：`e9546d61741943475f4df837cfec3fce85bcbe2b`；提交后源码内容指纹与最终构建完全一致。
+- 11个远端资产名称/大小/SHA-256一致；匿名latest清单、下载器、完整portable下载校验通过。
+- portable SHA-256：`ee9f163cbd33b7515889060173d0f69d9c1a3c7171dd5d03e31b27113b8015e2`，197607479 bytes。
+- 下载器SHA-256：`2f2789a839b6dde036a1c560629eb4f98a43cafb17f2f21482915b9c18e41b2d`，6652928 bytes。
+- 完整包安装测试同时通过配置漂移拒绝、显式恢复、升级流程：`PASS integration-drift-refusal-explicit-recovery-upgrade`。
+- 可复核的脱敏回执：`docs/acceptance/JEV-V036-PUBLICATION-20261130.json`。发布后回执提交仅补充文档，不改变v0.3.6二进制及其源码tag。

@@ -1,0 +1,138 @@
+{
+  "published": {
+    "release_id": 463167125,
+    "tag": "v0.3.6",
+    "title": "JEV 0.3.6",
+    "draft": false,
+    "prerelease": false,
+    "assets_verified": 11,
+    "names_sizes_sha256_match": true,
+    "url": "https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/tag/v0.3.6",
+    "target_commit": "e9546d61741943475f4df837cfec3fce85bcbe2b"
+  },
+  "public_download": {
+    "anonymous_public_download": true,
+    "latest_tag": "v0.3.6",
+    "manifest_matches_local": true,
+    "release_id": "release-20261130-173533",
+    "downloaded_and_verified": [
+      {
+        "name": "Jev.Launcher.exe",
+        "bytes": 6652928,
+        "sha256": "2f2789a839b6dde036a1c560629eb4f98a43cafb17f2f21482915b9c18e41b2d",
+        "seconds": 3.37
+      },
+      {
+        "name": "release-20261130-173533-portable.zip",
+        "bytes": 197607479,
+        "sha256": "ee9f163cbd33b7515889060173d0f69d9c1a3c7171dd5d03e31b27113b8015e2",
+        "seconds": 11.71
+      }
+    ],
+    "all_11_server_asset_digests_verified_separately": true
+  },
+  "packaging": {
+    "version": "0.3.6",
+    "release_id": "release-20261130-173533",
+    "files_verified": 782,
+    "assets_verified": 8,
+    "component_union_equals_portable": true,
+    "private_data_absent": true,
+    "public_env_safe": true,
+    "public_delivery_metadata": {
+      "product": "JEV",
+      "version": "0.3.6",
+      "distribution_scope": "public_clean_install",
+      "history_database_included": false,
+      "account_setup": "GUI_local_password_reset",
+      "upgrade_policy": "preserve_existing_data_root",
+      "real_business_acceptance": "not_performed",
+      "build_identity": "BUILD-IDENTITY.json"
+    },
+    "source_hash": "888eff994d3dbc1ba6e9316cca57d77d9928df263427bfbe44994d51b3127892",
+    "assets": [
+      {
+        "name": "jev-release-manifest.json",
+        "bytes": 3137,
+        "sha256": "4e066616f8ccedaaf24758a780d01704f091273a9b486abda194d81f88f21c4b"
+      },
+      {
+        "name": "jev-release-manifest.json.sha256",
+        "bytes": 93,
+        "sha256": "b1c5d5f67cf6e1c510399954b6d443d113613cce874bd91d7d70686a77a5ecc7"
+      },
+      {
+        "name": "Jev.Launcher.exe",
+        "bytes": 6652928,
+        "sha256": "2f2789a839b6dde036a1c560629eb4f98a43cafb17f2f21482915b9c18e41b2d"
+      },
+      {
+        "name": "release-20261130-173533-component-core.zip",
+        "bytes": 80042,
+        "sha256": "c894575f14e808951649d76b7194141d70032d007c37eec6708434e47467634d"
+      },
+      {
+        "name": "release-20261130-173533-component-frontend.zip",
+        "bytes": 387776,
+        "sha256": "a1ce458d8075812de800bb10ba2ed74dac2ff30cc0b30166c27bf032b0501e9e"
+      },
+      {
+        "name": "release-20261130-173533-component-gui.zip",
+        "bytes": 76384130,
+        "sha256": "ef6694e6587ac4784cafd63a2d3d5a2f885183326e776d09db387eb8a66458d5"
+      },
+      {
+        "name": "release-20261130-173533-component-runtime-core.zip",
+        "bytes": 32182112,
+        "sha256": "c1d468af20df7f7625300f0226bf6c6a9f4970d39f8168b7e8fc589e1ce210ea"
+      },
+      {
+        "name": "release-20261130-173533-component-runtime-database.zip",
+        "bytes": 2386653,
+        "sha256": "4bca03be717dae97915f8662ee4fef4c0f076b3d23e56bf1c9d69c89ae26b020"
+      },
+      {
+        "name": "release-20261130-173533-component-runtime-vision.zip",
+        "bytes": 86182891,
+        "sha256": "fb860ad07674fc4e668e1876b486ed803259397928b1a3c578cb2f8df05827d1"
+      },
+      {
+        "name": "release-20261130-173533-portable.zip",
+        "bytes": 197607479,
+        "sha256": "ee9f163cbd33b7515889060173d0f69d9c1a3c7171dd5d03e31b27113b8015e2"
+      },
+      {
+        "name": "release-20261130-173533-portable.zip.sha256",
+        "bytes": 104,
+        "sha256": "9efe493851d142c059d4ab7d0a0cda21f9172d089163ca5da860930d6ada67af"
+      }
+    ]
+  },
+  "regression": {
+    "backend": 1028,
+    "frontend": 305,
+    "gui": 130,
+    "bootstrap": 32,
+    "packaged_api": 24,
+    "packaged_lan": 15,
+    "external_collection": {
+      "mssql": 6,
+      "mysql": 6
+    },
+    "browser_scenarios": 13,
+    "final_browser_smoke": 3,
+    "bootstrap_flows": [
+      "first-install-health-rollback",
+      "drift-refusal-explicit-recovery-upgrade",
+      "component-install"
+    ]
+  },
+  "preserved_config_counts": {
+    "sources": 2,
+    "targets": 2,
+    "tasks": 12,
+    "suspended_tasks": 2
+  },
+  "real_business_acceptance": false,
+  "user_running_instance_changed": false
+}
