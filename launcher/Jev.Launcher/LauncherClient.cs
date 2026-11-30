@@ -95,6 +95,7 @@ public sealed class LauncherClient
  public async Task ControlAsync(string action,int revision){await CallAsync(Settings.ServiceRequest(action,revision));}
  public Task<JsonElement> ReadSettingsAsync()=>DesktopAsync("settings");
  public Task<JsonElement> SaveSettingsAsync(string revision,Dictionary<string,string> values)=>DesktopAsync("save-settings",new{expected_revision=revision,values});
+ public Task<JsonElement> AcceptSettingsAsync(string revision)=>DesktopAsync("accept-settings",new{expected_revision=revision});
  public Task<JsonElement> DataAsync(string action,object? payload=null)=>DesktopAsync(action,payload);
  public Task<JsonElement> RevealSecretAsync(string key,string revision)=>DesktopAsync("reveal-secret",new{key,expected_revision=revision});
  private async Task<JsonElement> DesktopAsync(string action,object? payload=null){

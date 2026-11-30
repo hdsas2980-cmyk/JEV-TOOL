@@ -121,6 +121,8 @@ def read_config(path: Path):
 
 
 def configuration_view(path: Path, effective=None, active_token_ttl_seconds=None, *, desktop=False):
+    from .releases.configuration import binding
+    managed = binding(path)
     raw, saved = read_config(path)
     items = []
     for key, spec in (SPECS | DESKTOP_SPECS if desktop else SPECS).items():
@@ -128,6 +130,8 @@ def configuration_view(path: Path, effective=None, active_token_ttl_seconds=None
         value = saved.get(key, spec["default"])
         secret = spec["kind"] == "secret"
         item = {"key": key, **spec, "secret": secret, "configured": bool(value), "restart_required": True}
+        if managed and key in {"JEV_HOST", "JEV_PORT"}:
+            item.update(read_only=True, help="受管安装的监听地址与端口由安装绑定固定。")
         if not secret:
             item.update(value=value, effective_value=current)
         items.append(item)
@@ -205,7 +209,8 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
 
 
 def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
-    with configuration_lock(path):
+    from .releases.configuration import managed_edit
+    with managed_edit(path), configuration_lock(path):
         raw, existing, updates, _ = validate_configuration(path, payload, desktop=desktop)
         output, remaining = [], dict(updates)
         for line in raw.decode("utf-8-sig").splitlines():

@@ -15,7 +15,7 @@ def source_state(project):
         for path in (project / relative).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix.lower() in {".py", ".js", ".mjs", ".css", ".json", ".spec", ".txt"}:
                 selected.add(path)
-    for folder in ("Jev.Launcher", "Jev.Launcher.Tests"):
+    for folder in ("Jev.Launcher", "Jev.Launcher.Tests", "Jev.Bootstrap", "Jev.Bootstrap.Tests"):
         selected.update(p for p in (project / "launcher" / folder).iterdir() if p.is_file() and p.suffix in {".cs", ".xaml", ".csproj"})
     selected.update((project / "launcher").glob("*.ps1"))
     selected.update((project / "launcher" / "Jev.Launcher" / "Assets").glob("*.ico"))

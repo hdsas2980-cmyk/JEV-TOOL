@@ -446,6 +446,7 @@ def migrate(root, *, held_service_guard=False):
 
 
 def status(root):
+    from .database_import import integration_counts
     _, saved = read_config(root / "jev.env")
     mode = "legacy" if legacy(root) else "unified"
     active_paths = paths(root)
@@ -456,6 +457,9 @@ def status(root):
         and safe_path(root, ".jev-external-migration.json").is_file()
     )
     return {"engine": engine, "layout": mode, "target": saved.get("JEV_STORAGE_TARGET", "sqlite"),
+            "integration": integration_counts(active_paths["core"]) if engine == "sqlite" else
+                {"available": False, "message": "当前为外部运行库；连接和任务以该外部数据库为准，不读取本机 SQLite 计数。"},
+            "core_import_available": engine == "sqlite",
             "external_switch_available": mode == "unified" and engine == "sqlite" and saved.get("JEV_STORAGE_TARGET") in {"mssql", "mysql"},
             "external_rollback_available": rollback_available,
             "switch_message": ("外部仓储适配已可迁移；必须停服并使用专用空目标库。" if engine == "sqlite" else
@@ -470,6 +474,13 @@ def status(root):
 
 
 def _write_internal_setting(path: Path, key: str, value: str) -> None:
+    from .releases.configuration import managed_edit
+    from .settings_api import configuration_lock
+    with managed_edit(path), configuration_lock(path):
+        _write_internal_setting_unlocked(path, key, value)
+
+
+def _write_internal_setting_unlocked(path: Path, key: str, value: str) -> None:
     raw, _ = read_config(path)
     lines = raw.decode("utf-8-sig").splitlines()
     output = []

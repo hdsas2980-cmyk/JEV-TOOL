@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 
 namespace Jev.Bootstrap;
 
-public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IProgressSink progress,Uri manifestUri,Action<string,BootstrapOptions>? launch=null,TimeSpan? healthTimeout=null,Uri? updateServer=null)
+public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IProgressSink progress,Uri manifestUri,Action<string,BootstrapOptions>? launch=null,TimeSpan? healthTimeout=null,Uri? updateServer=null,Func<string,bool>? confirmConfiguration=null)
 {
  public async Task RunAsync(BootstrapOptions options,CancellationToken token=default)
  {
@@ -29,7 +30,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
     {
      if(Directory.Exists(Path.Combine(layout.Store,"profiles",manifest.Profile)))
      {
-      selected=controller.ProfileFromStatus(manifest.Profile);
+      selected=PrepareProfile(controller,manifest.Profile);
       if(selected.ReleaseId!=manifest.ReleaseId){var result=controller.Call(new JsonObject{{"action","select"},{"profile",manifest.Profile},{"release_id",manifest.ReleaseId},{"revision",selected.Revision}},600);selected=ManagedProfile.Parse(result.GetProperty("profile")) with {DataRoot=Path.Combine(layout.Store,"profiles",manifest.Profile,"data")};}
      }
      else
@@ -40,7 +41,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
     }
     else
     {
-     var current=controller.ProfileFromStatus(state.Profile);
+     var current=PrepareProfile(controller,state.Profile);
      var result=controller.Call(new JsonObject{{"action","select"},{"profile",state.Profile},{"release_id",manifest.ReleaseId},{"revision",current.Revision}},600);
      selected=ManagedProfile.Parse(result.GetProperty("profile")) with {DataRoot=Path.Combine(layout.Store,"profiles",state.Profile,"data")};
     }
@@ -63,7 +64,19 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
  }
  private bool IsRunning(BootstrapState state)
  {
-  try{var result=new ManagedController(layout,layout.Controller(state.CurrentReleaseId)).Status(state.Profile);return result.GetProperty("status").GetString()!="stopped";}catch{return true;}
+  try{var result=new ManagedController(layout,layout.Controller(state.CurrentReleaseId)).Status(state.Profile);return !CanPrepareStopped(result);}catch{return true;}
+ }
+ public static bool CanPrepareStopped(JsonElement status)=>status.GetProperty("status").GetString()=="stopped"||(status.GetProperty("status").GetString()=="drifted"&&status.GetProperty("pid").ValueKind==JsonValueKind.Null);
+ private ManagedProfile PrepareProfile(ManagedController controller,string profile){
+  var status=controller.Status(profile);
+  if(status.GetProperty("status").GetString()=="drifted"){
+   var path=Path.Combine(layout.Store,"profiles",profile,"data","jev.env");
+   var expectedConfigHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+   if(!CanPrepareStopped(status)||confirmConfiguration?.Invoke("当前安装的配置文件已被修改：\n"+Path.Combine(layout.Store,"profiles",profile,"data","jev.env")+"\n\n是否按当前文件重新核对并接纳配置？仅在服务已停止且配置安全校验通过后继续更新；数据库和凭据不会被重置。\n若无法确认修改来源，请取消并先检查该文件。")!=true)throw new InvalidOperationException("配置尚未核对接纳，未切换版本或启动服务。");
+   var p=ManagedProfile.Parse(status.GetProperty("profile"));
+   controller.Call(new JsonObject{{"action","acknowledge-config"},{"profile",profile},{"revision",p.Revision},{"expected_config_hash",expectedConfigHash}},300);
+  }
+  return controller.ProfileFromStatus(profile);
  }
  private async Task<string> AcquireBundle(OnlineManifest manifest,CancellationToken token)
  {

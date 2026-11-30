@@ -28,12 +28,18 @@ def dispatch(root: Path, action: str, payload=None):
         return configuration_view(root / "jev.env", desktop=True)
     if action == "save-settings":
         return save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
+    if action == "accept-settings":
+        from .releases.configuration import accept_configuration
+        return accept_configuration(root / "jev.env", payload.get("expected_revision"))
     if action == "reveal-secret":
         return reveal_secret(root / "jev.env", payload.get("key"), payload.get("expected_revision"))
     if action.startswith("data-"):
         from . import data_management as data
         if action == "data-status":
             return data.status(root)
+        if action in {"data-import-preview", "data-import"}:
+            from .database_import import import_core, preview
+            return (preview if action == "data-import-preview" else import_core)(root, payload)
         if action == "data-migrate":
             return data.migrate(root)
         if action == "data-backup":
@@ -99,9 +105,10 @@ def dispatch(root: Path, action: str, payload=None):
 def main(root, action):
     from .data_management import DataError
     from .db_drivers import DriverError
+    from .releases.store import ReleaseError
     try:
         payload = None
-        if action in {"save-settings", "reveal-secret", "data-verify", "data-test"}:
+        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import"}:
             raw = sys.stdin.read(65537)
             if len(raw) > 65536:
                 raise ValueError("配置请求过长。")
@@ -111,7 +118,7 @@ def main(root, action):
         return 0
     except HTTPException as error:
         print(json.dumps({"ok": False, "error": error.detail, "status": error.status_code}, ensure_ascii=False))
-    except (DataError, DriverError) as error:
+    except (DataError, DriverError, ReleaseError) as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
     except ValueError:
         print(json.dumps({"ok": False, "error": "操作未完成。请核对服务已停止、配置、数据库完整性或目标连接/TLS；原运行存储未切换。"}, ensure_ascii=False))

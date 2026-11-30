@@ -1,4 +1,5 @@
 using Jev.Bootstrap;
+using System.Text.Json;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -46,6 +47,10 @@ var handler=new RangeHandler(assetBytes);using var http=new HttpClient(handler);
 File.WriteAllBytes(Path.Combine(root,sha+".zip.partial"),assetBytes[..2]);var downloaded=await downloader.DownloadAsync(online,root);if(File.ReadAllBytes(downloaded).SequenceEqual(assetBytes)&&handler.SawRange)passed++;else throw new Exception("resume");Console.WriteLine("PASS download-resume");
 var redirectHandler=new RedirectRangeHandler(assetBytes);using(var redirectHttp=new HttpClient(redirectHandler)){var redirectAsset=online with {Sha256=sha,Url=new Uri("https://github.com/a/b/releases/download/v/redirect.zip")};var redirectFolder=Path.Combine(root,"redirect");var redirectDownloaded=await new AssetDownloader(redirectHttp).DownloadAsync(redirectAsset,redirectFolder);if(File.ReadAllBytes(redirectDownloaded).SequenceEqual(assetBytes)&&redirectHandler.SawRangeAfterRedirect)passed++;else throw new Exception("redirect range");Console.WriteLine("PASS download-redirect-preserves-range");}
 var wrong=online with {Sha256=new string('0',64)};try{await downloader.DownloadAsync(wrong,Path.Combine(root,"wrong"));throw new Exception("hash accepted");}catch(InvalidOperationException){passed++;Console.WriteLine("PASS download-hash-reject");}
+Case("stopped-install-can-update",()=>{if(!BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="stopped",pid=(int?)null})))throw new Exception();});
+Case("drifted-stopped-install-can-offer-recovery",()=>{if(!BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="drifted",pid=(int?)null})))throw new Exception();});
+Case("drifted-live-install-never-updates",()=>{if(BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="drifted",pid=123})))throw new Exception();});
+Case("unmanaged-install-never-updates",()=>{if(BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="unmanaged",pid=(int?)null})))throw new Exception();});
 Directory.Delete(root,true);Console.WriteLine($"{passed} bootstrap cases passed");
 
 static async Task Integration(string package)
@@ -64,6 +69,14 @@ static async Task Integration(string package)
   state=BootstrapState.Load(layout.StateFile)??throw new Exception("missing rollback state");if(state.CurrentReleaseId!="integration-r1")throw new Exception("rollback did not restore r1");
   controller=new ManagedController(layout,layout.Controller("integration-r1"));status=controller.Status("production");if(status.GetProperty("status").GetString()!="running")throw new Exception("rollback service not running");profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
   Console.WriteLine("PASS integration-first-install-health-rollback");
+  var envFile=Path.Combine(data,"jev.env");File.AppendAllText(envFile,"\n# external change recovery check\n");var configHash=Hash(envFile);
+  handler.FailHealth=false;var rejected=false;try{await app.RunAsync(new BootstrapOptions(false,null));}catch(InvalidOperationException ex){rejected=ex.Message.Contains("配置尚未核对接纳");}
+  if(!rejected||BootstrapState.Load(layout.StateFile)?.CurrentReleaseId!="integration-r1"||Hash(envFile)!=configHash||controller.Status("production").GetProperty("status").GetString()!="drifted")throw new Exception("unconfirmed drift was not preserved and refused");
+  var confirmations=0;var repairApp=new BootstrapApplication(layout,http,progress,new Uri("https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/latest/download/jev-release-manifest.json"),(_,_)=>{},TimeSpan.FromSeconds(3),confirmConfiguration:message=>{if(!message.Contains(envFile))throw new Exception("missing config path");confirmations++;return true;});
+  await repairApp.RunAsync(new BootstrapOptions(false,null));controller=new ManagedController(layout,layout.Controller("integration-r2"));status=controller.Status("production");
+  if(confirmations!=1||BootstrapState.Load(layout.StateFile)?.CurrentReleaseId!="integration-r2"||Hash(envFile)!=configHash||status.GetProperty("status").GetString()!="running")throw new Exception("confirmed drift upgrade failed or rewrote settings");
+  profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
+  Console.WriteLine("PASS integration-drift-refusal-explicit-recovery-upgrade");
  }
  finally
  {

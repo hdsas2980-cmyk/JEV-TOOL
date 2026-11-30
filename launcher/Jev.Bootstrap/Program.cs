@@ -14,7 +14,7 @@ public static class Program
    var options=BootstrapOptions.Parse(args);var current=Environment.ProcessPath??throw new InvalidOperationException("无法确定JEV引导程序路径。");var layout=InstallLayout.ForExecutable(current).WithConfig(options.ConfigFile);
    if(!layout.IsStableExecutable(current)){InstallStableEntry(current,layout.BootstrapExecutable,args);return 0;}
    var saved=BootstrapState.Load(layout.StateFile);var effectiveServer=options.UpdateServerExplicit?options.UpdateServer:saved?.UpdateServer;options=options with {UpdateServer=effectiveServer};var server=effectiveServer==null?null:UpdateSource.Normalize(effectiveServer);var manifest=server==null?StableManifest:UpdateSource.Manifest(server);
-    using var progress=new BootstrapProgress();using var http=BootstrapHttp.CreateClient();await new BootstrapApplication(layout,http,progress,manifest,updateServer:server).RunAsync(options);return 0;
+    using var progress=new BootstrapProgress();using var http=BootstrapHttp.CreateClient();await new BootstrapApplication(layout,http,progress,manifest,updateServer:server,confirmConfiguration:text=>MessageBoxW(IntPtr.Zero,text,"JEV · 核对配置",0x134)==6).RunAsync(options);return 0;
   }
   catch(Exception error){MessageBoxW(IntPtr.Zero,error.Message,"JEV 启动失败",0x10);return 1;}
  }

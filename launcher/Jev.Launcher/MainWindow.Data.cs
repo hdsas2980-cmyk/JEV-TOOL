@@ -198,6 +198,14 @@ public partial class MainWindow
   ExternalRollbackButton.IsEnabled=state.GetProperty("external_rollback_available").GetBoolean();
   StorageSwitchMessage.Text=Text(state,"switch_message");
   StorageFiles.Text=string.Join("\n",state.GetProperty("files").EnumerateArray().Select(x=>$"{Text(x,"role")}  ·  {x.GetProperty("bytes").GetInt64()/1048576d:0.00} MB\n{Text(x,"path")}"));
+  ImportCoreButton.IsEnabled=state.TryGetProperty("core_import_available",out var canImport)&&canImport.GetBoolean();
+  if(state.TryGetProperty("integration",out var integration)){
+   if(integration.GetProperty("available").GetBoolean()){
+    var sources=integration.GetProperty("sources").GetInt32();var targets=integration.GetProperty("targets").GetInt32();var tasks=integration.GetProperty("tasks").GetInt32();
+    IntegrationDataSummary.Text=$"来源连接 {sources}  ·  目标连接 {targets}  ·  任务 {tasks}"+(sources+targets+tasks==0?"\n当前库没有集成配置，可新增连接和任务，或导入原安装的 sqlite.db。":"");
+   }else IntegrationDataSummary.Text=Text(integration,"message");
+  }
+  IntegrationDataLocation.Text=engine=="sqlite"?state.GetProperty("files").EnumerateArray().Where(x=>Text(x,"role")=="core").Select(x=>Text(x,"path")).FirstOrDefault():"当前连接："+DataSettingValue("JEV_STORAGE_HOST")+" / "+DataSettingValue("JEV_STORAGE_DATABASE");
   var portability=state.GetProperty("portability");
   MigrationReadiness.Text=$"可移植存储合同 v{portability.GetProperty("contract_version").GetInt32()} · {portability.GetProperty("expected_tables").GetInt32()} 张表\n{Text(portability,"message")}";
   DriverRows.Text=string.Join("\n\n",state.GetProperty("drivers").EnumerateArray().Select(x=>$"{Text(x,"name")}  {Text(x,"version")}  ·  {(x.GetProperty("available").GetBoolean()?"可用":"未安装")}\n{Text(x,"usage")}"));
@@ -259,6 +267,9 @@ public partial class MainWindow
   try
   {
    var result=await _client.DataAsync(action,payload);
+   if(action is "data-migrate" or "data-external-migrate" or "data-external-rollback"){
+    _configuration=await _client.ReadSettingsAsync();_editors.Clear();RenderDataSettings();await RefreshAsync(false);
+   }
    _dataState=await _client.DataAsync("data-status");RenderData(_dataState.Value);
    if(action=="data-preflight")MigrationReadiness.Text=Text(result,"message")+" 阻断项："+result.GetProperty("blockers").GetArrayLength();
    var message=action switch
@@ -278,6 +289,19 @@ public partial class MainWindow
  }
 
  private async void DataBackupClick(object sender,RoutedEventArgs e)=>await DataAction("data-backup");
+ private async void ImportCoreClick(object sender,RoutedEventArgs e){
+  if(_dataBusy||_busy||_settingsBusy||!ConfirmNavigationLoss(data:true))return;
+  var dialog=new OpenFileDialog{Title="选择原安装或备份中的 sqlite.db",Filter="JEV 核心数据库 (sqlite.db)|sqlite.db",CheckFileExists=true};
+  if(dialog.ShowDialog(this)!=true)return;
+  _dataBusy=true;DataPanel.IsEnabled=false;
+  try{
+   var preview=await _client.DataAsync("data-import-preview",new{path=dialog.FileName});
+   static string Counts(JsonElement item)=>$"来源 {item.GetProperty("sources").GetInt32()} / 目标 {item.GetProperty("targets").GetInt32()} / 任务 {item.GetProperty("tasks").GetInt32()}";
+   if(MessageBox.Show(this,"当前库："+Counts(preview.GetProperty("current"))+"\n导入库："+Counts(preview.GetProperty("incoming"))+"\n"+Text(preview,"path")+"\n\n请先停止服务。确认后先备份当前数据库，再用所选核心库替换，不合并配置。来源文件、当前缓存及 jev.env 保留；跨机器或Windows账户的连接密码可能需要重新输入。","确认导入数据库",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
+   var result=await _client.DataAsync("data-import",preview);
+   _dataState=await _client.DataAsync("data-status");RenderData(_dataState.Value);Notify("核心数据库导入完成，原库备份及缓存已保留。启动服务后重新读取集成页面。");Record("导入核心数据库");
+  }catch(Exception ex){Notify(ex.Message,true);}finally{_dataBusy=false;DataPanel.IsEnabled=true;}
+ }
  private async void DataPreflightClick(object sender,RoutedEventArgs e)=>await DataAction("data-preflight");
  private async void DataExternalMigrateClick(object sender,RoutedEventArgs e)
  {

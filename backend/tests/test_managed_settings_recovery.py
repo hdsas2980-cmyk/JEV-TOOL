@@ -1,0 +1,124 @@
+"""Managed settings use isolated catalog fixtures, never real service ports."""
+
+import pytest
+from fastapi import HTTPException
+from test_release_store import bundle
+
+from jev_workspace.desktop_control import dispatch
+from jev_workspace.releases.configuration import accept_configuration
+from jev_workspace.releases.controller import ReleaseController
+from jev_workspace.releases.store import ReleaseError, digest
+from jev_workspace.settings_api import (
+    SettingsUpdate,
+    configuration_view,
+    read_config,
+    save_configuration,
+)
+
+
+@pytest.fixture
+def managed(tmp_path):
+    controller = ReleaseController(tmp_path / "store")
+    controller.store.register(bundle(tmp_path), "r1")
+    profile = controller.create_profile("production", "r1", 18765)
+    return controller, controller.data(profile)
+
+
+def save(root, values, desktop=True):
+    view = configuration_view(root / "jev.env", desktop=desktop)
+    return save_configuration(root / "jev.env", SettingsUpdate(expected_revision=view["revision"], values=values), desktop=desktop)
+
+
+@pytest.mark.parametrize("values", [
+    {"JEV_DEPLOYMENT_PROFILE": "development", "JEV_DEV_AUTO_LOGIN": "true"},
+    {"JEV_API_KEY": "k" * 40}, {"JEV_ADMIN_PASSWORD": "local-new-password"},
+    {"JEV_GATEWAY_ALLOW_WRITES": "true"}, {"JEV_OCR_WARMUP": "true"},
+    {"JEV_ATTENDANCE_SCHEDULER_ENABLED": "true"}, {"JEV_BACKUP_ENABLED": "true"},
+])
+def test_authorized_save_updates_hash_and_keeps_identity(managed, values):
+    controller, root = managed
+    before = controller.profile("production")
+    (root / "sqlite.db").write_bytes(b"business-data-not-touched")
+    save(root, values)
+    after = controller.profile("production")
+    assert after["config_hash"] == digest(root / "jev.env")
+    assert after["revision"] == before["revision"] + 1
+    for key in ("test_only", "release_id", "content_hash", "host", "port"):
+        assert before[key] == after[key]
+    assert (root / "sqlite.db").read_bytes() == b"business-data-not-touched"
+    assert controller.status("production")["status"] == "stopped"
+
+
+def test_web_and_desktop_share_managed_save(managed):
+    controller, root = managed
+    save(root, {"JEV_TOKEN_TTL_SECONDS": "900"}, desktop=False)
+    assert controller.profile("production")["config_hash"] == digest(root / "jev.env")
+    view = dispatch(root, "settings")
+    dispatch(root, "save-settings", {"expected_revision": view["revision"], "values": {"JEV_COOKIE_SECURE": "false"}})
+    assert controller.status("production")["status"] == "stopped"
+
+
+def test_port_edit_rejected_and_both_files_unchanged(managed):
+    controller, root = managed
+    before, profile = (root / "jev.env").read_bytes(), controller.profile("production")
+    with pytest.raises(HTTPException):
+        save(root, {"JEV_PORT": "18766"})
+    assert (root / "jev.env").read_bytes() == before
+    assert controller.profile("production") == profile
+    assert all(item["read_only"] for item in configuration_view(root / "jev.env")["items"] if item["key"] in {"JEV_HOST", "JEV_PORT"})
+
+
+def test_failed_profile_commit_rolls_back_env(managed, monkeypatch):
+    controller, root = managed
+    before, profile = (root / "jev.env").read_bytes(), controller.profile("production")
+    monkeypatch.setattr(ReleaseController, "save", lambda *args: (_ for _ in ()).throw(OSError("disk failure")))
+    with pytest.raises(OSError):
+        save(root, {"JEV_BACKUP_ENABLED": "true"})
+    assert (root / "jev.env").read_bytes() == before
+    assert controller.profile("production") == profile
+
+
+def test_external_edit_not_silently_accepted_and_can_recover(managed):
+    controller, root = managed
+    path = root / "jev.env"
+    path.write_text(path.read_text(encoding="utf-8").replace("JEV_DEPLOYMENT_PROFILE=production", "JEV_DEPLOYMENT_PROFILE=development").replace("JEV_DEV_AUTO_LOGIN=false", "JEV_DEV_AUTO_LOGIN=true"), encoding="utf-8")
+    assert controller.status("production")["status"] == "drifted"
+    assert controller.status("production")["can_accept_configuration"]
+    with pytest.raises(HTTPException, match="hash漂移"):
+        save(root, {"JEV_BACKUP_ENABLED": "true"})
+    with pytest.raises(ReleaseError, match="已变化"):
+        accept_configuration(path, "0" * 64)
+    dispatch(root, "accept-settings", {"expected_revision": digest(path)})
+    assert controller.status("production")["status"] == "stopped"
+
+
+def test_recovery_refuses_running_service_or_forbidden_identity(managed, monkeypatch):
+    _controller, root = managed
+    path = root / "jev.env"
+    path.write_text(path.read_text(encoding="utf-8") + "\n# external edit\n", encoding="utf-8")
+    monkeypatch.setattr(ReleaseController, "state", lambda *args: {"pid": 42})
+    with pytest.raises(ReleaseError, match="停止"):
+        accept_configuration(path, digest(path))
+    monkeypatch.setattr(ReleaseController, "state", lambda *args: None)
+    path.write_text(path.read_text(encoding="utf-8") + "JEV_WORKSPACE_ROOT=C:/elsewhere\n", encoding="utf-8")
+    with pytest.raises(ReleaseError, match="身份"):
+        accept_configuration(path, digest(path))
+
+
+def test_test_only_policy_is_not_relaxed(tmp_path):
+    controller = ReleaseController(tmp_path / "store")
+    controller.store.register(bundle(tmp_path), "r1")
+    profile = controller.create_profile("qa", "r1", 18765, test_only=True)
+    root = controller.data(profile)
+    before = (root / "jev.env").read_bytes()
+    with pytest.raises(HTTPException, match="安装合同"):
+        save(root, {"JEV_GATEWAY_ALLOW_WRITES": "true"})
+    assert (root / "jev.env").read_bytes() == before
+
+
+def test_internal_storage_switch_updates_managed_hash(managed):
+    from jev_workspace.data_management import _write_internal_setting
+    controller, root = managed
+    _write_internal_setting(root / "jev.env", "JEV_STORAGE_ENGINE", "mysql")
+    assert controller.profile("production")["config_hash"] == digest(root / "jev.env")
+    assert read_config(root / "jev.env")[1]["JEV_STORAGE_ENGINE"] == "mysql"

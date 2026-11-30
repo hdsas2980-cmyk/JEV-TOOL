@@ -138,17 +138,29 @@ class ReleaseController:
         if hash_check and digest(path) != profile["config_hash"]:
             raise ReleaseError("运行配置hash漂移；请核对并显式接纳变更，未启动或切换。")
         values = env_values(path)
-        required = {"JEV_HOST": profile["host"], "JEV_PORT": str(profile["port"]),
-                    "JEV_GATEWAY_ALLOW_WRITES": "false", "JEV_OCR_WARMUP": "false",
-                    "JEV_ATTENDANCE_SCHEDULER_ENABLED": "false", "JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP": "false",
-                    "JEV_DEPLOYMENT_PROFILE": "development" if profile["test_only"] else "production",
-                    "JEV_DEV_AUTO_LOGIN": "true" if profile["test_only"] else "false"}
+        required = {"JEV_HOST": profile["host"], "JEV_PORT": str(profile["port"])}
+        if profile["test_only"]:
+            required.update(JEV_GATEWAY_ALLOW_WRITES="false", JEV_OCR_WARMUP="false",
+                            JEV_ATTENDANCE_SCHEDULER_ENABLED="false", JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP="false",
+                            JEV_DEPLOYMENT_PROFILE="development", JEV_DEV_AUTO_LOGIN="true")
         if any(values.get(k) != v for k, v in required.items()):
             raise ReleaseError("配置违反受管安装合同（端口/身份/调度/写入）；未自动修正。")
         forbidden = {"JEV_FRONTEND_DIR", "JEV_WORKSPACE_ROOT", "JEV_CONFIG_FILE", "JEV_RELEASE_ID",
                      "JEV_RELEASE_CONTENT_HASH", "JEV_KINGDEE_DB_FILE", "JEV_ATTENDANCE_DB_FILE"}
         if forbidden.intersection(values):
             raise ReleaseError("运行配置试图覆盖代码/前端/数据库身份，拒绝漂移。")
+        from ..settings_api import DESKTOP_SPECS, SPECS, SettingsUpdate, validate_configuration
+        from fastapi import HTTPException
+        try:
+            checked = {key: values[key] for key, spec in (SPECS | DESKTOP_SPECS).items()
+                       if key in values and spec["kind"] != "secret"}
+            validate_configuration(path, SettingsUpdate(expected_revision=digest(path), values=checked), desktop=True)
+        except HTTPException as exc:
+            raise ReleaseError("运行配置未通过登录与部署安全校验，未修改。") from exc
+        if values.get("JEV_DEPLOYMENT_PROFILE", "production") not in {"production", "development"}:
+            raise ReleaseError("部署模式无效。")
+        if values.get("JEV_DEV_AUTO_LOGIN", "false") not in {"true", "false"}:
+            raise ReleaseError("开发免登录配置无效。")
 
     def state(self, profile):
         from ..process_control import _read_state
@@ -189,6 +201,7 @@ class ReleaseController:
             except ReleaseError:
                 status = "unmanaged"
         return {"profile": profile, "status": "drifted" if drift else status,
+                "can_accept_configuration": bool(drift and not state and digest(self.data(profile) / "jev.env") != profile["config_hash"]),
                 "pid": state["pid"] if state else None, "message": drift or "身份核对完成。",
                 "url": f"http://127.0.0.1:{profile['port']}/#gateway", "data_root": str(self.data(profile)),
                 "executable": str(self.expected(profile))}
@@ -390,12 +403,17 @@ class ReleaseController:
         self.save(profile)
         return profile
 
-    def acknowledge(self, name, revision):
+    def acknowledge(self, name, revision, expected_config_hash=None):
         profile = self.profile(name)
         self.cas(profile, revision)
         self.require_stopped(profile)
+        before = digest(self.data(profile) / "jev.env")
+        if expected_config_hash is not None and expected_config_hash != before:
+            raise ReleaseError("配置在核对后已变化，请重新读取并确认。")
         self.validate_config(profile, hash_check=False)
         self.snapshot(profile)
+        if digest(self.data(profile) / "jev.env") != before:
+            raise ReleaseError("配置在核对期间已变化，未接纳。")
         profile.update(config_hash=digest(self.data(profile) / "jev.env"), revision=profile["revision"] + 1)
         self.save(profile)
         self.store.journal("config_acknowledged", profile=name, revision=profile["revision"])
@@ -440,7 +458,7 @@ class ReleaseController:
             if action == "set-port":
                 return self.set_port(request["profile"], request["port"], request.get("revision"))
             if action == "acknowledge-config":
-                return self.acknowledge(request["profile"], request.get("revision"))
+                return self.acknowledge(request["profile"], request.get("revision"), request.get("expected_config_hash"))
             raise ReleaseError("不支持的版本控制操作。")
 
 

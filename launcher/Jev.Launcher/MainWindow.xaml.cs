@@ -52,6 +52,8 @@ public partial class MainWindow : Window
   StopButton.IsEnabled=!_busy&&(_status is "running" or "starting" or "stopping"||_status=="drifted"&&HasProcess);
   RestartButton.IsEnabled=!_busy&&_status=="running";OpenButton.IsEnabled=!_busy&&_status=="running";
   RefreshButton.IsEnabled=!_busy;ExitButton.IsEnabled=!_busy;
+  var canAccept=_state is JsonElement state&&state.TryGetProperty("can_accept_configuration",out var accept)&&accept.GetBoolean();
+  AcceptConfigurationButton.Visibility=canAccept?Visibility.Visible:Visibility.Collapsed;AcceptConfigurationButton.IsEnabled=!_busy&&!_settingsBusy&&!_dataBusy;
   _trayStart.Enabled=StartButton.IsEnabled;_trayStop.Enabled=StopButton.IsEnabled;_trayOpen.Enabled=OpenButton.IsEnabled;
  }
  private void UpdateState(){
@@ -158,6 +160,7 @@ public partial class MainWindow : Window
     else editor=new TextBox{Text=value};
     System.Windows.Automation.AutomationProperties.SetName(editor,Text(item,"label"));_editors[key]=editor;
    }
+   editor.IsEnabled=!(item.TryGetProperty("read_only",out var readOnly)&&readOnly.GetBoolean());
    FrameworkElement input=editor;if(_secretEditors.TryGetValue(key,out var secret))input=secret.Container;
    if(input.Parent is Panel previous)previous.Children.Remove(input);input.Margin=new Thickness(0,10,0,0);content.Children.Add(input);
    SettingFields.Children.Add(new Border{Background=Brushes.White,Padding=new Thickness(14),CornerRadius=new CornerRadius(6),Child=content,Margin=new Thickness(0,0,0,8)});
@@ -169,7 +172,7 @@ public partial class MainWindow : Window
   if((_editors.ContainsKey("JEV_DEPLOYMENT_PROFILE")||_editors.ContainsKey("JEV_DEV_AUTO_LOGIN")||(_editors.TryGetValue("JEV_ADMIN_PASSWORD",out var securityEditor)&&securityEditor is PasswordBox adminBox&&CurrentSecretValue("JEV_ADMIN_PASSWORD",adminBox).Length>0))&&MessageBox.Show(this,"保存登录与部署参数？重启后应用新密码和模式；开发免登录仅允许本机开发模式。","保存设置",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
   _settingsBusy=true;SettingsPanel.IsEnabled=false;SaveSettingsButton.IsEnabled=false;ReloadSettingsButton.IsEnabled=false;
   try{var values=new Dictionary<string,string>();foreach(var pair in _editors){values[pair.Key]=pair.Value switch {PasswordBox password=>CurrentSecretValue(pair.Key,password),ComboBox box=>(string)((ComboBoxItem)box.SelectedItem).Tag,TextBox text=>text.Text,_=>""};}
-   _configuration=await _client.SaveSettingsAsync(Text(_configuration.Value,"revision"),values);ClearSecretEditors();_editors.Clear();RenderSettings();Notify("已保存，重启服务后生效。");Record("保存参数");
+   _configuration=await _client.SaveSettingsAsync(Text(_configuration.Value,"revision"),values);ClearSecretEditors();_editors.Clear();RenderSettings();await RefreshAsync(false);Notify("已保存，重启服务后生效。");Record("保存参数");
   }catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;SettingsPanel.IsEnabled=true;SaveSettingsButton.IsEnabled=true;ReloadSettingsButton.IsEnabled=true;}
  }
  private void LogsClick(object sender,RoutedEventArgs e){try{Process.Start(new ProcessStartInfo(_client.Settings.LogDirectory()){UseShellExecute=true});}catch(Exception ex){Notify(ex.Message,true);}}
@@ -208,6 +211,16 @@ public partial class MainWindow : Window
   if(_status!="stopped"&&(!await RunAction("stop")||_status!="stopped"))return;
   if(!await _gate.WaitAsync(0)){Notify("状态核对尚未结束，请稍后退出。",true);return;}
   _exit=true;_timer.Stop();_tray.Visible=false;_tray.Dispose();System.Windows.Application.Current.Shutdown();
+ }
+ private async void AcceptConfigurationClick(object sender,RoutedEventArgs e){
+  if(_busy||_settingsBusy||_dataBusy)return;
+  _settingsBusy=true;UpdateButtons();
+  try{
+   var settings=await _client.ReadSettingsAsync();
+   var summary=string.Join("\n",settings.GetProperty("items").EnumerateArray().Where(x=>Text(x,"key") is "JEV_HOST" or "JEV_PORT" or "JEV_DEPLOYMENT_PROFILE" or "JEV_DEV_AUTO_LOGIN").Select(x=>Text(x,"label")+"："+Text(x,"value")));
+   if(MessageBox.Show(this,"请核对当前文件中的配置：\n"+Text(settings,"config_file")+"\n\n"+summary+"\n\n接纳仅更新配置指纹，不启动服务、不切换版本、不修改数据库。无效或越界配置仍会被拒绝。","核对并接纳配置",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
+   _configuration=await _client.AcceptSettingsAsync(Text(settings,"revision"));ClearSecretEditors();_editors.Clear();RenderSettings();await RefreshAsync(false);Notify("配置已核对接纳，可以启动服务。");Record("核对并接纳配置");
+  }catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;UpdateButtons();}
  }
  internal void ReleaseRuntimeOwnership()=>_runtimeJob.Dispose();
 }
