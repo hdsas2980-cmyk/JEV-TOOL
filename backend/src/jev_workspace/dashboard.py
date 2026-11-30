@@ -31,7 +31,7 @@ def business_module(path: str, method: str) -> str | None:
         "/v1/ocr/recognitions", "/v1/ocr/images/normalize"
     }):
         return "ocr"
-    if path in {"/v1/nx/attendance/people", "/v1/nx/attendance/records"} or (
+    if (
         method == "POST" and path in {"/v1/attendance/sync/people", "/v1/attendance/sync/records"}
     ):
         return "attendance"

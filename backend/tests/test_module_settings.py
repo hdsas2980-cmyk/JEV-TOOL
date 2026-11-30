@@ -91,7 +91,7 @@ def test_collection_parameters_and_legacy_aliases_migrate(tmp_path, monkeypatch)
         migrate_modules(store, path)
         _, values = activate_modules(store, Settings(root=tmp_path))
         assert values['JEV_DINGTALK_APP_KEY'] == 'legacy-key'
-        assert values['JEV_NX_ATTENDANCE_BASE_URL'] == 'https://nx.example.test'
+        assert 'JEV_NX_ATTENDANCE_BASE_URL' not in values
         assert values['JEV_DINGTALK_QPS_INTERVAL_SECONDS'] == '0.4'
         assert 'legacy-key' not in json.dumps(module_view(store))
         for value in ('NaN', 'inf', '-1', 'invalid'):

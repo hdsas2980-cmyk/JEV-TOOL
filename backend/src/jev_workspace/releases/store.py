@@ -174,7 +174,7 @@ class ReleaseStore:
         if identity(rows) != value.get("content_hash"):
             raise ReleaseError("版本清单内容hash漂移。")
         capabilities = value.get("capabilities", [])
-        if not isinstance(capabilities, list) or any(x not in {"date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy"} for x in capabilities):
+        if not isinstance(capabilities, list) or any(x not in {"date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy", "username_password_jwt_v1", "dingtalk_collection_store_v1"} for x in capabilities):
             raise ReleaseError("版本能力声明无效。")
         if (value.get("metadata_hash") or capabilities) and value.get("metadata_hash") != identity(
             {k: v for k, v in value.items() if k != "metadata_hash"}

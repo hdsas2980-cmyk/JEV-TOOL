@@ -1,0 +1,156 @@
+{
+  "date": "2026-11-30",
+  "status": "candidate_accepted_not_published",
+  "candidate": {
+    "candidate": "E:\\jev狗头军师\\Jev-workspace\\backend\\dist\\candidates\\release-20261130-123413\\jev-workspace",
+    "release_id": "release-20261130-123413",
+    "git_head": "f99d63a8445c97cb414a1fb8e236a8b0591d6b9b",
+    "source_hash": "edc903add66517b03b1877acc7bfccf62fec39eedefb07d337cf361410a9e84c",
+    "release_store_content_hash": "b7dbbfb599185ca4af2c400d3e9e72cd83e1121e240cfcd586f847ed4c7b15d4",
+    "manifest_verified_files": 784,
+    "preserved_database": {
+      "logical_sha256": "7cfaba571d258b16017511a4867ca2e69463ae005fd09be3fa21e76d41b743b1",
+      "counts": {
+        "sources": 2,
+        "targets": 2,
+        "tasks": 12
+      },
+      "table_count": 15
+    },
+    "protected_roots_unchanged": {
+      "formal": true,
+      "source_candidate": true
+    },
+    "no_distribution_identity": true,
+    "retired_auth_settings_absent": true,
+    "signed": false,
+    "remote_published": false
+  },
+  "automated_tests": {
+    "backend": 987,
+    "frontend": 299,
+    "launcher": 107,
+    "bootstrap": 32,
+    "backend_warnings": 1
+  },
+  "packaged_api": {
+    "checks": 24,
+    "passed": [
+      "packaged_health",
+      "no_development_bypass",
+      "username_password_jwt",
+      "module_bearer",
+      "url_token_rejected",
+      "legacy_key_rejected",
+      "legacy_exchange_retired",
+      "cookie_write_csrf",
+      "integration_read_only_visible",
+      "gateway_source",
+      "gateway_endpoint",
+      "gateway_publish",
+      "gateway_account",
+      "gateway_scoped_login",
+      "gateway_query",
+      "gateway_denied_/v1/ocr/status",
+      "gateway_denied_/v1/workspace/settings",
+      "gateway_denied_/v1/integration/sources",
+      "logout_revokes",
+      "local_reset_revokes_admin",
+      "local_reset_revokes_gateway",
+      "reset_new_password_login",
+      "packaged_backup",
+      "durable_collection_in_backup"
+    ],
+    "isolated_runtime": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\jwt-collection-20261130\\package-runtime",
+    "actual_external_business_calls": false
+  },
+  "external_databases": {
+    "mssql": {
+      "engine": "mssql",
+      "database": "JEV_SC_Acceptance_20261130123358",
+      "checks": 9,
+      "manual_collection_committed": true,
+      "scheduled_collection_committed": true,
+      "numeric_string_id_idempotent": true,
+      "connected": true,
+      "initialize_idempotent": true,
+      "write_idempotent": true,
+      "milliseconds_exact": true,
+      "raw_json_preserved": true,
+      "existing_databases_untouched": true,
+      "cleanup": "confirmed_after_run"
+    },
+    "mysql": {
+      "engine": "mysql",
+      "database": "JEV_SC_Acceptance_20261130123402",
+      "checks": 9,
+      "manual_collection_committed": true,
+      "scheduled_collection_committed": true,
+      "numeric_string_id_idempotent": true,
+      "connected": true,
+      "initialize_idempotent": true,
+      "write_idempotent": true,
+      "milliseconds_exact": true,
+      "raw_json_preserved": true,
+      "existing_databases_untouched": true,
+      "cleanup": "confirmed_after_run"
+    }
+  },
+  "packaged_drivers": {
+    "mssql": {
+      "packaged_driver_connected": true,
+      "configuration_unchanged": true,
+      "created_or_changed_database": false
+    },
+    "mysql": {
+      "packaged_driver_connected": true,
+      "configuration_unchanged": true,
+      "created_or_changed_database": false
+    }
+  },
+  "web": {
+    "packagedLogin": true,
+    "collectionTargetRendered": true,
+    "refreshRestoresJwt": true,
+    "restartRestoresJwt": true,
+    "logout": true,
+    "consoleErrors": 0,
+    "scope": "synthetic local account and data"
+  },
+  "gui_exit": {
+    "gui_exit_stopped_runtime": true,
+    "remaining_acceptance_processes": [],
+    "remaining_acceptance_listeners": []
+  },
+  "final_source_audit": {
+    "source_hash_matches_candidate": true,
+    "source_files": 367,
+    "snapshot_integrity": true,
+    "snapshot_sources_match": true,
+    "candidate_manifest_files": 784,
+    "source_hash": "edc903add66517b03b1877acc7bfccf62fec39eedefb07d337cf361410a9e84c"
+  },
+  "final_process_audit": {
+    "remaining_jev_processes": [],
+    "observed_at": "2026-11-30T13:12:06.0610684+08:00",
+    "remaining_acceptance_listeners": []
+  },
+  "source_snapshot": {
+    "path": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\jwt-collection-20261130\\source-rollback-snapshot.zip",
+    "files": 367,
+    "bytes": 1174706,
+    "sha256": "f357589b3782ae7f496ece13a24ce5806602261e316b9dd1410cf9edcf88eaba",
+    "source_hash": "edc903add66517b03b1877acc7bfccf62fec39eedefb07d337cf361410a9e84c",
+    "contains_business_databases_or_credentials": false
+  },
+  "boundaries": {
+    "real_dingtalk_tested": false,
+    "real_nx_read_tested": false,
+    "real_kingdee_delivery_tested": false,
+    "git_committed": false,
+    "git_pushed": false,
+    "remote_published": false,
+    "code_signed": false
+  },
+  "evidence_root": "E:\\jev狗头军师\\Jev-workspace\\backend\\artifacts\\jwt-collection-20261130"
+}

@@ -1,0 +1,104 @@
+"""Connection CRUD is explicit, reference-aware, versioned and non-business-writing."""
+from copy import deepcopy
+
+import pytest
+
+from jev_workspace import connection_management as connections
+
+
+@pytest.fixture(params=['source', 'target'])
+def saved(admin, request):
+    kind=request.param
+    config=({'id':'crud-source','name':'Source','server':'db.invalid','port':1433,'database':'OldDB','username':'reader'} if kind=='source' else
+            {'id':'crud-target','name':'Target','system':'kingdee','base_url':'http://target.invalid/K3Cloud','account_id':'account-a','username':'user'})
+    path='/v1/integration/'+('sources' if kind=='source' else 'targets')+'/'+config['id']
+    response=admin.put(path,json={'config':config,'password':'Synthetic-only!'})
+    assert response.status_code==200,response.text
+    return kind,path,response.json()
+
+
+def edit(saved):
+    kind,_path,value=saved
+    changed=deepcopy(value)
+    changed.update({'server':'new.invalid','port':1544,'database':'NewDB'} if kind=='source' else
+                   {'base_url':'http://new.invalid/K3Cloud','account_id':'account-b'})
+    return {'config':changed,'password':'NewSynthetic-only!','expected_revision':value['connection_revision'],'confirm_rebind':True}
+
+
+def test_identity_update_requires_revision_password_and_confirmation(admin,saved):
+    _,path,value=saved;payload=edit(saved)
+    for changes,status in [({'confirm_rebind':False},409),({'expected_revision':None},409),({'password':''},422)]:
+        response=admin.put(path,json=payload|changes);assert response.status_code==status,response.text
+        assert admin.get(path).json()==value
+    response=admin.put(path,json=payload);assert response.status_code==200,response.text
+    assert response.json()['connection_revision']!=value['connection_revision']
+    assert 'password_encrypted' not in response.text
+    assert admin.put(path,json=payload).status_code==409
+
+
+def test_delete_unused_is_archived_and_stale_version_rejected(admin,saved):
+    _kind,path,value=saved
+    assert admin.get(path+'/usage').json()['can_delete'] is True
+    assert admin.delete(path,params={'expected_revision':'0'*64}).status_code==409
+    response=admin.delete(path,params={'expected_revision':value['connection_revision']})
+    assert response.status_code==200,response.text
+    assert response.json()['history_preserved'] and response.json()['target_written'] is False
+    assert admin.get(path).status_code==404
+    archived=admin.app.state.kingdee_service.store.settings('integration-deleted-connection:')
+    assert len(archived)==1 and archived[0]['config']['id']==value['id']
+    assert admin.delete(path,params={'expected_revision':value['connection_revision']}).status_code==404
+
+
+def test_both_published_and_draft_references_block_deletion(admin,saved):
+    kind,path,value=saved;store=admin.app.state.kingdee_service.store
+    key='source_id' if kind=='source' else 'target_profile_id'
+    for part in ('published','draft'):
+        item={'id':'refs','name':'Referenced task','enabled':False,'version':1}
+        if part=='published':item[key]=value['id']
+        else:item['_release']={'published':False,'draft':{key:value['id']}}
+        store.put_setting('integration-config:refs',item)
+        usage=admin.get(path+'/usage').json()
+        assert usage['references'][0]['name']=='Referenced task'
+        assert not usage['can_delete'] and usage['can_rebind']
+        response=admin.delete(path,params={'expected_revision':value['connection_revision']})
+        assert response.status_code==409 and 'Referenced task' in response.text
+
+
+def test_active_tasks_block_rebind_disabled_tasks_remain_unchanged(admin,saved):
+    kind,path,value=saved;store=admin.app.state.kingdee_service.store
+    task={'id':'active','name':'Enabled task','enabled':True,'version':9,'source_id':value['id'] if kind=='source' else 'other','target_profile_id':value['id'] if kind=='target' else 'other'}
+    store.put_setting('integration-config:active',task)
+    assert admin.put(path,json=edit(saved)).status_code==409
+    task['enabled']=False;store.put_setting('integration-config:active',task)
+    response=admin.put(path,json=edit(saved));assert response.status_code==200,response.text
+    assert store.setting('integration-config:active')==task
+
+
+def test_metadata_edit_keeps_binding_and_rejects_lost_update(admin,saved):
+    _,path,value=saved
+    response=admin.put(path,json={'config':value|{'name':'Renamed'},'expected_revision':value['connection_revision']})
+    assert response.status_code==200 and response.json()['password_saved']
+    assert admin.put(path,json={'config':value,'expected_revision':value['connection_revision']}).status_code==409
+
+
+def test_delete_requires_admin_and_csrf(admin,client,saved):
+    _,path,value=saved;query={'expected_revision':value['connection_revision']}
+    assert admin.delete(path,params=query,headers={'X-JEV-CSRF':''}).status_code==403
+    admin.post('/v1/workspace/logout')
+    assert client.delete(path,params=query).status_code==401
+
+
+def test_unknown_target_command_blocks_even_after_task_deleted(monkeypatch):
+    from test_delivery_trigger_regression import configured_service
+    service,_target=configured_service(monkeypatch)
+    try:
+        result=service.trigger_task('task-po',selector={'record_id':'-7'})
+        command=result['command_id'];service.store.update(command,status='unknown')
+        service.store.put_setting('integration-target:target',{'id':'target','base_url':'http://test.invalid/K3Cloud','account_id':'acct'})
+        service.store.delete_setting('integration-config:task-po')
+        usage=connections.usage(service,'target','target')
+        assert not usage['can_delete'] and not usage['can_rebind']
+        assert usage['unresolved_commands'][0]['command_id']==command
+        service.store.retire_reconciled_dedupe(command)
+        assert connections.usage(service,'target','target')['can_delete']
+    finally:service.close()

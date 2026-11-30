@@ -30,9 +30,9 @@ $env:PYTHONIOENCODING = "utf-8"
 $Backend = $PSScriptRoot
 $Project = Split-Path $Backend -Parent
 $env:PYTHONPATH = Join-Path $Backend "src"
-$UseDevAutoLogin = -not $ProductionAuth
-if ($ProductionAuth -and $DevAutoLogin) {
-    throw "-ProductionAuth 与 -DevAutoLogin 不能同时使用。"
+$UseDevelopmentProfile = -not $ProductionAuth
+if ($DevAutoLogin) {
+    throw "开发免登录已废除。所有候选均使用用户名/密码和JWT。"
 }
 $CodeSigningThumbprint = ($CodeSigningThumbprint -replace '\s', '').ToUpperInvariant()
 if ($TimestampUrl -and -not $CodeSigningThumbprint) {
@@ -57,7 +57,7 @@ if ($CodeSigningThumbprint) {
     }
 }
 $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$Release = Join-Path $Backend "dist\release-$Stamp"
+$Release = Join-Path $Backend "dist\candidates\release-$Stamp"
 $Work = Join-Path $Backend "build\release-$Stamp"
 if ((Test-Path -LiteralPath $Release) -or (Test-Path -LiteralPath $Work)) { throw "输出目录已存在，拒绝覆盖。" }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw "找不到Jev-workspace独立Python环境，请先安装 backend[build,dev]。" }
@@ -94,6 +94,9 @@ if ($SourceGatewayDatabase) {
 # Pin inputs before tests/build; a changed working tree cannot silently become a named release.
 & $Python (Join-Path $Backend "packaging\release_identity.py") --project $Project --snapshot (Join-Path $Work "SOURCE-INPUT.json")
 if ($LASTEXITCODE -ne 0) { throw "构建来源快照失败。" }
+$Evidence = Join-Path $Backend "dist\evidence\builds\release-$Stamp"
+New-Item -ItemType Directory -Path $Evidence -Force | Out-Null
+$null = Start-Transcript -LiteralPath (Join-Path $Evidence 'build.log') -ErrorAction Stop
 Push-Location $Backend
 try {
     Push-Location (Join-Path $Project "frontend")
@@ -126,33 +129,15 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $Backend "packaging\control") -File | Where-Object { $_.Name -eq 'Set-JevProductionAcl.ps1' } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Bundle $_.Name)
     }
-    # Local candidates default to loopback auto-login. Production authentication
-    # is opt-in through -ProductionAuth and must be configured before deployment.
+    # Candidates default to loopback development mode, always password/JWT authenticated.
     $Config = Join-Path $Bundle "jev.env"
     Remove-Item -LiteralPath $Config -Force -ErrorAction SilentlyContinue
-    $ConfigTemplate = if ($UseDevAutoLogin) { "jev.env.development.example" } else { "jev.env.production.example" }
+    $ConfigTemplate = if ($UseDevelopmentProfile) { "jev.env.development.example" } else { "jev.env.production.example" }
     Copy-Item -LiteralPath (Join-Path $Backend $ConfigTemplate) -Destination $Config
-    # Preserve the operator's existing NX machine key when rebuilding a local
-    # candidate. Never silently rotate JEV_API_KEY between test packages.
+    # Candidate media never inherit long-term keys or login credentials.
+    # Existing installed credentials migrate in place, not through distribution assets.
     $SourceRuntimeConfig = Join-Path (Split-Path $SourceDatabase -Parent) "jev.env"
-    $ExistingApiKey = ""
-    if (Test-Path -LiteralPath $SourceRuntimeConfig -PathType Leaf) {
-        foreach ($Line in (Get-Content -LiteralPath $SourceRuntimeConfig -ErrorAction Stop)) {
-            if ($Line -match '^\s*JEV_API_KEY\s*=\s*(.*)$') {
-                $ExistingApiKey = $Matches[1].Trim().Trim('"').Trim("'")
-                break
-            }
-        }
-    }
-    if (-not $ExistingApiKey) {
-        throw "来源候选包 jev.env 未提供既有 JEV_API_KEY；请先手动导入或更新该 Key，避免测试凭据漂移。"
-    }
-    $ConfigLines = @(Get-Content -LiteralPath $Config -ErrorAction Stop | Where-Object { $_ -notmatch '^\s*JEV_API_KEY\s*=' })
-    $ConfigLines += "JEV_API_KEY=$ExistingApiKey"
-    if ($UseDevAutoLogin) {
-        $ConfigLines = @($ConfigLines | Where-Object { $_ -notmatch '^\s*JEV_DEV_AUTO_LOGIN\s*=' })
-        $ConfigLines += "JEV_DEV_AUTO_LOGIN=true"
-    }
+    $ConfigLines = @(Get-Content -LiteralPath $Config -ErrorAction Stop)
     # Preserve existing gateway enablement unless explicitly overridden; writes require opt-in.
     if (-not $PSBoundParameters.ContainsKey("EnableGateway") -and (Test-Path -LiteralPath $SourceRuntimeConfig)) {
         $EnableGateway = [bool]((Get-Content -LiteralPath $SourceRuntimeConfig) -match '^\s*JEV_GATEWAY_ENABLED\s*=\s*true\s*$')
@@ -161,8 +146,8 @@ try {
     $ConfigLines += "JEV_GATEWAY_ENABLED=$($EnableGateway.ToString().ToLowerInvariant())"
     $ConfigLines += "JEV_GATEWAY_ALLOW_WRITES=$($GatewayAllowWrites.ToString().ToLowerInvariant())"
     Set-Content -LiteralPath $Config -Value $ConfigLines -Encoding utf8
-    if ($UseDevAutoLogin) {
-        Write-Warning "正在生成development本机免登录候选；如需生产认证介质，请显式使用-ProductionAuth。"
+    if ($UseDevelopmentProfile) {
+        Write-Warning "正在生成development本机候选；首次使用请在控制台设置登录密码。无免登录旁路。"
     }
     Remove-Item -LiteralPath (Join-Path $Bundle "admin-first-login.txt") -Force -ErrorAction SilentlyContinue
     $Front = Join-Path $Bundle "frontend"
@@ -220,15 +205,13 @@ try {
             }
         }
     }
-    $ConfigApiKey = ""
-    foreach ($Line in (Get-Content -LiteralPath $Config -ErrorAction Stop)) {
-        if ($Line -match '^\s*JEV_API_KEY\s*=\s*(.*)$') {
-            $ConfigApiKey = $Matches[1].Trim().Trim('"').Trim("'")
-            break
-        }
+    if ((Get-Content -LiteralPath $Config) -match '^JEV_(API_KEY|DEV_AUTO_LOGIN|TOKEN_TTL_SECONDS)=') {
+        throw "候选包仍携带已废除的认证参数。"
     }
-    if (-not $ConfigApiKey -or $ConfigApiKey -ne $ExistingApiKey) {
-        throw "候选包 JEV_API_KEY 未按来源候选包原值保留，拒绝继续打包。"
+    $SourceCollection = Join-Path (Split-Path $SourceDatabase -Parent) "JEV_SC.db"
+    if (Test-Path -LiteralPath $SourceCollection -PathType Leaf) {
+        & $Python -c "from pathlib import Path; import sys; from jev_workspace.cli import import_database; import_database(Path(sys.argv[1]), Path(sys.argv[2]))" $SourceCollection (Join-Path $Bundle "JEV_SC.db")
+        if ($LASTEXITCODE -ne 0) { throw "独立采集库快照导入失败。" }
     }
     & $RuntimeExe --help
     if ($LASTEXITCODE -ne 0) { throw "独立EXE命令入口检查失败。" }
@@ -282,7 +265,7 @@ try {
         gateway_note="No sandbox or development fixtures copied. Enablement preserved/explicit; writes disabled unless explicitly opted in. Preserve existing runtime env on approved deployment; do not use candidate dev-auth as production authentication.";
         backend_tests="isolated_api_regression_passed"; real_target_write_test=$RealTargetWriteTest;
         distribution_scope="local_upgrade_snapshot_not_public";
-        credential_note="SQLite retains existing encrypted connection configuration; jev.env preserves the inherited JEV_API_KEY and contains no admin password. Different Windows user or machine may require re-entry.";
+        credential_note="SQLite retains existing encrypted connection configuration. Candidate media contain no login credentials; initialize the account in GUI. Different Windows user or machine may require database credential re-entry.";
         requires="verify inherited connections, business confirmation, visual and NX-to-Kingdee acceptance"
     } | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $Bundle "DELIVERY-STATE.json") -Value $Marker -Encoding utf8
@@ -359,5 +342,4 @@ try {
         Write-Host '本次成功构建的临时文件已清理；SOURCE-STATE及发布清单仍随候选保留。'
     }
     Write-Host "联调候选包（签名状态：$($SigningStatus.status)，非生产验收完成）：$Bundle"
-} finally { Pop-Location }
-
+} finally { Pop-Location; Stop-Transcript | Out-Null }

@@ -894,6 +894,24 @@ class KingdeeStore:
             rows = self._connection.execute(statement.sql, statement.params).fetchall()
         return [json_loads(row[0], {}) for row in rows]
 
+    def connection_unresolved_commands(self, kind: str, identifier: str, task_ids: set[str]) -> list[dict]:
+        """Read all nonclosed commands, including ones whose task was archived."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT outbox_id, source_system, status, dedupe_key FROM kingdee_outbox "
+                "WHERE status NOT IN ('saved','submitted','audited','completed')"
+            ).fetchall()
+        result = []
+        for row in rows:
+            if str(row["dedupe_key"]).startswith("retired:"):
+                continue
+            binding = self.setting("integration-command-target:" + row["outbox_id"]) or {}
+            task_id = str(row["source_system"]).removeprefix("nx-task:")
+            if (kind == "target" and binding.get("profile_id") == identifier
+                    or str(row["source_system"]).startswith("nx-task:") and task_id in task_ids):
+                result.append({"command_id": row["outbox_id"], "task_id": task_id, "status": row["status"]})
+        return result
+
     def delete_setting(self, name: str) -> None:
         with self._lock, self._connection:
             statement = self.dml.delete_setting(name)

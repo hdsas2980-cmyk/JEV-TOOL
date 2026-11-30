@@ -15,7 +15,7 @@ class Settings:
     deployment_profile: str = "production"
     secure_cookie: bool = False
     warmup_ocr: bool = False
-    session_seconds: int = 28800
+    session_seconds: int = 1800
     dev_auto_login: bool = False
     frontend_dir: Path | None = None
     gateway_enabled: bool = False
@@ -29,8 +29,6 @@ class Settings:
             raise ValueError("管理会话有效期必须介于300～86400秒。")
         if self.deployment_profile not in {"development", "production"}:
             raise ValueError("部署配置必须为development或production。")
-        if self.dev_auto_login and self.deployment_profile != "development":
-            raise ValueError("免登录仅允许在development配置中启用。")
         if self.deployment_profile == "development" and self.host not in {"127.0.0.1", "::1", "localhost"}:
             raise ValueError("development配置只能监听本机回环地址。")
         if self.storage_engine not in {"sqlite", "mssql", "mysql"}:
@@ -45,8 +43,8 @@ class Settings:
                    deployment_profile=os.getenv("JEV_DEPLOYMENT_PROFILE", "production").lower(),
                    secure_cookie=os.getenv("JEV_COOKIE_SECURE", "false").lower() == "true",
                    warmup_ocr=os.getenv("JEV_OCR_WARMUP", "false").lower() == "true",
-                   session_seconds=int(os.getenv("JEV_ADMIN_SESSION_SECONDS", "28800")),
-                   dev_auto_login=os.getenv("JEV_DEV_AUTO_LOGIN", "false").lower() == "true",
+                   session_seconds=int(os.getenv("JEV_JWT_TTL_SECONDS", "1800")),
+                   dev_auto_login=False,
                     gateway_enabled=os.getenv("JEV_GATEWAY_ENABLED", "false").lower() == "true",
                     gateway_allow_writes=os.getenv("JEV_GATEWAY_ALLOW_WRITES", "false").lower() == "true",
                     storage_engine=os.getenv("JEV_STORAGE_ENGINE", "sqlite").strip().lower(),

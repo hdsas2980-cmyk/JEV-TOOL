@@ -19,7 +19,7 @@ from .storage_dml import AttendanceDmlPlan
 
 
 def utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
 def json_dumps(value: Any) -> str:
@@ -312,6 +312,12 @@ class AttendanceStore:
             statement = self.dml.get_job(job_id)
             row = self._job_connection.execute(statement.sql, statement.params).fetchone()
         return self._job_row(row) if row else None
+
+    def recent_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            statement = self.dml.recent_jobs(limit)
+            rows = self._job_connection.execute(statement.sql, statement.params).fetchall()
+        return [self._job_row(row) for row in rows]
 
     def latest_job(self, kind: str) -> dict[str, Any] | None:
         with self._lock:

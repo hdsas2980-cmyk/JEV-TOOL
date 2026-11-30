@@ -1,0 +1,64 @@
+{
+  "release_id": "release-20261130-155833",
+  "source_hash": "c2775357bf82832ab493f729fd35cf6de99503b2a2585a4e4717e77073d2df30",
+  "git_head": "f99d63a8445c97cb414a1fb8e236a8b0591d6b9b",
+  "dirty": true,
+  "source_files_verified": 370,
+  "program_sha256": {
+    "Jev.Launcher.exe": "661000255ffb4e95c7a321387abd1026a1a21c34a52acbf42e83c44fd288ecd7",
+    "Runtime/jev-runtime.exe": "62d2a600bf6e59aa333eef2e5f43310f629b30140ed1ff9d432ebe4ffa60ef8e"
+  },
+  "preserved_configuration": {
+    "sources": {
+      "count": 2,
+      "identical": true,
+      "canonical_sha256": "276fb9970e15e77901b4a0c5ed9039a297c398c36bae258c9db7560647d5ab6a"
+    },
+    "targets": {
+      "count": 2,
+      "identical": true,
+      "canonical_sha256": "527473251d5f3ffa934c4363a2677b930ff9b781466063ce39b874f84ab53966"
+    },
+    "tasks": {
+      "count": 12,
+      "identical": true,
+      "canonical_sha256": "35375fbe82646691cbbf96f5220cdd852e0bb039a30e22d52bb99bc53ababbe1"
+    },
+    "suspended_tasks": {
+      "count": 2,
+      "identical": true,
+      "canonical_sha256": "e2ea35375cdd8508bb734b97b88e5d2161d95ccd630af2a64990d31d7ed3f7fc"
+    }
+  },
+  "candidate_not_started_by_acceptance": true,
+  "test_results": {
+    "backend": 1028,
+    "frontend": 299,
+    "launcher_contract_and_policy": 130,
+    "packaged_api": 24,
+    "packaged_lan_password": 15
+  },
+  "jwt": {
+    "v1_chars": 440,
+    "v2_chars": 339,
+    "signature_chars": 43,
+    "csrf_chars": 32
+  },
+  "boundaries": {
+    "remote_nx_host_connectivity": "not_verified",
+    "windows_firewall_changed": false,
+    "gui_visual": "service page observed; further navigation blocked by OS firewall prompt",
+    "real_nx_kingdee": "not_performed",
+    "sql_bridge": "assessment_only",
+    "remote_publication": false
+  },
+  "superseded_intermediate_candidate": "release-20261130-155302",
+  "rollback_release": "release-20261130-123413",
+  "final_isolation": {
+    "port": 18776,
+    "listeners": 0,
+    "processes": 0,
+    "gui_normal_exit_click_verified": false,
+    "original_port8766_pid": 15420
+  }
+}

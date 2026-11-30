@@ -19,7 +19,7 @@ def source_state(project):
         selected.update(p for p in (project / "launcher" / folder).iterdir() if p.is_file() and p.suffix in {".cs", ".xaml", ".csproj"})
     selected.update((project / "launcher").glob("*.ps1"))
     selected.update((project / "launcher" / "Jev.Launcher" / "Assets").glob("*.ico"))
-    for relative in ("backend/build-windows.ps1", "backend/README.md", "backend/pyproject.toml", "frontend/package.json", "frontend/package-lock.json", "frontend/index.html"):
+    for relative in ("backend/build-windows.ps1", "backend/start-local.ps1", "backend/README.md", "backend/pyproject.toml", "backend/uv.lock", "backend/jev.env.example", "backend/jev.env.production.example", "backend/jev.env.development.example", "frontend/package.json", "frontend/package-lock.json", "frontend/index.html"):
         if (project / relative).is_file():
             selected.add(project / relative)
     rows = [{"path": p.relative_to(project).as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(selected)]
@@ -41,7 +41,8 @@ def main():
         if state["source_hash"] != before["source_hash"] or state["git_head"] != before["git_head"]:
             raise SystemExit("Source changed during build; candidate is not publishable.")
         manifest = {"format": "jev-build-v1", "managed_protocol": 1, "data_contract": 1,
-                    "capabilities": ["date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy"],
+                    "capabilities": ["date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy", "username_password_jwt_v1", "dingtalk_collection_store_v1"],
+                    "auth_contract": 2, "collection_contract": 1,
                     "launcher_layout": "root-apphost-runtime-v2", "launcher_entry": "Jev.Launcher.exe",
                     "runtime_entry": "Runtime/jev-runtime.exe", "desktop_lifecycle": "launcher-owned-v1",
                     "release_id": args.bundle.parent.name, "built_at": datetime.now(UTC).isoformat(),

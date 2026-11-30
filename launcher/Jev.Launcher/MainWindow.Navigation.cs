@@ -14,7 +14,7 @@ public partial class MainWindow
   var secrets=_configuration.Value.GetProperty("items").EnumerateArray().Where(item=>Text(item,"kind")=="secret").Select(item=>Text(item,"key")).ToHashSet(StringComparer.Ordinal);
   return DirtyValuePolicy.HasChanges(values,saved,secrets);
  }
- private bool HasPendingSettings()=>ValuesChanged(ReadSettingEditors());
+ private bool HasPendingSettings()=>ValuesChanged(ReadSettingEditors())||HasPendingAccount();
  private Dictionary<string,string> DataFormValues()=>new()
  {
   ["JEV_STORAGE_TARGET"]=StorageTarget(),["JEV_STORAGE_HOST"]=StorageHostBox.Text,["JEV_STORAGE_PORT"]=StoragePortBox.Text,
@@ -30,7 +30,7 @@ public partial class MainWindow
   bool pending=(data&&HasPendingData())||(settings&&HasPendingSettings());
   if(!pending)return true;
   if(MessageBox.Show(this,"有未保存的修改。是否放弃这些修改并继续？\n选择“取消”可返回原页面继续编辑。","未保存的修改",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return false;
-  if(discard){if(data)RenderDataSettings();if(settings){ClearSecretEditors();_editors.Clear();}}
+  if(discard){if(data)RenderDataSettings();if(settings){ClearSecretEditors();_editors.Clear();ClearAccountEditors();}}
   return true;
  }
  private void RestoreOtherDataSection(Dictionary<string,string> before,bool connectionSaved)

@@ -30,10 +30,10 @@ def save(root, values, desktop=True):
 
 
 @pytest.mark.parametrize("values", [
-    {"JEV_DEPLOYMENT_PROFILE": "development", "JEV_DEV_AUTO_LOGIN": "true"},
-    {"JEV_API_KEY": "k" * 40}, {"JEV_ADMIN_PASSWORD": "local-new-password"},
-    {"JEV_COOKIE_SECURE": "true"}, {"JEV_TOKEN_TTL_SECONDS": "900"},
-    {"JEV_ADMIN_SESSION_SECONDS": "3600"}, {"JEV_BACKUP_ENABLED": "true"},
+    {"JEV_DEPLOYMENT_PROFILE": "development"},
+    {"JEV_JWT_TTL_SECONDS": "600"},
+    {"JEV_COOKIE_SECURE": "true"}, {"JEV_JWT_TTL_SECONDS": "900"},
+    {"JEV_JWT_TTL_SECONDS": "3600"}, {"JEV_BACKUP_ENABLED": "true"},
 ])
 def test_authorized_save_updates_hash_and_keeps_identity(managed, values):
     controller, root = managed
@@ -52,7 +52,7 @@ def test_authorized_save_updates_hash_and_keeps_identity(managed, values):
 def test_web_cannot_write_host_env_and_desktop_can(managed):
     controller, root = managed
     with pytest.raises(HTTPException):
-        save(root, {"JEV_TOKEN_TTL_SECONDS": "900"}, desktop=False)
+        save(root, {"JEV_JWT_TTL_SECONDS": "900"}, desktop=False)
     assert controller.profile("production")["config_hash"] == digest(root / "jev.env")
     view = dispatch(root, "settings")
     dispatch(root, "save-settings", {"expected_revision": view["revision"], "values": {"JEV_COOKIE_SECURE": "false"}})

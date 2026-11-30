@@ -81,6 +81,7 @@ def test_import_rejects_secrets_and_requires_admin_csrf(gateway):
     body=import_body(gateway)
     bad=json.loads(json.dumps(body));bad['payload']['password']='do-not-import'
     assert gateway.post('/v1/gateway/import/preview',json=bad).status_code==422
+    gateway.headers.pop('Authorization')
     gateway.headers.pop('X-JEV-CSRF')
     assert gateway.post('/v1/gateway/import/preview',json=body).status_code==403
     gateway.cookies.clear()

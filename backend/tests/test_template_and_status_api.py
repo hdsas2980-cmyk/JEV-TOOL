@@ -59,15 +59,15 @@ def test_printing_is_owned_by_an_external_program(client, admin):
 
 
 def test_ocr_runtime_flow_uses_short_token_and_template_id(client):
-    token = client.post("/v1/auth/tokens", headers={"JEV-API-KEY": os.environ["JEV_API_KEY"]}).json()["access_token"]
-    params = {"access_token": token}
-    status = client.get("/v1/ocr/status", params=params)
+    token = client.post("/v1/auth/login", json={"username":"admin","password":"IsolatedWorkspacePassword!"}).json()["access_token"]
+    headers = {"Authorization": "Bearer "+token}
+    status = client.get("/v1/ocr/status", headers=headers)
     assert status.status_code == 200
     assert status.json()["call_flow"][2].endswith("template_id")
-    templates = client.get("/v1/ocr/templates", params=params)
+    templates = client.get("/v1/ocr/templates", headers=headers)
     assert templates.status_code == 200
     template_id = next(item["id"] for item in templates.json()["items"] if item["kind"] == "identity")
-    bad = client.post("/v1/ocr/recognitions", params=params, data={"template_id": template_id}, files={"image": ("bad.txt", b"no", "text/plain")})
+    bad = client.post("/v1/ocr/recognitions", headers=headers, data={"template_id": template_id}, files={"image": ("bad.txt", b"no", "text/plain")})
     assert bad.status_code == 415 and bad.json()["error"] == "unsupported_image"
 
 

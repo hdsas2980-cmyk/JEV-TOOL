@@ -33,7 +33,7 @@
 
 真实 Web 数据与保存由冻结包 API 回归验证；浏览器夹具不代替真实认证/数据库端到端验收。旧布局迁移还通过 BootstrapApplication 组合升级回归（测试HTTP传输、真实6组件/冻结Runtime、真实健康检查）。NativeAOT启动窗及用户现场网络整链路不等同于这些测试；不宣称不可访问的现场机器已恢复。
 
-本地原始证据均在 `backend/dist/ownership-final-*`、`module-config-external-20261130.json`。不得把含安装数据的这些目录上传 GitHub。
+原始证据产生于 `backend/dist/ownership-final-*`、`module-config-external-20261130.json`；2026-11-30 已按文末目录整理记录迁移。当前报告/日志见 `backend/dist/evidence/v0.3.5/`。不得把含安装数据的这些目录上传 GitHub。
 
 ## 资产校验
 - 完整包：197306347 bytes；SHA-256 `f7e66289a574d47089ed1954e4b4641c333a5fa712b525c42cae7980d07fb2c1`。
@@ -56,3 +56,18 @@
 - 11 个远端资产逐个核对名称、大小、uploaded 状态及 GitHub SHA-256 digest，全部等于本地审计资产。
 - 无认证公开访问 releases/latest/download/jev-release-manifest.json，确认与本地清单字节哈希相同，版本0.3.5、布局2、完整包名称正确。
 - 最终无 Jev.Launcher/jev-runtime/jev-workspace 进程；8766、8879、18766、18767、18768、18769 无监听。验收窗口/标签页已关闭。
+
+
+## 2026-11-30 本地产物整理（不重发 v0.3.5）
+
+- 产品版本 `v0.3.5` → 当前正式冻结程序 `backend/dist/release-20261130-092521/jev-workspace`，原路径及 726 个文件不变。
+- 发布资产从 `backend/dist/ownership-final-online-v035` 移至 `backend/dist/release-20261130-092521-remote`，11 项文件名称/大小/SHA-256 均等于本轮前保存的已发布资产校验记录；没有再次上传或修改远端资产。
+- 其余 16 个阶段候选/历史本地构建统一位于 `backend/dist/candidates/`；本节此前提到的 `release-20261128-183410`、`release-20261130-081956` 都在该目录下保留。
+- 旧 `ownership-final-modern/migration-*` 等测试安装归 `backend/dist/evidence/v0.3.5/fixtures/`；散落日志归 `logs/`，JSON/Markdown/Python 原始报告归 `reports/`。其他历史打包输出归 `backend/dist/archive/legacy-packaging/`。
+- 86 个顶层项搬迁，22,076 个文件独立复核哈希一致；41 个日志归档，根目录剩余日志 0。仅归档、不删除，不宣称释放磁盘空间。
+- 开发版本仓 15 个历史 `source_bundle` 路径同步修正：保留原 manifest，重算 metadata_hash，content_hash/files 不变；对象/payload 不搬迁。16 个版本仓 payload 完整性复核通过（15 个历史 + 当前）。
+- 本地索引：`backend/dist/README.md`、`backend/dist/RELEASES.json`。原始搬迁清单、逐项进度、源索引备份与复核结果：`backend/artifacts/dist-layout-20261130/`。
+- 工具与版本仓专项回归 70 passed；1 条既有第三方弃用警告。PowerShell 4 个脚本语法解析通过，新增 Python 文件定向 lint 通过。此次没有重新编译 Runtime/GUI，也不扩大此前真实业务验收结论。
+- 历史候选/测试安装可能包含旧绝对路径，只留作回滚证据；不能直接启动，需按清单恢复完整旧布局或建立新的隔离验收环境。
+
+详细目录规则：`docs/development/JEV-RELEASE-LAYOUT.md`。完整回迁应停止占用、核对新路径哈希、确认原路径未被占用，再反向搬迁；版本仓 manifest 使用本次备份与目录对应恢复，不覆盖后续新增数据。

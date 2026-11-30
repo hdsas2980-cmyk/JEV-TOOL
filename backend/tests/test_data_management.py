@@ -176,26 +176,25 @@ def test_gui_sensitive_values_are_explicit_local_only(installation):
     assert 'local-password-test-only' not in serialized and 'x'*40 not in serialized
     local={x['key'] for x in config['items']}
     web={x['key'] for x in configuration_view(installation/'jev.env')['items']}
-    assert {'JEV_ADMIN_PASSWORD','JEV_DEPLOYMENT_PROFILE','JEV_DEV_AUTO_LOGIN'} <= local-web
-    for key in ['JEV_ADMIN_PASSWORD','JEV_API_KEY']:
-        secret=dispatch(installation,'reveal-secret',{'key':key,'expected_revision':config['revision']})
-        assert secret['available'] and secret['value']==read_config(installation/'jev.env')[1][key]
-    with pytest.raises(HTTPException):save_configuration(installation/'jev.env',SettingsUpdate(expected_revision=config['revision'],values={'JEV_ADMIN_PASSWORD':'changed-password'}))
-    with pytest.raises(HTTPException):dispatch(installation,'reveal-secret',{'key':'PRIVATE','expected_revision':config['revision']})
+    assert {'JEV_DEPLOYMENT_PROFILE','JEV_JWT_TTL_SECONDS'} <= local-web
+    assert not {'JEV_ADMIN_PASSWORD','JEV_DEV_AUTO_LOGIN','JEV_API_KEY'} & local
+    assert config['account']['configured']
+    for key in ['JEV_ADMIN_PASSWORD','JEV_API_KEY','PRIVATE']:
+        with pytest.raises(HTTPException): dispatch(installation,'reveal-secret',{'key':key,'expected_revision':config['revision']})
 
 
 def test_gui_password_profile_validation_and_revision(installation):
     config=dispatch(installation,'settings')
     def save(values,revision=None):return dispatch(installation,'save-settings',{'expected_revision':revision or config['revision'],'values':values})
     before=(installation/'jev.env').read_bytes()
-    for values in [{'JEV_DEPLOYMENT_PROFILE':'production'},{'JEV_ADMIN_PASSWORD':'short'},{'JEV_DEPLOYMENT_PROFILE':'other'}]:
+    for values in [{'JEV_ADMIN_PASSWORD':'short'},{'JEV_DEV_AUTO_LOGIN':'true'},{'JEV_DEPLOYMENT_PROFILE':'other'}]:
         with pytest.raises(HTTPException):save(values)
         assert (installation/'jev.env').read_bytes()==before
-    new=save({'JEV_DEPLOYMENT_PROFILE':'production','JEV_DEV_AUTO_LOGIN':'false','JEV_ADMIN_PASSWORD':'changed-test-password'})
-    assert read_config(installation/'jev.env')[1]['JEV_ADMIN_PASSWORD']=='changed-test-password'
+    new=save({'JEV_DEPLOYMENT_PROFILE':'production'})
+    assert 'JEV_ADMIN_PASSWORD' not in read_config(installation/'jev.env')[1]
     with pytest.raises(HTTPException):save({'JEV_PORT':'8892'})
-    with pytest.raises(HTTPException):dispatch(installation,'reveal-secret',{'key':'JEV_ADMIN_PASSWORD','expected_revision':config['revision']})
     assert new['restart_required']
+
 
 
 def test_driver_connection_factories_shared_and_external_switch_gated(installation,monkeypatch):

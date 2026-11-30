@@ -25,9 +25,29 @@ def dispatch(root: Path, action: str, payload=None):
     if not (root / "jev.env").is_file():
         raise ValueError("当前安装缺少 jev.env。")
     if action == "settings":
-        return configuration_view(root / "jev.env", desktop=True)
+        from .security import IdentityStore
+        account = IdentityStore(root).view()
+        return {**configuration_view(root / "jev.env", desktop=True), "account": account}
+    if action == "auth-reset":
+        from pydantic import BaseModel, ConfigDict, Field
+
+        from .security import IdentityStore
+        class Reset(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            username: str = Field(min_length=1, max_length=64)
+            password: str = Field(min_length=8, max_length=256)
+            confirmation: str = Field(min_length=8, max_length=256)
+            revision: int = Field(ge=1)
+        value = Reset.model_validate(payload)
+        return IdentityStore(root).reset(**value.model_dump())
+    if action.startswith("collection-"):
+        from .collection_management import dispatch as collection_dispatch
+        return collection_dispatch(root, action, payload)
+
     if action == "save-settings":
-        return save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
+        result = save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
+        from .security import IdentityStore
+        return {**result, "account": IdentityStore(root).view()}
     if action == "accept-settings":
         from .releases.configuration import accept_configuration
         return accept_configuration(root / "jev.env", payload.get("expected_revision"))
@@ -103,12 +123,13 @@ def dispatch(root: Path, action: str, payload=None):
 
 
 def main(root, action):
+    from .collection_store import CollectionError
     from .data_management import DataError
     from .db_drivers import DriverError
     from .releases.store import ReleaseError
     try:
         payload = None
-        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import"}:
+        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "auth-reset", "collection-test", "collection-initialize", "collection-migrate"}:
             raw = sys.stdin.read(65537)
             if len(raw) > 65536:
                 raise ValueError("配置请求过长。")
@@ -118,7 +139,7 @@ def main(root, action):
         return 0
     except HTTPException as error:
         print(json.dumps({"ok": False, "error": error.detail, "status": error.status_code}, ensure_ascii=False))
-    except (DataError, DriverError, ReleaseError) as error:
+    except (DataError, DriverError, ReleaseError, CollectionError) as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
     except ValueError:
         print(json.dumps({"ok": False, "error": "操作未完成。请核对服务已停止、配置、数据库完整性或目标连接/TLS；原运行存储未切换。"}, ensure_ascii=False))

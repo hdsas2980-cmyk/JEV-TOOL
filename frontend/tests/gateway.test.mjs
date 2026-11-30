@@ -27,8 +27,8 @@ test('sample values preserve zero false and empty defaults',()=>{
 });
 test('call example contains encoded parameters but only a placeholder credential',()=>{
   const text=callExample({path:'qa/items',method:'GET',private:true,parameters:[{name:'q',default:'a&b'}]},'http://127.0.0.1:8879');
-  assert.match(text,/q=a%26b/);assert.match(text,/Bearer \$JEV_GATEWAY_CREDENTIAL/);
-  assert.doesNotMatch(callExample({path:'qa',method:'POST',private:false,parameters:[]},'http://localhost'),/Authorization/);
+  assert.match(text,/q=a%26b/);assert.match(text,/Bearer \$JEV_JWT/);
+  assert.match(callExample({path:'qa',method:'POST',private:false,parameters:[]},'http://localhost'),/Authorization/);
 });
 test('gateway is a lazy Shadow DOM boundary with immediate disposal and persistent errors',()=>{
   const main=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');

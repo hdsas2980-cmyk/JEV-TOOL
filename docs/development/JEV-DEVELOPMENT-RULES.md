@@ -34,9 +34,9 @@
 
 ## 3. 配置与数据
 
-1. Web 和 Launcher 共用 `jev.env` 的字段、校验、读写和生效规则，不维护第二份配置真相。
-2. 管理员密码、部署模式、开发免登录、`JEV_API_KEY` 必须可在授权界面查询/编辑；秘密默认隐藏，显示动作需要明确触发。
-3. 核心持久数据进入 `sqlite.db`；可重建的缓存、采集临时数据进入 `cache.db`。
+1. Launcher 独占主机固定参数（主机、端口、模式、JWT有效期、存储连接和备份策略）的 `jev.env` 编辑；Web 管理考勤、采集、网关、集成任务等模块参数，持久化到统一核心数据库。不得重新提供两处可编辑的主机参数入口。
+2. 管理员身份使用用户名/密码与JWT；GUI提供本机密码重置，不提供密码明文查询。废除API-Key和开发免登录；新密码输入支持显隐。
+3. 核心持久数据进入 `sqlite.db`；可重建缓存进入 `cache.db`；钉钉记录持久进入独立 `JEV_SC.db` 或外部 `JEV_SC`。
 4. SQLite、SQL Server、MySQL 使用统一驱动、连接测试、迁移、备份和回滚框架。模块不得私建重复驱动层。
 5. 数据库变更必须保留原库、先做预检和备份、验证完整性后切换，失败保持原运行存储不变。
 
@@ -60,11 +60,12 @@
 
 ## 6. 候选、清理与版本控制
 
-1. `backend\dist` 只保留关键阶段候选，不按每次保存/尝试永久保留完整复制。
+1. 候选构建放入 `backend\dist\candidates\release-YYYYMMDD-HHMMSS`；验收通过的当前正式程序为 `dist\release-YYYYMMDD-HHMMSS`，对应远端资产为同名 `-remote` 目录。语义版本通过 `dist\RELEASES.json` 映射，不复制一份程序仅用于版本号命名。
 2. 完整历史由 Git 提交、标签、验证文档和 `backend\release-store` 去重对象共同表达。
-3. 清理使用 `scripts\cleanup-release-workspace.ps1`：先 dry-run，再 `-Apply`；检查活动进程、限定根目录、拒绝重解析点、删除后复核。
-4. 不把 `release-store`、`.venv`、`node_modules`、数据库、环境文件、日志、`bin/obj`、`dist/build` 提交到 Git。
-5. UI-only 候选使用 `backend\build-windows.ps1 -PreserveTaskConfiguration`，切换前后比较任务和数据库快照。
+3. 分类整理使用 `scripts\Organize-JevDist.ps1`：先 dry-run 生成清单，再对同一清单 `-Apply`；检查活动进程、限定根目录、拒绝重解析点、前后核对 SHA-256，只移动不删除。旧清理脚本在分类布局下拒绝执行。任何后续删除必须另行明确保留集合与数据备份，不绕过保护。
+4. 构建日志归 `dist\evidence\builds\<release-id>`，测试证据按版本归档，旧打包副本归 `dist\archive`。完整包和组件使用同一构建 ID；不改已发布资产。详细流程见 `JEV-RELEASE-LAYOUT.md`。
+5. 不把 `release-store`、`.venv`、`node_modules`、数据库、环境文件、日志、`bin/obj`、`dist/build` 提交到 Git。
+6. UI-only 候选使用 `backend\build-windows.ps1 -PreserveTaskConfiguration`，切换前后比较任务和数据库快照。
 
 ## 7. 验收分层
 
@@ -72,3 +73,9 @@
 2. 候选健康、浏览器验收和自动化测试不能替代真实 NX -> JEV -> 金蝶 Save/Submit/Audit。
 3. 报告必须包含路径、版本、测试数、数据计数、监听端口、进程收尾和未完成边界。
 4. 未验证的事项写“待验收”，不得写“已完成”。
+
+## 2026-11-30 JWT与采集存储覆盖规则
+
+- 本节覆盖旧免登录、API-Key和仅缓存约定，不恢复NX投递。GUI本机维护身份/主机/存储；Web维护模块参数。
+- 考勤采集成功以目标事务提交为准；MSSQL默认`JEV_SC.dbo.DingDingAttendanceRecordTable`，MySQL无dbo。NX自行读表清洗，JEV到入库即闭环。
+- 升级前备份完整旧目录，旧程序必须配旧快照回滚；不把旧运行时指向迁移后的新身份/数据目录。

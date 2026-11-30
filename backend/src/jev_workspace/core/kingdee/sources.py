@@ -69,7 +69,7 @@ class SourceMappings:
                 | {"password_saved": bool(row.get("password_encrypted"))}
                 for row in self.store.settings("source:")]
 
-    def save_source(self, config: dict, password: str = "") -> dict:
+    def save_source(self, config: dict, password: str = "", *, allow_rebind: bool = False) -> dict:
         source_id = str(config.get("id", ""))
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", source_id):
             raise ValueError("来源 ID 必须是 1~64 位字母、数字、短横线或下划线。")
@@ -100,7 +100,7 @@ class SourceMappings:
             if not secret:
                 raise ValueError("首次保存来源需要输入只读账号密码。")
             target = {"server": server, "port": port, "database": config["database"]}
-            if old and any(old.get(k) != v for k, v in target.items()):
+            if old and not allow_rebind and any(old.get(k) != v for k, v in target.items()):
                 raise ValueError("已有来源连接不能修改服务器、数据库或端口；请新建连接 ID。")
             value = {"id": source_id, "name": label, **target, "username": config["username"], "tds_version": tds_version,
                      "password_encrypted": secret}

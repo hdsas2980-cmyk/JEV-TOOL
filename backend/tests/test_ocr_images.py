@@ -80,12 +80,12 @@ def test_no_url_path_or_base64_guessing(admin,image):
     assert result.status_code==422
 
 
-def test_runtime_token_can_crop_but_cannot_edit_template(client):
-    token=client.post('/v1/auth/tokens',headers={'JEV-API-KEY':os.environ['JEV_API_KEY']}).json()['access_token']
-    params={'access_token': token}
-    tid=next(x['id'] for x in client.get('/v1/ocr/templates',params=params).json()['items'] if x['kind']=='card')
-    assert client.post('/v1/ocr/images/normalize',params=params,data={'template_id':tid,'corners':CORNERS},files={'image':('test.jpg',photo(),'image/jpeg')}).status_code==200
-    assert client.post('/v1/ocr/template-parameters/reset',params=params,json={'template_id':tid}).status_code==401
+def test_admin_jwt_can_crop_and_manage_templates(client):
+    token=client.post("/v1/auth/login", json={"username":"admin","password":"IsolatedWorkspacePassword!"}).json()['access_token']
+    headers={'Authorization':'Bearer '+token}
+    tid=next(x['id'] for x in client.get('/v1/ocr/templates',headers=headers).json()['items'] if x['kind']=='card')
+    assert client.post('/v1/ocr/images/normalize',headers=headers,data={'template_id':tid,'corners':CORNERS},files={'image':('test.jpg',photo(),'image/jpeg')}).status_code==200
+    assert client.post('/v1/ocr/template-parameters/reset',headers=headers,json={'template_id':tid}).status_code==200
 
 
 def test_recognition_opt_in_image_preserves_fields_and_supports_base64(admin,monkeypatch):

@@ -75,10 +75,10 @@ function deletionHarness({confirmed=true,error=null}={}){
 
 test('连接编辑器必填和数字范围检查在调用接口前完成',async()=>{
   const text=await readFile(new URL('../src/connection-editor.js',import.meta.url),'utf8');
-  const source=text.slice(text.indexOf('function read(){'),text.indexOf('function result('));
+  const source=text.slice(text.indexOf('function read('),text.indexOf('function result('));
   let focused=0;
   const input={value:'',type:'text',required:true,validity:{valid:false},validationMessage:'请填写此字段',labels:[{textContent:'用户名'}],dataset:{connectionField:'username'},focus(){focused++;}};
-  const context={draft:{},dialog:{querySelectorAll:()=>[input]}};
+  const context={kind:'source',draft:{},dialog:{querySelectorAll:()=>[input]}};
   runInNewContext(source,context);
   assert.throws(()=>context.read(),/用户名.*请填写/);assert.equal(focused,1);
   input.validity.valid=true;input.value='  ';

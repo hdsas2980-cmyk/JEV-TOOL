@@ -24,8 +24,9 @@ def gateway(tmp_path):
     settings = Settings(root=tmp_path, host='127.0.0.1', deployment_profile='development', gateway_enabled=True, gateway_allow_writes=True)
     app = create_app(settings)
     with TestClient(app) as client:
-        login = client.post('/v1/workspace/login', json={'password': PASSWORD})
+        login = client.post('/v1/workspace/login', json={"username": "admin", 'password': PASSWORD})
         client.headers['X-JEV-CSRF'] = login.json()['csrf_token']
+        client.headers['Authorization'] = 'Bearer '+login.json()['access_token']
         yield client
 
 
@@ -51,16 +52,18 @@ def online(client, item):
 
 
 def credential(client, groups=None):
-    response = client.post('/v1/gateway/config/apps', json={'name': '隔离调用方', 'groups': ['default'] if groups is None else groups})
+    response = client.post('/v1/gateway/config/apps', json={'password':PASSWORD+'1', 'name': '隔离调用方', 'groups': ['default'] if groups is None else groups})
     assert response.status_code == 200, response.text
-    return response.json()
+    item=response.json()
+    token=client.post('/v1/auth/login',json={'username':item['username'],'password':PASSWORD+'1'}).json()['access_token']
+    return item|{'credential':token}
 
 
 def test_actual_query_authorization_and_logging(gateway):
     item = endpoint(gateway)
     assert gateway.get('/g/acceptance/warehouses', params={'active': 1}).status_code == 404
     item = online(gateway, item)
-    assert gateway.get('/g/acceptance/warehouses', params={'active': 1}).status_code == 401
+    assert gateway.get('/g/acceptance/warehouses', params={'active': 1},headers={'Authorization':''}).status_code == 401
     app = credential(gateway)
     auth = {'Authorization': 'Bearer ' + app['credential']}
     result = gateway.get('/g/acceptance/warehouses', params={'active': 1}, headers=auth)
@@ -79,7 +82,7 @@ def test_actual_query_authorization_and_logging(gateway):
 def test_admin_separate_from_machine_credentials(gateway):
     app = credential(gateway)
     gateway.cookies.clear()
-    assert gateway.get('/v1/gateway/workspace', headers={'Authorization': 'Bearer '+app['credential']}).status_code == 401
+    assert gateway.get('/v1/gateway/workspace', headers={'Authorization': 'Bearer '+app['credential']}).status_code == 403
 
 
 def test_group_permissions_rotation_and_revocation(gateway):
@@ -89,9 +92,10 @@ def test_group_permissions_rotation_and_revocation(gateway):
     assert gateway.get('/g/acceptance/warehouses?active=1', headers=auth).status_code == 403
     updated = gateway.put('/v1/gateway/config/apps/'+app['id'], json={'name': app['name'], 'groups': ['default'], 'version': app['version']}).json()
     assert gateway.get('/g/acceptance/warehouses?active=1', headers=auth).status_code == 200
-    rotated = gateway.post('/v1/gateway/apps/'+app['id']+'/rotate', json={'version': updated['version']}).json()
+    rotated = gateway.post('/v1/gateway/apps/'+app['id']+'/rotate', json={'version':updated['version'],'password':'NewGatewayPassword1!','confirmation':'NewGatewayPassword1!'}).json()
     assert gateway.get('/g/acceptance/warehouses?active=1', headers=auth).status_code == 401
-    auth = {'Authorization': 'Bearer '+rotated['credential']}
+    new_token=gateway.post('/v1/auth/login',json={'username':rotated['username'],'password':'NewGatewayPassword1!'}).json()['access_token']
+    auth = {'Authorization':'Bearer '+new_token}
     assert gateway.get('/g/acceptance/warehouses?active=1', headers=auth).status_code == 200
     gateway.put('/v1/gateway/config/apps/'+app['id'], json={'name': app['name'], 'groups': ['default'], 'enabled': False,'version':rotated['version']})
     assert gateway.get('/g/acceptance/warehouses?active=1', headers=auth).status_code == 401
@@ -170,9 +174,10 @@ def test_module_off_and_corrupt_database_do_not_break_core(client, tmp_path):
     root = tmp_path/'broken'
     (root/'gateway').mkdir(parents=True)
     (root/'gateway/gateway.sqlite3').write_text('not a database')
+    (root/'jev.env').write_text('JEV_ADMIN_PASSWORD='+PASSWORD+'\n',encoding='utf-8')
     app = create_app(Settings(root=root,gateway_enabled=True))
     with TestClient(app) as c:
-        login = c.post('/v1/workspace/login',json={'password':PASSWORD})
+        login = c.post('/v1/workspace/login',json={"username": "admin", 'password':PASSWORD})
         c.headers['X-JEV-CSRF']=login.json()['csrf_token']
         assert c.get('/v1/gateway/workspace').status_code == 503
         assert c.get('/v1/workspace/status').json()['ready']
@@ -211,8 +216,8 @@ def test_executor_timeout_retains_actual_worker_quota(tmp_path):
 
 def test_large_body_and_private_messages(gateway):
     assert gateway.post('/v1/gateway/sql/parse',content='x'*512001,headers={'Content-Type':'application/json'}).status_code == 413
-    assert gateway.post('/v1/gateway/config/apps',json={'name':'x','password':'no-echo-secret'}).status_code == 422
-    assert 'no-echo-secret' not in gateway.post('/v1/gateway/config/apps',json={'name':'x','password':'no-echo-secret'}).text
+    assert gateway.post('/v1/gateway/config/apps',json={'name':'x','password':'short'}).status_code == 422
+    assert 'short' not in gateway.post('/v1/gateway/config/apps',json={'name':'x','password':'short'}).text
 
 def test_case_expression_and_fail_closed_comments():
     plan = compile_sql("SELECT CASE WHEN :active=1 THEN 'yes' ELSE 'no' END AS result")

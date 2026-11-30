@@ -16,7 +16,7 @@ from starlette.requests import ClientDisconnect
 
 from jev_workspace.core.api.auth import (
     NO_STORE,
-    has_valid_query_access_token,
+    has_valid_access_token,
     invalid_access_token_response,
 )
 from jev_workspace.core.api.schemas import (
@@ -176,18 +176,11 @@ def request_schema(image_format: str) -> dict:
     openapi_extra={
         "parameters": [
             {
-                "name": "access_token",
-                "in": "query",
-                "required": False,
-                "schema": {"type": "string"},
-                "description": "Short-lived token; use this query parameter OR Authorization: Bearer.",
-            },
-            {
                 "name": "Authorization",
                 "in": "header",
-                "required": False,
+                "required": True,
                 "schema": {"type": "string"},
-                "description": "Bearer <access_token>; use this header OR query access_token.",
+                "description": "Bearer JWT obtained from POST /v1/auth/login.",
             },
         ],
         "requestBody": {
@@ -200,9 +193,9 @@ def request_schema(image_format: str) -> dict:
     },
 )
 async def recognize_for_nx(request: Request) -> JSONResponse:
-    if not has_valid_query_access_token(request):
+    if not has_valid_access_token(request):
         return invalid_access_token_response(
-            "需要有效、未过期的 access_token；可放在 Query 参数，或放在 Authorization: Bearer 请求头。"
+            "需要有效、未过期的 JWT；仅支持 Authorization: Bearer 请求头。"
         )
     try:
         payload, side = await read_image(request)

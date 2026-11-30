@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import os
-import secrets
 import sys
 import tempfile
-import threading
-import time
-from contextlib import contextmanager
 from pathlib import Path
 
-_KEY_NAME = "JEV_API_KEY"
 _CONFIG_FILE_NAME = "jev.env"
 _LEGACY_CONFIG_FILE_NAME = "credentials.env"
 # Compatibility is intentionally one-way: canonical code and generated files
@@ -23,13 +18,10 @@ _LEGACY_ENV_NAMES = {
     "JEV_PORT": ("JEV_IDCARD_PORT",),
     "JEV_PERSIST_UPLOADS": ("JEV_IDCARD_PERSIST_UPLOADS",),
     "JEV_MODEL_DIR": ("JEV_IDCARD_MODEL_DIR",),
-    "JEV_TOKEN_TTL_SECONDS": ("JEV_IDCARD_TOKEN_TTL_SECONDS",),
-    "JEV_ENABLE_LOCAL_KEY_EXPORT": ("JEV_IDCARD_ENABLE_LOCAL_KEY_EXPORT",),
     "JEV_ALLOW_LAN_REVIEW": ("JEV_IDCARD_ALLOW_LAN_REVIEW",),
     "JEV_OCR_THREADS": ("JEV_IDCARD_OCR_THREADS",),
 }
 _LEGACY_NAME_MAP = {legacy: canonical for canonical, names in _LEGACY_ENV_NAMES.items() for legacy in names}
-_KEY_LOCK = threading.RLock()
 
 
 def _env_value(name: str, default: str = "") -> str:
@@ -46,7 +38,7 @@ def _env_value(name: str, default: str = "") -> str:
 def config_file() -> Path:
     """Return the editable JEV-level configuration file.
 
-    The file stores the JEV API key and deployment constants such as host and
+    The file stores deployment constants such as host and
     port. It deliberately stays outside SQLite so operators can update runtime
     settings without editing task data.
     """
@@ -64,11 +56,6 @@ def config_file() -> Path:
         else Path.home() / ".local/share"
     )
     return base / "jev-workspace" / _CONFIG_FILE_NAME
-
-
-def api_key_file() -> Path:
-    """Backward-compatible function name; the file now stores JEV config."""
-    return config_file()
 
 
 def _legacy_config_file() -> Path:
@@ -92,80 +79,6 @@ def _normalise_config_lines(path: Path) -> list[str]:
         canonical = _LEGACY_NAME_MAP.get(name.strip(), name.strip())
         lines.append(f"{canonical}={value}")
     return lines
-
-
-def _is_bootstrap_config(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    return any(line.strip() == "JEV_CONFIG_VERSION=1" for line in path.read_text(encoding="utf-8-sig").splitlines())
-
-
-def _read_key(path: Path) -> str | None:
-    if not path.exists():
-        return None
-    values = set()
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        if "=" not in raw or raw.split("=", 1)[0].strip() != _KEY_NAME:
-            continue
-        value = raw.split("=", 1)[1].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-            value = value[1:-1]
-        values.add(_validate_key(value))
-    if len(values) > 1:
-        raise ValueError("配置中有多个不同的长期 Key，请人工确认后导入。")
-    return next(iter(values), None)
-
-
-def _validate_key(value: str) -> str:
-    if (
-        not value
-        or len(value) > 512
-        or any(ord(c) < 33 or ord(c) > 126 for c in value)
-        or value == "replace-with-a-long-random-secret"
-    ):
-        raise ValueError("长期 Key 为空、格式无效或仍是示例值，请检查配置。")
-    return value
-
-
-def service_api_key() -> str:
-    """Return the single unified Jev long-term key."""
-    return os.getenv(_KEY_NAME, "").strip()
-
-
-@contextmanager
-def _locked_key(path: Path):
-    """Serialize first creation/rotation across service and CLI processes."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with _KEY_LOCK, path.with_name(path.name + ".lock").open("a+b") as lock:
-        if lock.seek(0, 2) == 0:
-            lock.write(b"0")
-            lock.flush()
-        lock.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            deadline = time.monotonic() + 3
-            while True:
-                try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise OSError("长期 Key 配置正在使用，请稍后重试。") from None
-                    time.sleep(0.05)
-            try:
-                yield
-            finally:
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def runtime_root() -> Path:
@@ -234,59 +147,3 @@ def set_environment_value(path: Path, name: str, value: str) -> None:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     os.environ[name] = value
-
-
-def _ensure_config_header(path: Path) -> None:
-    if path.is_file():
-        return
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.write_text("JEV_CONFIG_VERSION=1\n", encoding="utf-8-sig")
-
-
-def ensure_api_key(path: Path | None = None) -> str:
-    """Persist once; saved key wins over stale env variables or release-local files."""
-    target = path if path is not None else api_key_file()
-    with _locked_key(target):
-        if path is None and not target.exists():
-            legacy = _legacy_config_file()
-            if legacy.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                target.write_text("\n".join(_normalise_config_lines(legacy)) + "\n", encoding="utf-8-sig")
-        saved = _read_key(target)
-        if saved:
-            os.environ[_KEY_NAME] = saved
-            return saved
-        if path is None and target.exists() and not _is_bootstrap_config(target):
-            raise ValueError("JEV 配置已存在但缺少长期 Key，请导入原配置或手动更新。")
-        current = service_api_key()
-        if not current:
-            current = _read_key(runtime_root() / ".env") if path is None else None
-        value = _validate_key(current) if current else secrets.token_urlsafe(32)
-        if path is None:
-            _ensure_config_header(target)
-        set_environment_value(target, _KEY_NAME, value)
-        return value
-
-
-def rotate_api_key(path: Path | None = None) -> str:
-    """Explicit user action only. Caller must stop the API service before rotating."""
-    target = path if path is not None else api_key_file()
-    with _locked_key(target):
-        value = secrets.token_urlsafe(32)
-        if path is None:
-            _ensure_config_header(target)
-        set_environment_value(target, _KEY_NAME, value)
-        return value
-
-
-def import_api_key(source: Path, path: Path | None = None) -> str:
-    """Import only an existing credential, not the old file's other settings."""
-    value = _read_key(source)
-    if value is None:
-        raise ValueError("所选配置中没有长期 Key。")
-    target = path if path is not None else api_key_file()
-    with _locked_key(target):
-        if path is None:
-            _ensure_config_header(target)
-        set_environment_value(target, _KEY_NAME, value)
-    return value

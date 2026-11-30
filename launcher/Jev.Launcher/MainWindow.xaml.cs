@@ -123,12 +123,13 @@ public partial class MainWindow : Window
   Record("登录启动 · 正在启动JEV服务");
   if(!await RunAction("start"))Notify("登录后启动JEV服务未完成，请打开控制台核对当前状态。",true);
  }
- private static readonly HashSet<string> RevealableSecretKeys=new(StringComparer.Ordinal){"JEV_ADMIN_PASSWORD","JEV_API_KEY","JEV_STORAGE_PASSWORD"};
+ private static readonly HashSet<string> RevealableSecretKeys=new(StringComparer.Ordinal){"JEV_STORAGE_PASSWORD","JEV_COLLECTION_PASSWORD"};
  private JsonElement? _configuration;private string _group="system";private readonly Dictionary<string,FrameworkElement> _editors=new();private readonly Dictionary<string,SecretEditorState> _secretEditors=new();private bool _settingsBusy;
- private void ServicePageClick(object sender,RoutedEventArgs e){if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible))return;BackToServiceButton.Visibility=Visibility.Collapsed;HideAllSecrets();DataPanel.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Visible;PageTitle.Text="服务";}
+ private void ServicePageClick(object sender,RoutedEventArgs e){if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;BackToServiceButton.Visibility=Visibility.Collapsed;HideAllSecrets();DataPanel.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Visible;PageTitle.Text="服务状态";DataSections.Visibility=Visibility.Collapsed;}
  private async void SettingsPageClick(object sender,RoutedEventArgs e){
-  if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible))return;BackToServiceButton.Visibility=Visibility.Visible;
-  _group=(string)((Button)sender).Tag;PageTitle.Text=(string)((Button)sender).Content;
+  if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;BackToServiceButton.Visibility=Visibility.Visible;
+  ClearSecretEditors();_editors.Clear();ClearAccountEditors();
+  _group=(string)((Button)sender).Tag;PageTitle.Text=_group=="collection"?"数据管理":"系统设置";DataSections.Visibility=_group=="collection"?Visibility.Visible:Visibility.Collapsed;CoreDataTab.IsEnabled=true;CollectionDataTab.IsEnabled=false;
   DataPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Visible;
   if(_configuration==null)await LoadSettings();else RenderSettings();
  }
@@ -139,8 +140,11 @@ public partial class MainWindow : Window
  }
  private void RenderSettings(){
   HideAllSecrets();SettingFields.Children.Clear();if(_configuration==null)return;
+
   foreach(var item in _configuration.Value.GetProperty("items").EnumerateArray()){
-   var key=Text(item,"key");if(Text(item,"group")!=_group)continue;
+   var key=Text(item,"key");var itemGroup=Text(item,"group");if(itemGroup!=_group&&!(_group=="system"&&itemGroup=="security"))continue;
+   if(_group=="collection"&&key!="JEV_COLLECTION_ENGINE"&&CollectionEngine()=="sqlite")continue;
+   if(key=="JEV_COLLECTION_TLS_CA"&&CollectionEngine()!="mysql")continue;
    var content=new StackPanel();
    content.Children.Add(new TextBlock{Text=Text(item,"label"),FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
    content.Children.Add(new TextBlock{Text=key,FontSize=10,Foreground=(Brush)FindResource("Muted"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)});
@@ -160,17 +164,21 @@ public partial class MainWindow : Window
     }
     else editor=new TextBox{Text=value};
     System.Windows.Automation.AutomationProperties.SetName(editor,Text(item,"label"));_editors[key]=editor;
+    if(key=="JEV_COLLECTION_ENGINE"&&editor is ComboBox engineBox)engineBox.SelectionChanged+=(_,_)=>RenderSettings();
    }
    editor.IsEnabled=!(item.TryGetProperty("read_only",out var readOnly)&&readOnly.GetBoolean());
    FrameworkElement input=editor;if(_secretEditors.TryGetValue(key,out var secret))input=secret.Container;
    if(input.Parent is Panel previous)previous.Children.Remove(input);input.Margin=new Thickness(0,10,0,0);content.Children.Add(input);
    SettingFields.Children.Add(new Border{Background=Brushes.White,Padding=new Thickness(14),CornerRadius=new CornerRadius(6),Child=content,Margin=new Thickness(0,0,0,8)});
   }
+  if(_group=="collection")AppendCollectionControls();
+  if(_group=="system"){AppendNetworkControls();AppendAccountControls();}
  }
  private async void ReloadSettingsClick(object sender,RoutedEventArgs e){if(HasPendingSettings()&&MessageBox.Show(this,"重新读取将丢弃未保存修改。","重新读取",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;await LoadSettings();}
  private async void SaveSettingsClick(object sender,RoutedEventArgs e){
   if(_settingsBusy||_configuration==null)return;
-  if((_editors.ContainsKey("JEV_DEPLOYMENT_PROFILE")||_editors.ContainsKey("JEV_DEV_AUTO_LOGIN")||(_editors.TryGetValue("JEV_ADMIN_PASSWORD",out var securityEditor)&&securityEditor is PasswordBox adminBox&&CurrentSecretValue("JEV_ADMIN_PASSWORD",adminBox).Length>0))&&MessageBox.Show(this,"保存登录与部署参数？重启后应用新密码和模式；开发免登录仅允许本机开发模式。","保存设置",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
+  if(HasPendingAccount()){Notify("新密码请使用“重置密码”提交；部署选项尚未保存。",true);return;}
+  if(_group=="system"&&MessageBox.Show(this,"保存系统设置？监听地址和部署选项将在重启服务后生效。外部访问仍须JWT；本操作不修改Windows防火墙。","保存设置",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
   _settingsBusy=true;SettingsPanel.IsEnabled=false;SaveSettingsButton.IsEnabled=false;ReloadSettingsButton.IsEnabled=false;
   try{var values=new Dictionary<string,string>();foreach(var pair in _editors){values[pair.Key]=pair.Value switch {PasswordBox password=>CurrentSecretValue(pair.Key,password),ComboBox box=>(string)((ComboBoxItem)box.SelectedItem).Tag,TextBox text=>text.Text,_=>""};}
    _configuration=await _client.SaveSettingsAsync(Text(_configuration.Value,"revision"),values);ClearSecretEditors();_editors.Clear();RenderSettings();await RefreshAsync(false);Notify("已保存，重启服务后生效。");Record("保存参数");
@@ -235,7 +243,7 @@ public partial class MainWindow : Window
   _settingsBusy=true;UpdateButtons();
   try{
    var settings=await _client.ReadSettingsAsync();
-   var summary=string.Join("\n",settings.GetProperty("items").EnumerateArray().Where(x=>Text(x,"key") is "JEV_HOST" or "JEV_PORT" or "JEV_DEPLOYMENT_PROFILE" or "JEV_DEV_AUTO_LOGIN").Select(x=>Text(x,"label")+"："+Text(x,"value")));
+   var summary=string.Join("\n",settings.GetProperty("items").EnumerateArray().Where(x=>Text(x,"key") is "JEV_HOST" or "JEV_PORT" or "JEV_DEPLOYMENT_PROFILE" or "JEV_JWT_TTL_SECONDS").Select(x=>Text(x,"label")+"："+Text(x,"value")));
    if(MessageBox.Show(this,"请核对当前文件中的配置：\n"+Text(settings,"config_file")+"\n\n"+summary+"\n\n接纳仅更新配置指纹，不启动服务、不切换版本、不修改数据库。无效或越界配置仍会被拒绝。","核对并接纳配置",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
    _configuration=await _client.AcceptSettingsAsync(Text(settings,"revision"));ClearSecretEditors();_editors.Clear();RenderSettings();await RefreshAsync(false);Notify("配置已核对接纳，可以启动服务。");Record("核对并接纳配置");
   }catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;UpdateButtons();}

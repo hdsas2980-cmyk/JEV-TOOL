@@ -18,7 +18,11 @@ from pathlib import Path
 
 from .db_drivers import driver_status, sqlite_connect
 from .settings_api import read_config
-from .storage_portability import inspect_source, migration_preflight, portability_summary
+from .storage_portability import (
+    inspect_source,
+    migration_preflight,
+    portability_summary,
+)
 from .storage_schema import CREATE_ORDER, GENERATED_COLUMNS, PORTABLE_TABLES
 
 
@@ -26,7 +30,7 @@ class DataError(ValueError):
     """Safe local UI message; contains no input values or driver diagnostics."""
 
 
-FILES = ("sqlite.db", "cache.db", "attendance.sqlite3", "gateway/gateway.sqlite3")
+FILES = ("sqlite.db", "cache.db", "JEV_SC.db", "attendance.sqlite3", "gateway/gateway.sqlite3")
 CACHE_TABLES = {"attendance_people", "attendance_records"}
 LEGACY_TABLES = {"attendance.sqlite3": CACHE_TABLES | {"attendance_sync_jobs"},
                  "gateway/gateway.sqlite3": {"gateway_objects", "gateway_logs"}}
@@ -102,7 +106,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _backup(root, include_cache=True, reason="manual"):
+def _backup(root, include_cache=True, reason="manual", *, only_files=None):
     root = root.resolve()
     base = safe_path(root, "backups"); base.mkdir(exist_ok=True)
     name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
@@ -111,7 +115,7 @@ def _backup(root, include_cache=True, reason="manual"):
         manifest = {"format": "jev-backup-v1", "created_at": datetime.now(UTC).isoformat(),
                     "reason": reason, "consistency": "per-database-online-snapshot", "includes_env_credentials": False, "contains_business_data": True,
                     "restore_scope": "same-installation-and-DPAPI-account", "files": []}
-        candidates = ("sqlite.db", "cache.db") if unified(root) else FILES
+        candidates = only_files if only_files is not None else (("sqlite.db", "cache.db", "JEV_SC.db") if unified(root) else FILES)
         for relative in candidates:
             if not include_cache and relative == "cache.db":
                 continue
@@ -255,9 +259,23 @@ def _external_backup(root: Path, saved: dict[str, str], reason: str) -> dict:
 def backup(root, include_cache=True, reason="manual"):
     with data_lock(root):
         _, saved = read_config(root / "jev.env")
-        if saved.get("JEV_STORAGE_ENGINE", "sqlite") in {"mssql", "mysql"}:
-            return _external_backup(root, saved, reason)
-        return _backup(root, include_cache, reason)
+        external_core = saved.get("JEV_STORAGE_ENGINE", "sqlite") in {"mssql", "mysql"}
+        result = _external_backup(root, saved, reason) if external_core else _backup(root, include_cache, reason)
+        from .collection_store import configuration
+        target = configuration(saved)
+        try:
+            collection = None
+            if target["JEV_STORAGE_TARGET"] != "sqlite":
+                target["JEV_STORAGE_ENGINE"] = target["JEV_STORAGE_TARGET"]
+                target["JEV_STORAGE_BACKUP_TOOL"] = saved.get("JEV_STORAGE_BACKUP_TOOL", "")
+                collection = _external_backup(root, target, reason + "-collection")
+            elif external_core and (root / "JEV_SC.db").exists():
+                collection = _backup(root, False, reason + "-collection", only_files=("JEV_SC.db",))
+            if collection:
+                result["collection_backup"] = collection
+            return result
+        except Exception:
+            raise DataError("核心库备份已保存，但独立采集库备份失败。请查看备份列表并核对采集连接、权限及MySQL备份工具；本次不算完整成功。") from None
 
 
 def backup_history(root):

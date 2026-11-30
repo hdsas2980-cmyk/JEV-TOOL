@@ -12,8 +12,8 @@ from dataclasses import replace
 
 from fastapi import HTTPException
 
-from .settings_api import MODULE_GROUPS, MODULE_SPECS, read_config, validate_values
 from .core.kingdee.source_reader import protect_secret
+from .settings_api import MODULE_GROUPS, MODULE_SPECS, read_config, validate_values
 
 RECORD = "workspace-module-settings-v1"
 LEGACY_ALIASES = {"JEV_DINGTALK_APP_KEY": ("DINGTALK_CLIENT_ID", "DINGTALK_APP_KEY"),
@@ -125,6 +125,10 @@ def activate_modules(store, settings):
     for aliases in LEGACY_ALIASES.values():
         for alias in aliases:
             os.environ.pop(alias, None)
+    # Retired attendance delivery parameters never become effective, even from an old env.
+    for key in tuple(os.environ):
+        if key.startswith("JEV_NX_ATTENDANCE_"):
+            os.environ.pop(key, None)
     os.environ.update(values)
     return replace(settings, warmup_ocr=values["JEV_OCR_WARMUP"] == "true",
                    gateway_enabled=values["JEV_GATEWAY_ENABLED"] == "true",

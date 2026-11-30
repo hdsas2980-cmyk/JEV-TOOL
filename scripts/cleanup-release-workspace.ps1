@@ -17,6 +17,14 @@ $ErrorActionPreference = 'Stop'
 
 $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $Dist = [IO.Path]::GetFullPath((Join-Path $Root 'backend\dist'))
+# This legacy deletion tool predates the classified layout. Never infer a deletion
+# set from its historical KeepRelease default on a modern dist tree.
+if ((Test-Path -LiteralPath (Join-Path $Dist 'candidates')) -or
+    (Test-Path -LiteralPath (Join-Path $Dist 'RELEASES.json')) -or
+    @(Get-ChildItem -LiteralPath $Dist -Directory -Filter '*-remote' -ErrorAction SilentlyContinue).Count) {
+    throw 'Classified dist layout detected. Legacy cleanup is disabled; use Organize-JevDist.ps1 for move-only archival.'
+}
+
 $Keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $KeepRelease | ForEach-Object { [void]$Keep.Add($_) }
 
@@ -106,6 +114,14 @@ $CacheTargets = foreach ($RelativePath in $CacheRelativePaths) {
 }
 
 $Targets = @($CandidateTargets) + @($CacheTargets)
+# Protect data even in legacy layouts. This guard applies before any deletion.
+foreach ($Target in $Targets) {
+    $Protected = Get-ChildItem -LiteralPath $Target.path -File -Recurse -Force |
+        Where-Object { $_.Name -eq 'jev.env' -or $_.Extension -in @('.db','.sqlite','.sqlite3') -or $_.Name -match '\.(db|sqlite|sqlite3)-(wal|shm)$' } |
+        Select-Object -First 1
+    if ($Protected) { throw "Protected data found; cleanup refused: $($Protected.FullName)" }
+}
+
 $DriveName = (Get-Item -LiteralPath $Root).PSDrive.Name
 $FreeBefore = (Get-PSDrive -Name $DriveName).Free
 

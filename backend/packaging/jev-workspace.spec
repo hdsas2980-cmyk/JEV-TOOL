@@ -14,6 +14,12 @@ hiddenimports += sql_imports + collect_submodules("uvicorn")
 datas += copy_metadata("PyMySQL")  # Include distribution version and license in the delivered runtime.
 hiddenimports += collect_submodules("pymysql")
 hiddenimports += ["onnxruntime", "python_multipart"] + collect_submodules("jev_workspace.gateway") + collect_submodules("jev_workspace.releases")
+# Password/JWT libraries use optional hash backends; collect their native bindings explicitly.
+for package in ("jwt", "pwdlib", "argon2", "_argon2_cffi_bindings"):
+    auth_data, auth_bins, auth_imports = collect_all(package)
+    datas += auth_data
+    binaries += auth_bins
+    hiddenimports += auth_imports
 a = Analysis([str(root / "packaging/entry.py")],
     pathex=[str(root / "src")], binaries=binaries, datas=datas,
     hiddenimports=hiddenimports, hookspath=[], hooksconfig={}, runtime_hooks=[],

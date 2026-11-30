@@ -5,35 +5,28 @@ import logging
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
 
-from jev_workspace.core.api.attendance import attendance_router
 from jev_workspace.core.api.integration_trigger import trigger_router
 from jev_workspace.core.api.integrations import integration_router
 from jev_workspace.core.api.nx_recognition import nx_recognition_router
-from jev_workspace.core.api.routes import auth_router
 from jev_workspace.core.domain.errors import RecognitionError
 
-from .dashboard import CallMetrics, business_module, router as dashboard_router
 from .config import Settings
+from .dashboard import CallMetrics, business_module
+from .dashboard import router as dashboard_router
+from .jwt_api import router as auth_router
 from .management import ActivityLog
 from .management import router as management_router
 from .public_errors import public_error
 from .runtime import lifespan
-from .security import COOKIE_NAME, assert_same_origin, require_admin
 from .settings_api import router as settings_router
 from .version import __version__
 
 logger = logging.getLogger(__name__)
-
-
-class LoginRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    password: str = Field(min_length=1, max_length=256)
 
 
 class FrontendFiles(StaticFiles):
@@ -96,44 +89,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "printing_available": False,
                 "printing_embedded": False, "printing_mode": "external_program"}
 
-    @app.get("/v1/workspace/session")
-    def session(request: Request, response: Response):
-        assert_same_origin(request)
-        auth = getattr(app.state, "admin_sessions", None)
-        current = auth.get(request.cookies.get(COOKIE_NAME, "")) if auth else None
-        settings = app.state.settings
-        peer = request.client.host if request.client else ""
-        local_host = request.url.hostname in {"127.0.0.1", "::1", "localhost"}
-        if (current is None and auth and settings.is_development and settings.dev_auto_login
-                and (peer in {"127.0.0.1", "::1", "localhost"} or local_host)):
-            token, current = auth.dev_login()
-            response.set_cookie(COOKIE_NAME, token, max_age=settings.session_seconds,
-                                httponly=True, secure=settings.secure_cookie, samesite="strict", path="/")
-        if current is None:
-            return {"authenticated": False}
-        return {"authenticated": True, "csrf_token": current.csrf}
-
-    @app.post("/v1/workspace/login")
-    def login(request: Request, response: Response, payload: LoginRequest):
-        assert_same_origin(request)
-        auth = getattr(app.state, "admin_sessions", None)
-        if auth is None:
-            raise HTTPException(503, "管理服务尚未就绪。")
-        token, current = auth.login(payload.password, request.client.host if request.client else "unknown")
-        # Login rotates a currently held session rather than leaking an unused session slot.
-        auth.logout(request.cookies.get(COOKIE_NAME, ""))
-        response.set_cookie(COOKIE_NAME, token, max_age=settings.session_seconds,
-                            httponly=True, secure=settings.secure_cookie, samesite="strict", path="/")
-        return {"authenticated": True, "csrf_token": current.csrf}
-
-    @app.post("/v1/workspace/logout")
-    def logout(request: Request, response: Response):
-        require_admin(request)
-        app.state.admin_sessions.logout(request.cookies.get(COOKIE_NAME, ""))
-        response.delete_cookie(COOKIE_NAME, path="/", secure=settings.secure_cookie,
-                               httponly=True, samesite="strict")
-        return {"authenticated": False}
-
     @app.get("/v1/auth/bootstrap-key")
     def no_key_export():
         raise HTTPException(404, "接口不存在。")
@@ -142,7 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(management_router)
     app.include_router(settings_router)
     # Keep the installed NX contracts; no old UI/review or raw Kingdee write routes.
-    for router in (auth_router, nx_recognition_router, attendance_router, integration_router, trigger_router):
+    for router in (auth_router, nx_recognition_router, integration_router, trigger_router):
         app.include_router(router)
 
     # Optional gateway imports/registration must never prevent core app startup.

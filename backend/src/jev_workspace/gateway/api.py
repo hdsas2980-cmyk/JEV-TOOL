@@ -21,6 +21,7 @@ from .host import GatewayHost
 from .models import (
     AccessPolicyInput,
     AppInput,
+    AppPasswordInput,
     EndpointInput,
     GroupInput,
     ImportInput,
@@ -180,9 +181,9 @@ def install(app, settings):
         return await host.run(lambda service: service.preview(payload))
 
     @router.post("/apps/{key}/rotate")
-    async def rotate(request: Request, key: str, payload: VersionInput):
+    async def rotate(request: Request, key: str, payload: AppPasswordInput):
         require_admin(request)
-        return await host.run(lambda service: service.rotate_app(key, payload.version))
+        return await host.run(lambda service: service.rotate_app(key, payload.version, payload.password, payload.confirmation))
 
     @router.post("/alerts/{key}/acknowledge")
     async def acknowledge_alert(request: Request, key: str, payload: VersionInput):
@@ -240,6 +241,11 @@ def install(app, settings):
 
     @public.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
     async def invoke(request: Request, path: str):
+        from jev_workspace.security import assert_same_origin, request_session
+        assert_same_origin(request)
+        current, _ = request_session(request)
+        if current is None:
+            raise GatewayError("请携带有效Bearer JWT。", 401, "unauthorized")
         if len(path) > 150:
             raise GatewayError("接口路径无效。", 404)
         if len(request.headers.getlist("authorization")) > 1:

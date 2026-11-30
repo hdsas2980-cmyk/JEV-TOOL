@@ -5,7 +5,6 @@ import hashlib
 import hmac
 import json
 import re
-import secrets
 import threading
 import time
 import uuid
@@ -20,7 +19,7 @@ from .storage import GatewayStore
 
 
 def safe_object(value):
-    return {k: v for k, v in value.items() if k not in {"password_encrypted", "secret_digest"}}
+    return {k: v for k, v in value.items() if k not in {"password_encrypted", "secret_digest", "password_hash"}}
 
 
 class GatewayService:
@@ -37,6 +36,8 @@ class GatewayService:
                 engine=settings.storage_engine,
                 external_config=storage,
             )
+        from jev_workspace.security import IdentityStore, JwtAuth
+        self.auth = JwtAuth(IdentityStore(settings.root), lifetime=settings.session_seconds, gateway=lambda: self)
         self.runner = DatabaseRunner(settings.root, settings.is_development, settings.gateway_allow_writes)
         self.access = AccessController()
         self.cache = ResponseCache()
@@ -48,7 +49,7 @@ class GatewayService:
     def bootstrap(self):
         return {"sources": [safe_object(x) | {"password_saved": bool(x.get("password_encrypted"))} for x in self.store.list("sources")],
                 "endpoints": self.store.list("endpoints"), "groups": self.store.list("groups"),
-                "apps": [safe_object(x) for x in self.store.list("apps")],
+                "apps": [safe_object(x) | {"username": "gateway:" + x["id"], "password_configured": bool(x.get("password_hash"))} for x in self.store.list("apps")],
                 "alerts": self.store.list("alerts")[:100],
                 "access_policy": self._access_policy,
                 "capabilities": {"sqlite": self.settings.is_development, "writes": self.settings.gateway_allow_writes,
@@ -170,40 +171,43 @@ class GatewayService:
     def save_app(self, model, key=None):
         for group in model.groups:
             self.store.get("groups", group)
-        value = model.model_dump(exclude={"version"})
-        secret = None
-        if key:
-            value["secret_digest"] = self.store.get("apps", key)["secret_digest"]
-        else:
-            secret = secrets.token_urlsafe(32)
-            value["secret_digest"] = hashlib.sha256(secret.encode()).hexdigest()
+        from jev_workspace.security import hash_password
+        value = model.model_dump(exclude={"version", "password"})
+        old = self.store.get("apps", key) if key else {}
+        if not key and not model.password:
+            raise GatewayError("请设置应用登录密码（至少8位，含大小写、数字和符号）。", 422)
+        value["password_hash"] = hash_password(model.password) if model.password else old.get("password_hash", "")
+        value["password_version"] = int(old.get("password_version", 0)) + (1 if model.password else 0)
         saved = self.store.save("apps", value, key, model.version)
         self.access.reset(saved["id"])
-        return safe_object(saved) | ({"credential": f'{saved["id"]}.{secret}'} if secret else {})
+        return safe_object(saved) | {"username": "gateway:" + saved["id"], "password_configured": bool(saved["password_hash"])}
 
-    def rotate_app(self, key, version):
+    def rotate_app(self, key, version, password, confirmation):
+        from jev_workspace.security import hash_password
+        if password != confirmation:
+            raise GatewayError("两次输入的新密码不一致。", 422)
         old = self.store.get("apps", key)
-        secret = secrets.token_urlsafe(32)
-        old["secret_digest"] = hashlib.sha256(secret.encode()).hexdigest()
+        old.pop("secret_digest", None)
+        old["password_hash"] = hash_password(password)
+        old["password_version"] = int(old.get("password_version", 0)) + 1
         saved = self.store.save("apps", old, key, version)
         self.access.reset(key)
-        return safe_object(saved) | {"credential": f"{key}.{secret}"}
+        return safe_object(saved) | {"username": "gateway:" + key, "password_configured": True}
 
     def authorize(self, endpoint, authorization):
-        if not endpoint["private"]:
-            return "anonymous", None
-        if not authorization.startswith("Bearer ") or len(authorization) > 200:
-            raise GatewayError("需要有效的网关应用凭证。", 401, "unauthorized")
-        app_id, sep, secret = authorization[7:].partition(".")
-        try:
-            app = self.store.get("apps", app_id)
-        except GatewayError:
-            raise GatewayError("网关应用凭证无效。", 401, "unauthorized") from None
-        if not sep or not app["enabled"] or not hmac.compare_digest(app["secret_digest"], hashlib.sha256(secret.encode()).hexdigest()):
-            raise GatewayError("网关应用凭证无效或已停用。", 401, "unauthorized")
-        if endpoint["group_id"] not in app["groups"]:
+        # Even historical public endpoints require JWT; private controls group ACL, not authentication.
+        scheme, _, token = authorization.partition(" ")
+        current = self.auth.get(token) if scheme.lower() == "bearer" else None
+        if current is None:
+            raise GatewayError("请使用用户名和密码登录，携带Bearer JWT。", 401, "unauthorized")
+        if current.role == "admin":
+            return current.username, None
+        if current.role != "gateway" or not current.app_id:
+            raise GatewayError("账户无网关权限。", 403, "forbidden")
+        app = self.store.get("apps", current.app_id)
+        if endpoint["private"] and endpoint["group_id"] not in app["groups"]:
             raise GatewayError("应用无权访问此接口分组。", 403, "forbidden")
-        return app_id, app
+        return current.app_id, app
 
     def _execution_health(self, endpoint, status, code):
         path = endpoint["path"]

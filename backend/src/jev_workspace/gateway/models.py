@@ -113,6 +113,7 @@ class GroupInput(Strict):
 
 
 class AppInput(Strict):
+    password: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(default="", max_length=256)
     name: str = Field(min_length=1, max_length=80)
     groups: list[str] = Field(default_factory=list, max_length=100)
     enabled: bool = True
@@ -120,6 +121,13 @@ class AppInput(Strict):
     rate_limit_burst: int = Field(default=10, ge=1, le=1000)
     description: str = Field(default="", max_length=500)
     version: int | None = None
+
+    @model_validator(mode="after")
+    def valid_login_password(self):
+        if self.password:
+            from jev_workspace.security import validate_password
+            validate_password(self.password)
+        return self
 
 
 class AccessPolicyInput(Strict):
@@ -178,3 +186,15 @@ class ImportMappingInput(Strict):
     source_map: dict[str, str] = Field(max_length=100)
     group_map: dict[str, str] = Field(max_length=100)
     preview_token: str = Field(default="", max_length=64)
+
+
+class AppPasswordInput(Strict):
+    version: int = Field(ge=1)
+    password: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(min_length=8, max_length=256)
+    confirmation: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(min_length=8, max_length=256)
+
+    @model_validator(mode="after")
+    def valid_replacement_password(self):
+        from jev_workspace.security import validate_password
+        validate_password(self.password)
+        return self

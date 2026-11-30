@@ -7,7 +7,7 @@ export const modules = {
     title: 'OCR识别', kicker: '影像识别', nav: [['overview', 'API接口'], ['templates', '模板列表'], ['logs', '日志']], requiresAuth: true
   },
   attendance: {
-    title: '考勤服务', kicker: '采集与缓存', nav: [['overview', 'API接口'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
+    title: '考勤服务', kicker: '采集与缓存', nav: [['overview', '采集任务'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
   },
   integration: {
     title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true

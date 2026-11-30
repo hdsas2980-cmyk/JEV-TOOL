@@ -22,8 +22,8 @@ This file is the mandatory working agreement for future automated or human maint
 - UI/UX quality is a first-release requirement, not a later polish task.
 - Prefer dense, content-first layouts consistent with the existing JEV shell. Avoid demo copy, AI-flavored explanatory text, oversized whitespace, and redundant descriptions.
 - Every drill-in page or record detail must have a visible and tested return path. Scan sibling pages whenever one navigation defect is found.
-- Passwords and API keys use a label above an input and an explicit show/hide control inside or beside the input.
-- Launcher owns host-level configuration (host, port, deployment/login, admin password, API key, storage connection and backup policy) in `jev.env`. Web owns module configuration (attendance, collection, OCR, gateway, integration tasks) in the unified core database. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
+- Passwords and connection secrets use a label above an input and an explicit show/hide control inside or beside the input.
+- Launcher owns host-level configuration (host, port, deployment, JWT lifetime, storage connection and backup policy) in `jev.env`; local identity/reset belongs to `.auth`. Web owns module configuration (attendance, collection, OCR, gateway, integration tasks) in the unified core database. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
 - Installed startup is local-first and must not wait for the network. First installation downloads components; subsequent updates require an explicit action.
 - End-user installs retain one current program and at most one rollback program, with independent persistent data. The developer release/object store is not the user installation layout. Migrate existing installs only after backup, identity verification and successful health checks.
 - Task editing and task publication are separate actions. Repeated saves must not create published versions.
@@ -31,18 +31,36 @@ This file is the mandatory working agreement for future automated or human maint
 
 ## Data and integrations
 
-- Core durable state uses `sqlite.db`; cache or re-creatable acquisition state uses `cache.db`.
+- Core durable state uses `sqlite.db`; re-creatable cache uses `cache.db`. DingTalk records use independent `JEV_SC.db` by default or configured MSSQL/MySQL `JEV_SC.DingDingAttendanceRecordTable`; never silently fall back on external write failure.
 - SQLite, SQL Server, and MySQL use the unified driver/connection layer. A module must not add a private driver stack unless an approved incompatibility is documented.
 - Preserve task configuration during UI-only or packaging builds by using `-PreserveTaskConfiguration` and compare snapshots before and after candidate switching.
 - Treat parent/child master-data fields as part of the business contract. When fixing one hierarchical mapping, audit equivalent tasks.
 - Do not infer that metadata discovery proves real Save/Submit/Audit behavior.
 - Never re-dispatch a command whose target state is unknown. Recovery must query the original command and expose manual review.
 
+## Frozen module scope (2026-11-30)
+
+- Attendance is DingTalk configuration, people/record collection jobs, scheduling, durable collection storage and management logs only. NX reads the collection table directly; no JEV-side cleaning. Do not restore NX delivery, external attendance endpoints or business import/export without a new explicit requirement. Keep legacy storage columns inert for compatibility, not as active product features.
+- Attendance management routes are internal, admin-JWT protected; cookie writes require CSRF. The attendance landing page must expose collection jobs, not API export documentation.
+- Source/target connections require explicit View/Edit/Delete. Rebinding must require a read revision, fresh credentials, explicit confirmation, disabled referenced tasks and no unresolved commands; deletion requires no draft/published/mapping references and archives configuration only. Never cascade into source or target business data.
+- Preserve OCR recognition/normalization and its admin-vs-gateway-role boundary; preserve integration save/publish, read-only sources, explicit delivery and visible manual recovery. Route additions require reviewed scope and matching contract tests.
+
+## Authentication migration (2026-11-30)
+
+- Username/password login issues JWT; all module calls require Bearer. No API-Key exchange, query token, shared default password or development bypass.
+- GUI owns local account reset; passwords are hashed, never revealed. Reset revokes old JWTs. Gateway app credentials issue gateway-scoped JWTs only.
+- Back up the entire old configuration/data root before first migration. Do not run an old binary against a migrated root. Roll back program plus its paired pre-migration data snapshot.
+- GUI collection initialization is explicit, non-destructive and service-stopped. Rebinding requires fresh credentials.
+
 ## Releases, cleanup, and rollback
 
-- Candidate directories are disposable delivery outputs. Keep only named stage checkpoints in `backend\dist`.
+- Build new candidates under `backend\dist\candidates\release-YYYYMMDD-HHMMSS`. Keep only named stage checkpoints; their presence is not publication approval.
+- After release acceptance, the current frozen program is `backend\dist\release-YYYYMMDD-HHMMSS`; its audited remote assets are `backend\dist\release-YYYYMMDD-HHMMSS-remote`. Map the semantic version/tag to these paths in `backend\dist\RELEASES.json` and the versioned acceptance note. Never infer product versions from directory timestamps.
+- GitHub Release display titles must be `JEV X.Y.Z` only. Keep Git tags as `vX.Y.Z`; put change descriptions in release notes, not the title. Editing a title must not alter tags, notes, assets, checksums or download URLs.
+- New portable/component asset names must use the same release ID. Do not retroactively rename or overwrite already published assets. Build transcripts go under `dist\evidence\builds\<release-id>`; test evidence under `dist\evidence\<version>`, not the dist root.
+- A local frozen bundle may contain private DB/env data. Publish only the audited assets in the remote directory, never the entire local frozen tree.
 - `backend\release-store` is the deduplicated historical store; do not replace it with repeated full copies and do not delete it as build cache.
-- Use `scripts\cleanup-release-workspace.ps1` for candidate/cache cleanup. It must run as a dry run first, reject live workspace processes and reparse points, and verify the retained set after deletion.
+- For classified dist layouts, use `scripts\Organize-JevDist.ps1` for move-only archival: dry-run plan, verify paths/processes/reparse points and hashes, then apply the same plan. After candidate relocation, preview/apply `scripts/repair_dist_release_references.py` against the completed plan to back up and repair developer-store source pointers without changing payloads. The legacy `cleanup-release-workspace.ps1` refuses classified layouts; do not bypass it. Any future deletion needs an explicit reviewed retention/data-backup plan and post-verification.
 - Never use `git reset --hard`, `git clean`, or broad recursive deletion to solve a dirty worktree.
 - Never delete runtime databases, `jev.env`, evidence, or a running candidate during cleanup.
 - A rollback node must record the Git commit/tag, package release, source package, release-store content hash, test counts, preserved data counts, and open business-acceptance boundaries.

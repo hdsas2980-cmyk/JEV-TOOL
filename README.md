@@ -5,12 +5,12 @@ JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶�
 ## 当前正式实现
 
 - Web AppShell：`frontend/index.html`、`frontend/src/`。
-- 顶部唯一边界为 `modulebar`，一级模块固定为：系统设置、OCR 识别、考勤服务、集成服务、集成和接口说明。
+- 顶部唯一边界为 `modulebar`，一级模块为：首页、系统设置、OCR 识别、考勤服务、集成服务、网关服务、集成执行。
 - 正式前端只通过同源 FastAPI 读取真实数据；服务不可用、未登录、空数据和异步失败均显示明确状态，不生成任务、统计或业务记录。
 - OCR 使用真实 `multipart/form-data`：`POST /v1/ocr/recognitions`，图片与识别结果不持久化。
-- 考勤使用真实人员/记录查询、日期筛选、人员/记录同步和异步任务终态轮询。
+- 考勤管理钉钉应用参数、人员/记录采集、调度及JEV_SC持久入库，NX直接读表清洗；不进行 NX 投递，不提供外部考勤接口或业务导入导出。
 - 集成服务使用真实任务、来源连接、目标连接、目录、校验、预览和版本接口；任务模型沿用既有 `IntegrationConfig`，不另造前端模型。
-- JEV 不再内置打印模板、PDF 生成、队列、设备或打印进程；“集成和接口说明”只描述边界。打印能力由独立程序单独运行、升级、鉴权和维护。
+- JEV 不再内置打印模板、PDF 生成、队列、设备或打印进程；打印能力由独立程序单独运行、升级、鉴权和维护。
 
 ## 启动本机开发服务
 
@@ -18,12 +18,12 @@ JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶�
 & 'E:\jev狗头军师\Jev-workspace\backend\start-local.ps1'
 ```
 
-该脚本固定使用 `development` 配置、监听 `127.0.0.1` 并允许本机免登录，不会申请局域网防火墙入口。正式服务必须使用发布包中的 `production` 配置，关闭免登录，单进程运行并禁止 reload 和多 worker；运行目录中的 `jev.env`、`sqlite.db`、`attendance.sqlite3` 与主程序同级维护，发布包内部依赖位于 `_internal`。
+该脚本固定使用 `development` 配置、监听 `127.0.0.1` 且仍要求用户名/密码登录，不会申请局域网防火墙入口。正式服务必须使用发布包中的 `production` 配置，使用JWT鉴权，单进程运行并禁止 reload 和多 worker；运行目录中的 `jev.env`、`sqlite.db`、`cache.db` 由独立数据目录维护，发布包入口为 `Jev.Launcher.exe`，内部服务为 `Runtime/jev-runtime.exe`，依赖分别位于 `Runtime/_internal` 与 `GUI`。
 
 独立候选包示例：
 
 ```text
-E:\jev狗头军师\Jev-workspace\backend\dist\release-20261104-123509\jev-workspace
+E:\jev狗头军师\Jev-workspace\backend\dist\candidates\release-YYYYMMDD-HHMMSS\jev-workspace
 ```
 
 该包是联调候选，不等于生产验收完成。生产部署前仍需现场补齐凭据、HTTPS/防火墙/守护策略，并完成 NX 保存触发、`kdStatus` 回写和金蝶业务验收。
@@ -69,7 +69,7 @@ JEV\
 
 ## 管理员口令
 
-管理员网页登录口令直接维护在实际运行目录的 `jev.env` 中：`JEV_ADMIN_PASSWORD="自己的12～256字符口令"`。保存后重启唯一服务生效，不需要操作TXT文件、计算哈希或修改数据库。首次留空会生成一次并写回env，后续重启保持不变。该文件含明文秘密，请只授权维护账户读写，不提交版本库。详细兼容与维护说明见 `backend/README.md` 的“管理员口令维护”。
+管理员身份通过GUI「账户与部署」设置或重置：用户名/密码登录后取得JWT，模块统一携带Bearer。没有默认共享密码；新密码仅存Argon2哈希，旧令牌在重置/注销后失效。旧API-Key、URL Token和开发免登录废除；GUI不再提供接口参数菜单。主机身份归属`.auth`，不放入公共发布包。详见 `backend/README.md` 的“管理鉴权”与JWT采集迁移方案。
 
 ## 前端构建与静态检查
 
@@ -107,8 +107,10 @@ Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
 - 自动化/人工维护的强制规则：`AGENTS.md`。
 - 开发与交付规则：`docs/development/JEV-DEVELOPMENT-RULES.md`。
 - 用户偏好与既定决策：`docs/development/JEV-USER-PREFERENCES.md`。
-- 候选与缓存清理：先运行 `scripts/cleanup-release-workspace.ps1` 预览，再显式增加 `-Apply`。
-- 当前回滚节点：`docs/rollback/ROLLBACK-NODE-20261128.md`。
+- 产物命名与目录规则：`docs/development/JEV-RELEASE-LAYOUT.md`。候选进入 `backend/dist/candidates/`，正式程序为 `release-时间戳`，发布资产为同名 `-remote` 目录。
+- 当前 v0.3.5 对应 `release-20261130-092521` / `release-20261130-092521-remote`；本地 `backend/dist/RELEASES.json` 保存版本、来源和资产校验索引。
+- 分类归档使用 `scripts/Organize-JevDist.ps1`：先生成 dry-run 清单，再应用同一清单，逐文件校验，只搬迁不删除。旧清理脚本在新布局下已禁止执行。
+- 当前 v0.3.5 发布、验收与回滚记录：`docs/release-v0.3.5-acceptance-20261130.md`；早期基线见 `docs/rollback/ROLLBACK-NODE-20261128.md`。
 
 ## 独立打印程序边界
 

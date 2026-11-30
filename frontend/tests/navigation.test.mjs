@@ -85,8 +85,10 @@ test('query close aborts GET only; release remains guarded and never auto-dispat
   const code=readFileSync(new URL('../src/command-recovery.js',import.meta.url),'utf8');
   assert.match(code,/返回执行记录/);assert.match(code,/queryController\?\.abort\(\)/);assert.match(code,/operation === 'release'/);assert.match(code,/signal:queryController.signal/);assert.doesNotMatch(code,/triggerTask|external-executions|\.dispatch\(/);
 });
-test('login cancel bypasses form submit and required-password validation',()=>{
-  const code=readFileSync(new URL('../src/auth-dialog.js',import.meta.url),'utf8');assert.match(code,/<button type="button"[^>]*data-login-cancel>取消/);assert.match(code,/loginDialog.close\(\)/);
+test('full page login cannot be canceled to expose the workspace',()=>{
+  const code=readFileSync(new URL('../src/auth-dialog.js',import.meta.url),'utf8');
+  assert.match(code,/createElement\('section'\)/);assert.doesNotMatch(code,/data-login-cancel|showModal/);
+  assert.match(code,/querySelector\('#app'\).hidden = !authenticated/);
 });
 test('connection readback is scoped to the open epoch and dirty close is explicit',()=>{
   const code=readFileSync(new URL('../src/connection-editor.js',import.meta.url),'utf8');assert.match(code,/token===epoch&&dialog.open/);assert.match(code,/放弃连接修改/);assert.match(code,/busy&&operation==='save'/);assert.match(code,/if\(!active\(\)\)return/);

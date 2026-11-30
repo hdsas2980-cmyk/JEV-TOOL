@@ -26,7 +26,6 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from jev_workspace.core.api.auth import has_valid_query_access_token
 from jev_workspace.core.api.schemas import to_response
 from jev_workspace.core.domain.errors import UnsupportedImageError
 from jev_workspace.core.domain.models import CardSide
@@ -57,6 +56,7 @@ from jev_workspace.core.vision.card_numbers import (
 )
 from jev_workspace.core.vision.image_io import MAX_UPLOAD_BYTES
 
+from . import connection_management as connections
 from .configuration_review import (
     dependency_review,
     preserve_confirmation_audit,
@@ -70,23 +70,8 @@ from .target_catalog import refresh_target_catalog, target_constraint_errors
 
 
 def require_management_access(request: Request):
-    """Keep management APIs cookie-protected while allowing OCR runtime calls.
-
-    NX first exchanges JEV-API-KEY for a short-lived token. Runtime OCR accepts
-    query access_token or Authorization: Bearer. Only OCR
-    status, template listing, recognition and normalization accept that token; template
-    editing, samples, logs, and every integration operation remain admin-only.
-    """
-    ocr_runtime = request.url.path in {"/v1/ocr/status", "/v1/ocr/templates", "/v1/ocr/recognitions", "/v1/ocr/images/normalize"}
-    ocr_runtime = ocr_runtime and (
-        request.method == "GET" or request.url.path in {"/v1/ocr/recognitions", "/v1/ocr/images/normalize"}
-    )
-    try:
-        return require_admin(request)
-    except HTTPException as error:
-        if ocr_runtime and error.status_code == 401 and has_valid_query_access_token(request):
-            return None
-        raise
+    """One JWT administrator gate; no legacy key/query-token fallback."""
+    return require_admin(request)
 
 
 router = APIRouter(dependencies=[Depends(require_management_access)])
@@ -146,6 +131,8 @@ class StrictModel(BaseModel):
 
 class ConnectionRequest(StrictModel):
     config: dict
+    expected_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    confirm_rebind: bool = False
     password: str = Field(default="", max_length=1024)
 
 
@@ -756,7 +743,7 @@ def readonly_plan(request: Request, task_id: str):
 
 @router.get("/v1/integration/sources")
 def sources(request: Request):
-    items = service(request).sources.sources()
+    items = [connections.public(x) for x in service(request).store.settings("source:")]
     return {"items": items, "total": len(items)}
 
 
@@ -767,7 +754,7 @@ def source_detail(request: Request, source_id: str):
     )
     if value is None:
         raise HTTPException(404, "来源连接不存在。")
-    return value
+    return connections.public(connections.current(service(request), "source", source_id))
 
 
 @router.put("/v1/integration/sources/{source_id}")
@@ -775,7 +762,7 @@ def source_detail(request: Request, source_id: str):
 def save_source(request: Request, source_id: str, payload: ConnectionRequest):
     if payload.config.get("id") != source_id:
         raise HTTPException(422, "来源ID不一致。")
-    result = service(request).sources.save_source(payload.config, payload.password)
+    result = connections.save(service(request), "source", source_id, payload)
     log_activity(request, "integration", "保存来源连接", "success", object_id=source_id)
     return result
 
@@ -814,7 +801,7 @@ def columns(
 
 @router.get("/v1/integration/targets")
 def targets(request: Request):
-    items = service(request).targets.list()
+    items = [connections.public(x) for x in service(request).store.settings("integration-target:")]
     return {"items": items, "total": len(items)}
 
 
@@ -825,7 +812,7 @@ def target_detail(request: Request, profile_id: str):
     )
     if value is None:
         raise HTTPException(404, "目标连接不存在。")
-    return value
+    return connections.public(connections.current(service(request), "target", profile_id))
 
 
 @router.put("/v1/integration/targets/{profile_id}")
@@ -833,10 +820,38 @@ def target_detail(request: Request, profile_id: str):
 def save_target(request: Request, profile_id: str, payload: ConnectionRequest):
     if payload.config.get("id") != profile_id:
         raise HTTPException(422, "目标连接ID不一致。")
-    result = service(request).targets.save(payload.config, payload.password)
+    result = connections.save(service(request), "target", profile_id, payload)
     log_activity(
         request, "integration", "保存目标连接", "success", object_id=profile_id
     )
+    return result
+
+
+@router.get("/v1/integration/sources/{source_id}/usage")
+@serialize_dispatch
+def source_usage(request: Request, source_id: str):
+    return connections.usage(service(request), "source", source_id)
+
+
+@router.get("/v1/integration/targets/{profile_id}/usage")
+@serialize_dispatch
+def target_usage(request: Request, profile_id: str):
+    return connections.usage(service(request), "target", profile_id)
+
+
+@router.delete("/v1/integration/sources/{source_id}")
+@serialize_dispatch
+def delete_source(request: Request, source_id: str, expected_revision: str = Query(pattern=r"^[a-f0-9]{64}$")):
+    result = connections.delete(service(request), "source", source_id, expected_revision)
+    log_activity(request, "integration", "删除来源连接", "success", object_id=source_id)
+    return result
+
+
+@router.delete("/v1/integration/targets/{profile_id}")
+@serialize_dispatch
+def delete_target(request: Request, profile_id: str, expected_revision: str = Query(pattern=r"^[a-f0-9]{64}$")):
+    result = connections.delete(service(request), "target", profile_id, expected_revision)
+    log_activity(request, "integration", "删除目标连接", "success", object_id=profile_id)
     return result
 
 
@@ -1410,7 +1425,10 @@ def attendance_collection_status(request: Request):
     stats = overview.get("stats", {})
     return {"status": overview.get("status"), "scheduler": overview.get("scheduler"),
             "last_sync": overview.get("last_sync"), "pending_count": overview.get("pending_count", 0),
-            "stats": stats, "collection_modes": {"manual": True, "scheduled": True, "realtime_polling": False}}
+            "stats": stats, "collection_modes": {"manual": True, "scheduled": True, "realtime_polling": False},
+            "record_storage": {"engine": request.app.state.attendance_service.record_sink.engine,
+                               "target": request.app.state.attendance_service.record_sink.target,
+                               "durable": True} if request.app.state.attendance_service.record_sink else None}
 
 
 @router.get("/v1/attendance/people")
@@ -1486,12 +1504,7 @@ def attendance_job(request: Request, job_id: str):
 @router.get("/v1/attendance/logs")
 def attendance_logs(request: Request, limit: int = Query(default=100, ge=1, le=500)):
     store = request.app.state.attendance_service.store
-    with store._lock:
-        rows = store._connection.execute(
-            "SELECT * FROM attendance_sync_jobs ORDER BY created_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    items = [store._job_row(row) for row in rows]
+    items = store.recent_jobs(limit)
     activity = getattr(request.app.state, "activity_log", None)
     if activity is not None:
         items.extend(activity.list("attendance", limit))

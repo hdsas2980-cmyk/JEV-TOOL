@@ -76,3 +76,7 @@ desktop.ini
 /ImgTool-delphi/
 /docs/ImgTool-delphi/
 /prototype/
+
+# Host-local identity state and durable collection databases
+**/.auth/
+**/JEV_SC.db*

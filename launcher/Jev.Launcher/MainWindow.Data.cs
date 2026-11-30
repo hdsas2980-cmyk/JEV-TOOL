@@ -25,7 +25,8 @@ public partial class MainWindow
  {
   if(DataPanel.Visibility==Visibility.Visible)return;
   if(!ConfirmNavigationLoss(settings:true))return;
-  HideAllSecrets();BackToServiceButton.Visibility=Visibility.Visible;
+  HideAllSecrets();ClearSecretEditors();_editors.Clear();ClearAccountEditors();_group="data";BackToServiceButton.Visibility=Visibility.Visible;
+  DataSections.Visibility=Visibility.Visible;CoreDataTab.IsEnabled=false;CollectionDataTab.IsEnabled=true;
   MainScroll.Visibility=Visibility.Collapsed;
   SettingsPanel.Visibility=Visibility.Collapsed;
   DataPanel.Visibility=Visibility.Visible;
@@ -377,6 +378,7 @@ public partial class MainWindow
 
  private void HideAllSecrets()
  {
+  HideAccountSecrets();
   foreach(var state in _secretEditors.Values.ToArray())HideSecret(state);
   HideStoragePassword();
  }

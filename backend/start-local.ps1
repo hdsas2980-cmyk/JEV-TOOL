@@ -16,12 +16,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "前端构建失败，未启动服务。" }
 } finally { Pop-Location }
 $env:JEV_FRONTEND_DIR = Join-Path $Frontend "dist"
-# This entry point is only for local source testing. Passwordless development
-# must stay on loopback so it neither exposes the workspace nor requests a
-# Windows Firewall exception. Packaged/production authentication remains under
-# the deployment's jev.env.
+# Local source testing still requires username/password JWT authentication.
+# Set the first account through the local auth-reset control command or GUI.
 $env:JEV_DEPLOYMENT_PROFILE = "development"
-$env:JEV_DEV_AUTO_LOGIN = "true"
+Remove-Item Env:JEV_DEV_AUTO_LOGIN -ErrorAction SilentlyContinue
 $env:JEV_COOKIE_SECURE = "false"
 & $Python -m jev_workspace --root $Runtime --host $BindAddress --port $Port
 exit $LASTEXITCODE

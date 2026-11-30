@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖39个唯一接口，单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 39);
+test('覆盖34个唯一接口（已移除4项考勤外部接口），单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 34);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
@@ -57,9 +57,9 @@ test('独立读取的缺失与失败不是同一种结果，保持来源身份�
   assert.ok(ex.responses.some(x => x.status === 502));
   assert.match(get('integration-query').notes.join(' '), /没有JEV历史不等于金蝶没有数据/);
 });
-test('鉴权Query/Bearer可切换，请求示例只含占位符', () => {
-  for (const module of ['integration','ocr','attendance']) {
-    assert.match(apiDocs[module].auth,/Query/);assert.match(apiDocs[module].auth,/Authorization: Bearer/);
+test('鉴权仅支持Bearer JWT，请求示例只含占位符', () => {
+  for (const module of ['integration','ocr']) {
+    assert.match(apiDocs[module].auth,/用户名和密码/);assert.match(apiDocs[module].auth,/Authorization: Bearer/);
   }
   const ex=apiExample(get('integration-query'),'target_number','bearer');
   assert.equal(new URL(ex.request.url,origin).searchParams.get('access_token'),null);
@@ -94,7 +94,7 @@ test('OCR文件/Base64表单与binary响应明确区分', () => {
   assert.match(apiExample(get('integration-validate')).curl,/--data-binary '@task-config.json'/);
 });
 test('目录保持外部和管理员边界，管理写入无调试按钮', () => {
-  assert.deepEqual(apiDocs.integration.entries.filter(e=>apiAudience('integration',e)==='external').map(e=>e.id),['token','integration-execute','integration-query']);
+  assert.deepEqual(apiDocs.integration.entries.filter(e=>apiAudience('integration',e)==='external').map(e=>e.id),['login','integration-execute','integration-query']);
   assert.equal(apiCredential(get('integration-sources')),'admin');
   for (const e of entries.filter(e=>e.auth!=='token' || (e.method!=='GET' && e.debug!=='image'))) assert.equal(canDebug(e),false);
   assert.equal(canDebug(get('ocr-recognize')),true);
@@ -105,14 +105,15 @@ test('调试严控路径及方法，不发送Cookie/密钥/CSRF或重定向', as
   let sent;
   const mock=async(url,options)=>{sent={url,options};return {ok:true,json:async()=>({ok:true})};};
   await executeTokenExample('/v1/nx/integration/commands?access_token=old&task_id=t&record_id=1',{method:'GET',headers:{Authorization:'old',Cookie:'admin','JEV-API-KEY':'key','X-JEV-CSRF':'csrf'}},'new',mock,origin);
-  assert.equal(new URL(sent.url).searchParams.get('access_token'),'new');
-  for(const h of ['Authorization','Cookie','JEV-API-KEY','X-JEV-CSRF']) assert.equal(sent.options.headers.get(h),null);
+  assert.equal(new URL(sent.url).searchParams.get('access_token'),null);
+  assert.equal(sent.options.headers.get('Authorization'),'Bearer new');
+  for(const h of ['Cookie','JEV-API-KEY','X-JEV-CSRF']) assert.equal(sent.options.headers.get(h),null);
   assert.equal(sent.options.credentials,'omit');assert.equal(sent.options.redirect,'error');
   await executeTokenExample('/v1/nx/integration/commands?access_token=old',{method:'GET'},'new',mock,origin,'bearer');
   assert.equal(new URL(sent.url).searchParams.has('access_token'),false);
   assert.equal(sent.options.headers.get('Authorization'),'Bearer new');
   for(const [url,method] of [['/v1/nx/integration/external-executions','POST'],['/v1/nx/integration/commands','POST'],['/v1/ocr/status','DELETE'],['/v1/ocr/template-samples/test','POST'],['https://elsewhere.invalid/v1/ocr/status','GET']]) await assert.rejects(executeTokenExample(url,{method},'token',()=>assert.fail('不应调用'),origin));
-  await executeTokenExample('/v1/nx/attendance/sync-jobs/job-example',{method:'GET'},'token',mock,origin);
+  await assert.rejects(executeTokenExample('/v1/nx/attendance/sync-jobs/job-example',{method:'GET'},'token',()=>assert.fail('已停用考勤接口不应调用'),origin));
 });
 test('接口目录不再混排大段请求响应，详情具备四个分区', async () => {
   const main=await readFile(new URL('../src/main.js',import.meta.url),'utf8');
@@ -150,4 +151,11 @@ test('OCR 接口测试与目录共用同一滚动页，不能在有界页后拼�
   const main = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(main, /return renderApiDocs\('ocr', renderOcrUpload\(data\)\);/);
   assert.doesNotMatch(main, /renderApiDocs\('ocr'\)\s*\+\s*pageFrame/);
+});
+
+test('JWT登录合约不再发行API-Key或查询参数凭据',()=>{
+  const login=get('login');assert.equal(login.path,'/v1/auth/login');
+  assert.deepEqual(login.requestFields.map(x=>x.name),['username','password']);
+  assert.throws(()=>apiExample(get('integration-query'),'target_number','query'));
+  for(const entry of entries){const ex=apiExample(entry);assert.equal(new URL(ex.request.url,origin).searchParams.has('access_token'),false);assert.equal(ex.request.headers['JEV-API-KEY'],undefined);}
 });

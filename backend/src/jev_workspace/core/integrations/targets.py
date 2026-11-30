@@ -91,7 +91,7 @@ class TargetProfiles:
             raise ValueError("目标连接不存在，请先在基本信息中保存目标连接。")
         return value
 
-    def save(self, value: dict, password: str = "") -> dict:
+    def save(self, value: dict, password: str = "", *, allow_rebind: bool = False) -> dict:
         profile_id = _config_id(value.get("id", ""), "目标连接 ID")
         if value.get("system", "kingdee") != "kingdee":
             raise ValueError("当前目标连接适配器仅开放目标系统。")
@@ -107,7 +107,7 @@ class TargetProfiles:
             raise ValueError("目标连接字段不能包含控制字符。")
         with self._lock:
             previous = self.store.setting(self.PREFIX + profile_id) or {}
-            if previous and (previous["base_url"] != base_url or previous["account_id"] != account):
+            if previous and not allow_rebind and (previous["base_url"] != base_url or previous["account_id"] != account):
                 raise ValueError("已有目标连接不能改指其他服务或账套，请新增目标连接 ID。")
             secret = self._protect(password) if password else previous.get("password_encrypted", "")
             if not secret:

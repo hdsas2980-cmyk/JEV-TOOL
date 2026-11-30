@@ -24,7 +24,7 @@ test('logs query bound and local dates converted UTC',()=>{
   const p=new URLSearchParams(logSearchParams({query:"' OR 1=1",status:'success',from:'2026-11-25T10:00:00+08:00'},2));assert.equal(p.get('query'),"' OR 1=1");assert.equal(p.get('start'),'2026-11-25T02:00:00.000Z');assert.equal(p.get('page'),'2');assert.throws(()=>logSearchParams({from:'bad'}));assert.throws(()=>logSearchParams({from:'2026-11-26',to:'2026-11-25'}));
 });
 test('selected docs contain only chosen interfaces and never mutate publish state',()=>{
-  const before=structuredClone(endpoint);const text=gatewayDocs([endpoint],'http://localhost:8878');assert.ok(text.includes('共 1 个接口'));assert.ok(text.includes('requests.post'));assert.ok(text.includes('JEV_GATEWAY_CREDENTIAL'));assert.ok(text.includes('未上线'));assert.deepEqual(endpoint,before);assert.throws(()=>gatewayDocs([],'http://localhost'));
+  const before=structuredClone(endpoint);const text=gatewayDocs([endpoint],'http://localhost:8878');assert.ok(text.includes('共 1 个接口'));assert.ok(text.includes('requests.post'));assert.ok(text.includes('JEV_JWT'));assert.ok(text.includes('未上线'));assert.deepEqual(endpoint,before);assert.throws(()=>gatewayDocs([],'http://localhost'));
 });
 test('html documents escape content and provide no executable scripts',()=>{
   const text=gatewayDocs([{...endpoint,name:'<script>alert(1)</script>',description:'<img src=x onerror=alert(1)>',parameters:[{name:'q',type:'string',default:"'</pre><script>bad</script>",description:'a|b'}]}],'http://localhost','html');assert.ok(!text.includes('<script>'));assert.ok(!text.includes('<img'));assert.ok(text.includes('&lt;script&gt;'));assert.ok(text.includes('Python'));
@@ -33,7 +33,7 @@ test('markdown escapes tables, code fences and shell quote defaults',()=>{
   const text=gatewayDocs([{...endpoint,description:'<script>evil</script>\n# title',parameters:[{name:'q',type:'string',default:"it's ``` tricky",description:'a|b'}]}],'http://localhost');assert.ok(text.includes('a\\|b'));assert.ok(text.includes('&lt;script&gt;'));assert.ok(text.includes('````bash'));assert.ok(text.includes("'\"'\"'"));
 });
 test('GET curl has encoded values and Python explicit auth',()=>{
-  const ex=documentationExamples({...endpoint,method:'GET',private:false},'http://localhost');assert.ok(ex.curl.includes('?active=0'));assert.ok(!ex.curl.includes('Authorization'));assert.ok(ex.python.includes('params=values'));assert.ok(ex.python.includes('headers = {}'));
+  const ex=documentationExamples({...endpoint,method:'GET',private:false},'http://localhost');assert.ok(ex.curl.includes('?active=0'));assert.ok(ex.curl.includes('Authorization: Bearer $JEV_JWT'));assert.ok(ex.python.includes('params=values'));assert.ok(ex.python.includes('Authorization'));
 });
 test('real trend empty boundary and escaped SVG labels',()=>{
   assert.ok(!logTrend([]).includes('<svg'));const value=logTrend([{hour:'2026-11-25T01:00:00Z',total:4,success:3,errors:1}]);assert.ok(value.includes('4次 / 成功3'));assert.ok(value.includes('<circle'));assert.ok(value.includes('UTC'));

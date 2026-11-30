@@ -86,6 +86,7 @@ def test_draft_connection_does_not_offline_published_endpoint(gateway):
 
 def test_draft_connection_requires_csrf_and_auth(gateway):
     payload={'name':'unsaved','driver':'sqlite','database':'acceptance.db'}
+    gateway.headers.pop('Authorization')
     gateway.headers.pop('X-JEV-CSRF')
     assert gateway.post('/v1/gateway/sources/test-draft',json=payload).status_code==403
     gateway.cookies.clear()

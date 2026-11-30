@@ -9,7 +9,9 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="app" class="app-shell">
+    <div id="auth-loading" class="auth-loading" role="status">正在验证登录状态…</div>
+    <noscript>请启用 JavaScript 后登录 JEV 工作台。</noscript>
+    <div id="app" class="app-shell" hidden>
       <header class="app-header" aria-label="工作台主导航">
         <a class="brand" href="#home" data-module="home" aria-label="JEV工作台首页">
           <span class="brand-mark" aria-hidden="true">J</span>

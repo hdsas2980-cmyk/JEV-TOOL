@@ -5,7 +5,6 @@ import hashlib
 import ipaddress
 import math
 import os
-import re
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -23,11 +22,9 @@ _config_lock = threading.RLock()
 SPECS = {
     "JEV_HOST": {"label": "监听地址", "kind": "host", "default": "0.0.0.0"},
     "JEV_PORT": {"label": "服务端口", "kind": "integer", "default": "8766", "minimum": 1, "maximum": 65535},
+    "JEV_JWT_TTL_SECONDS": {"label": "JWT有效期（秒）", "kind": "integer", "default": "1800", "minimum": 300, "maximum": 86400, "group": "system"},
     "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "false"},
-    "JEV_ADMIN_SESSION_SECONDS": {"label": "管理登录有效期（秒）", "kind": "integer", "default": "28800", "minimum": 300, "maximum": 86400},
-    "JEV_TOKEN_TTL_SECONDS": {"label": "NX短期凭据有效期（秒）", "kind": "integer", "default": "600", "minimum": 60, "maximum": 3600},
     "JEV_OCR_WARMUP": {"label": "启动时预热识别模型", "kind": "boolean", "default": "false"},
-    "JEV_API_KEY": {"label": "服务间凭据（JEV-API-KEY）", "kind": "secret", "default": "", "help": "仅用于NX服务换取短期Token，不作为浏览器人工登录密码。"},
     "JEV_DINGTALK_APP_KEY": {"label": "钉钉应用标识", "kind": "secret", "default": "", "help": "仅由考勤服务端调用钉钉，不在前端回显。"},
     "JEV_DINGTALK_APP_SECRET": {"label": "钉钉应用密钥", "kind": "secret", "default": "", "help": "仅由考勤服务端调用钉钉，不在前端回显。"},
     "JEV_ATTENDANCE_SCHEDULER_ENABLED": {"label": "考勤定时采集", "kind": "boolean", "default": "false"},
@@ -40,7 +37,7 @@ SPECS = {
 
 GROUPS = [
     {"key": "system", "label": "系统参数"}, {"key": "ocr", "label": "OCR 参数"},
-    {"key": "attendance", "label": "考勤参数"}, {"key": "service", "label": "接口参数"},
+    {"key": "attendance", "label": "考勤参数"},
     {"key": "gateway", "label": "网关参数"},
 ]
 SPECS.update({
@@ -50,16 +47,14 @@ SPECS.update({
 for _key, _spec in SPECS.items():
     _spec["group"] = ("gateway" if _key.startswith("JEV_GATEWAY_") else
                       "attendance" if _key.startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_")) else
-                      "ocr" if _key == "JEV_OCR_WARMUP" else "service" if _key == "JEV_API_KEY" else "system")
+                      "ocr" if _key == "JEV_OCR_WARMUP" else "system")
 
 
 # Local installation administration only; never added to the HTTP allowlist.
-DESKTOP_GROUPS = GROUPS + [{"key": "security", "label": "登录与部署"},
+DESKTOP_GROUPS = GROUPS + [{"key": "security", "label": "账户与部署"},
                          {"key": "data", "label": "数据管理参数"}]
 DESKTOP_SPECS = {
-    "JEV_ADMIN_PASSWORD": {"label": "管理员密码", "kind": "secret", "default": "", "group": "security"},
     "JEV_DEPLOYMENT_PROFILE": {"label": "部署模式", "kind": "choice", "default": "production", "options": {"production": "生产", "development": "开发（仅本机）"}, "group": "security"},
-    "JEV_DEV_AUTO_LOGIN": {"label": "开发免登录", "kind": "boolean", "default": "false", "group": "security"},
     "JEV_STORAGE_TARGET": {"label": "运行数据库目标（迁移后切换）", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite", "mssql": "SQL Server", "mysql": "MySQL"}, "group": "data"},
     "JEV_STORAGE_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "data"},
     "JEV_STORAGE_PORT": {"label": "数据库端口（0使用驱动默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "data"},
@@ -72,6 +67,15 @@ DESKTOP_SPECS = {
     "JEV_BACKUP_INTERVAL_HOURS": {"label": "自动备份间隔（小时）", "kind": "integer", "default": "24", "minimum": 1, "maximum": 8760, "group": "data"},
     "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含采集记录", "kind": "boolean", "default": "true", "group": "data"},
 }
+DESKTOP_GROUPS += [{"key": "collection", "label": "采集存储"}]
+DESKTOP_SPECS.update({
+    "JEV_COLLECTION_ENGINE": {"label": "采集记录数据库", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite · JEV_SC.db", "mssql": "SQL Server · JEV_SC", "mysql": "MySQL · JEV_SC"}, "group": "collection"},
+    "JEV_COLLECTION_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "collection"},
+    "JEV_COLLECTION_PORT": {"label": "数据库端口（0使用默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "collection"},
+    "JEV_COLLECTION_USERNAME": {"label": "数据库账号", "kind": "text", "default": "", "group": "collection"},
+    "JEV_COLLECTION_PASSWORD": {"label": "数据库密码", "kind": "secret", "default": "", "group": "collection"},
+    "JEV_COLLECTION_TLS_CA": {"label": "MySQL TLS CA证书", "kind": "text", "default": "", "group": "collection"},
+})
 MODULE_SPECS = {key: spec for key, spec in SPECS.items() if spec["group"] in {"attendance", "ocr", "gateway"}}
 # Collection transport settings belong to the module, not the Windows host.
 for _key, _label, _default, _minimum, _maximum in [
@@ -89,7 +93,6 @@ for _key, _label, _default, _minimum, _maximum in [
     ("JEV_DINGTALK_QPS_INTERVAL_SECONDS", "请求间隔（秒）", "0.2", 0.05, 60),
     ("JEV_DINGTALK_BACKOFF_BASE_SECONDS", "重试初始等待（秒）", "2", 0.1, 120),
     ("JEV_DINGTALK_BACKOFF_MAX_SECONDS", "重试最大等待（秒）", "60", 1, 600),
-    ("JEV_NX_ATTENDANCE_TIMEOUT_SECONDS", "NX 投递超时（秒）", "15", 1, 300),
 ]:
     MODULE_SPECS[_key] = {"label": _label, "kind": "number", "default": _default,
                           "minimum": _minimum, "maximum": _maximum, "group": "attendance"}
@@ -97,16 +100,12 @@ for _key, _label, _default, _kind in [
     ("JEV_DINGTALK_BASE_URL", "钉钉接口地址", "https://oapi.dingtalk.com", "url"),
     ("JEV_DINGTALK_ROOT_DEPARTMENT_ID", "采集根部门 ID", "1", "text"),
     ("JEV_DINGTALK_ACCESS_TOKEN", "钉钉指定 Access Token", "", "secret"),
-    ("JEV_NX_ATTENDANCE_BASE_URL", "NX 考勤接收地址", "", "url"),
-    ("JEV_NX_ATTENDANCE_IMPORT_PATH", "NX 导入路径", "/api/attendance/records/import", "text"),
-    ("JEV_NX_ATTENDANCE_API_TOKEN", "NX 考勤凭据", "", "secret"),
-    ("JEV_NX_ATTENDANCE_AUTH_HEADER", "NX 鉴权请求头", "Authorization", "text"),
 ]:
     MODULE_SPECS[_key] = {"label": _label, "kind": _kind, "default": _default, "group": "attendance"}
 HOST_SPECS = {key: spec for key, spec in SPECS.items() if key not in MODULE_SPECS} | DESKTOP_SPECS
-HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "service", "security", "data"}]
+HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "security", "data", "collection"}]
 MODULE_GROUPS = [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
-REVEAL_KEYS = {"JEV_ADMIN_PASSWORD", "JEV_API_KEY", "JEV_STORAGE_PASSWORD"}
+REVEAL_KEYS = {"JEV_STORAGE_PASSWORD", "JEV_COLLECTION_PASSWORD"}
 
 
 def reveal_secret(path, key, expected_revision):
@@ -205,6 +204,13 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
     if hashlib.sha256(raw).hexdigest() != payload.expected_revision:
         raise HTTPException(409, "配置文件已改变，请重新读取后保存。")
     updates, proposed = validate_values(existing, payload.values, HOST_SPECS if desktop else {})
+    if desktop and any(key.startswith("JEV_COLLECTION_") for key in payload.values):
+        identity = ("ENGINE", "HOST", "PORT", "USERNAME")
+        changed = any(proposed.get("JEV_COLLECTION_" + key, HOST_SPECS["JEV_COLLECTION_" + key]["default"])
+                      != existing.get("JEV_COLLECTION_" + key, HOST_SPECS["JEV_COLLECTION_" + key]["default"])
+                      for key in identity)
+        if changed and proposed.get("JEV_COLLECTION_ENGINE", "sqlite") != "sqlite" and not updates.get("JEV_COLLECTION_PASSWORD"):
+            raise HTTPException(422, "更换采集数据库类型、主机、端口或账号时，请重新输入数据库密码；不会向新目标发送旧密码。")
     return raw, existing, updates, proposed
 
 
@@ -222,8 +228,6 @@ def validate_values(existing, values, specs):
             raise HTTPException(422, spec["label"] + "必须为true或false。")
         if spec["kind"] == "choice" and value not in spec["options"]:
             raise HTTPException(422, spec["label"] + "选项无效。")
-        if key == "JEV_ADMIN_PASSWORD" and not 12 <= len(value) <= 256:
-            raise HTTPException(422, "管理员密码必须为12～256字符。")
         if spec["kind"] == "integer":
             if not value.isascii() or not value.isdecimal() or not spec["minimum"] <= int(value) <= spec["maximum"]:
                 raise HTTPException(422, spec["label"] + "超出允许范围。")
@@ -243,31 +247,23 @@ def validate_values(existing, values, specs):
                 raise HTTPException(422, spec["label"] + "格式无效。") from None
             if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
                 raise HTTPException(422, spec["label"] + "必须为不含凭据的HTTP(S)地址。")
-        if key == "JEV_NX_ATTENDANCE_AUTH_HEADER" and not re.fullmatch(r"[A-Za-z0-9-]+", value):
-            raise HTTPException(422, "鉴权请求头名称无效。")
-        if key == "JEV_NX_ATTENDANCE_IMPORT_PATH" and (not value.startswith("/") or value.startswith("//")):
-            raise HTTPException(422, "NX导入路径必须以单个斜杠开头。")
         if spec["kind"] == "host":
             try:
                 ipaddress.ip_address(value)
             except ValueError:
                 if value != "localhost":
                     raise HTTPException(422, "监听地址必须为IP地址或localhost。") from None
-        if key == "JEV_API_KEY" and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", value):
-            raise HTTPException(422, "长期接口密钥必须为32～256位字母数字、短横线或下划线。")
         updates[key] = value
     proposed = existing | updates
     if proposed.get("JEV_DEPLOYMENT_PROFILE", "production") == "development" and proposed.get("JEV_HOST", "0.0.0.0") not in {"127.0.0.1", "localhost", "::1"}:
         raise HTTPException(422, "开发环境只能监听本机回环地址。")
-    if proposed.get("JEV_DEV_AUTO_LOGIN", "false").lower() == "true" and proposed.get("JEV_DEPLOYMENT_PROFILE", "production") != "development":
-        raise HTTPException(422, "开发免登录只能在开发模式启用。")
     return updates, proposed
 
 
-def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
+def _save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
     from .releases.configuration import managed_edit
     with managed_edit(path), configuration_lock(path):
-        raw, existing, updates, _ = validate_configuration(path, payload, desktop=desktop)
+        raw, _existing, updates, _ = validate_configuration(path, payload, desktop=desktop)
         output, remaining = [], dict(updates)
         for line in raw.decode("utf-8-sig").splitlines():
             key = line.split("=", 1)[0].strip() if "=" in line and not line.strip().startswith("#") else None
@@ -297,3 +293,16 @@ def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
                 temporary.unlink(missing_ok=True)
         return {**configuration_view(path, desktop=desktop), "restart_required": bool(updates),
                 "updated_keys": list(updates), "message": "已保存，重启服务后生效。"}
+
+
+def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
+    if any(key.startswith("JEV_COLLECTION_") for key in payload.values):
+        from .collection_management import stopped
+        from .collection_store import CollectionError, CollectionStore
+        with stopped(path.parent):
+            _, _, _, proposed = validate_configuration(path, payload, desktop=desktop)
+            target = CollectionStore(path.parent, proposed)
+            if not target.status()["ready"]:
+                raise CollectionError("请先测试连接并初始化采集目标，再保存切换；原配置未修改。")
+            return _save_configuration(path, payload, desktop=desktop)
+    return _save_configuration(path, payload, desktop=desktop)

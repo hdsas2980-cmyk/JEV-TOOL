@@ -5,7 +5,6 @@ import argparse
 import hashlib
 import json
 import os
-import secrets
 import socket
 import sqlite3
 import subprocess
@@ -99,20 +98,14 @@ def drill(candidate: Path, source_database: Path, source_attendance: Path, evide
         attendance_snapshot = root / "source-attendance.sqlite3"
         create_immutable_snapshot(source_database, source_snapshot)
         create_immutable_snapshot(source_attendance, attendance_snapshot)
-        password = secrets.token_urlsafe(24)
-        api_key = secrets.token_urlsafe(48)
         (root / "jev.env").write_text(
             "\n".join([
-                "JEV_CONFIG_VERSION=1",
+                "JEV_CONFIG_VERSION=2",
                 "JEV_DEPLOYMENT_PROFILE=production",
                 "JEV_HOST=127.0.0.1",
                 f"JEV_PORT={port}",
                 "JEV_COOKIE_SECURE=false",
-                "JEV_ADMIN_SESSION_SECONDS=28800",
-                "JEV_DEV_AUTO_LOGIN=false",
-                f'JEV_ADMIN_PASSWORD="{password}"',
-                f"JEV_API_KEY={api_key}",
-                "JEV_TOKEN_TTL_SECONDS=600",
+                "JEV_JWT_TTL_SECONDS=1800",
                 "JEV_OCR_WARMUP=false",
                 "JEV_ATTENDANCE_SCHEDULER_ENABLED=false",
                 "JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false",

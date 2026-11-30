@@ -7,9 +7,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 
-from jev_workspace.core.api.nx_auth import NxAccessTokenService
 from jev_workspace.core.deployment.environment import (
-    ensure_api_key,
     load_environment_file,
 )
 from jev_workspace.core.deployment.instance_guard import SingleInstanceGuard
@@ -17,8 +15,7 @@ from jev_workspace.core.services.attendance import AttendanceService
 from jev_workspace.core.services.kingdee import KingdeeService
 from jev_workspace.core.services.recognition import RecognitionService
 
-from .admin_password import load_admin_password_hash
-from .security import AdminSessions
+from .security import IdentityStore, JwtAuth
 
 logger = logging.getLogger(__name__)
 
@@ -65,17 +62,18 @@ async def lifespan(app):
     attendance = kingdee = managed = backups = None
     app.state.ready = False
     try:
-        from .data_management import legacy, migrate, paths, unified, BackupScheduler
+        from .data_management import BackupScheduler, legacy, migrate, paths, unified
         if not legacy(settings.root) and not unified(settings.root):
             migrate(settings.root, held_service_guard=True)
         storage_paths = paths(settings.root)
         os.environ["JEV_KINGDEE_DB_FILE"] = str(storage_paths["core"])
         os.environ["JEV_ATTENDANCE_DB_FILE"] = str(storage_paths["cache"])
         os.environ["JEV_ATTENDANCE_JOBS_DB_FILE"] = str(storage_paths["core"]) if unified(settings.root) else ""
-        ensure_api_key(settings.config_file)
-        password_hash = load_admin_password_hash(settings.config_file)
-        app.state.admin_sessions = AdminSessions(password_hash, lifetime=settings.session_seconds)
-        app.state.access_tokens = NxAccessTokenService()
+        gateway_host = getattr(app.state, "gateway_host", None)
+        app.state.auth = JwtAuth(IdentityStore(settings.root), lifetime=settings.session_seconds,
+                                 gateway=gateway_host.service if gateway_host else None)
+        app.state.admin_sessions = app.state.auth
+        app.state.access_tokens = app.state.auth
         kingdee = KingdeeService.from_environment()
         app.state.kingdee_service = kingdee
         from .module_settings import activate_modules

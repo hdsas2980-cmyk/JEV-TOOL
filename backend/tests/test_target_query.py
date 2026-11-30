@@ -211,7 +211,7 @@ def test_invalid_binding_or_deleted_task_never_reads_other_account(monkeypatch, 
 
 
 def token_headers(client):
-    token = client.post("/v1/auth/tokens", headers={"JEV-API-KEY": os.environ["JEV_API_KEY"]}).json()["access_token"]
+    token = client.post("/v1/auth/login", json={"username":"admin","password":"IsolatedWorkspacePassword!"}).json()["access_token"]
     return {"Authorization": "Bearer " + token}
 
 

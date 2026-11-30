@@ -11,6 +11,12 @@ export class ApiError extends Error {
 }
 
 let csrfToken = null;
+let accessToken = null;
+let authGeneration = 0;
+let authenticatedSession = false;
+export function clearAuthentication() {
+  csrfToken = null; accessToken = null; authenticatedSession = false; authGeneration++;
+}
 
 async function parseResponse(response) {
   const text = await response.text();
@@ -29,10 +35,12 @@ export function responseErrorMessage(payload, status = 0) {
 }
 
 export async function request(path, options = {}) {
+  const generation = authGeneration;
   const headers = new Headers(options.headers || {});
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   if (options.body && !isFormData && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (csrfToken && !headers.has('X-JEV-CSRF')) headers.set('X-JEV-CSRF', csrfToken);
+  if (accessToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${accessToken}`);
   let response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -46,6 +54,10 @@ export async function request(path, options = {}) {
   }
   const payload = await parseResponse(response);
   if (!response.ok) {
+    if (response.status === 401 && authenticatedSession && generation === authGeneration && path !== '/v1/auth/login') {
+      clearAuthentication();
+      globalThis.window?.dispatchEvent(new Event('jev:authentication-required'));
+    }
     const detail = responseErrorMessage(payload, response.status);
     const code = response.status === 401 ? 'auth_required' : (payload?.error || payload?.code || 'api');
     throw new ApiError(detail, {status: response.status, code, details: payload});
@@ -54,20 +66,32 @@ export async function request(path, options = {}) {
 }
 
 export async function getSession() {
+  const generation = authGeneration;
   const session = await request('/v1/workspace/session');
+  if (generation !== authGeneration) return {authenticated: authenticatedSession};
+  if (authenticatedSession && !session?.authenticated) {
+    clearAuthentication();
+    globalThis.window?.dispatchEvent(new Event('jev:authentication-required'));
+  }
+  authenticatedSession = session?.authenticated === true;
+  if (accessToken !== (session?.access_token || null)) authGeneration++;
   csrfToken = session?.csrf_token || null;
+  accessToken = session?.access_token || null;
   return session;
 }
 
-export async function login(password) {
-  const session = await request('/v1/workspace/login', {method: 'POST', body: JSON.stringify({password})});
+export async function login(username, password) {
+  const session = await request('/v1/auth/login', {method: 'POST', body: JSON.stringify({username, password})});
+  authenticatedSession = session?.authenticated === true;
+  if (accessToken !== (session?.access_token || null)) authGeneration++;
   csrfToken = session?.csrf_token || null;
+  accessToken = session?.access_token || null;
   return session;
 }
 
 export async function logout() {
   const result = await request('/v1/workspace/logout', {method: 'POST'});
-  csrfToken = null;
+  clearAuthentication();
   return result;
 }
 
@@ -93,12 +117,15 @@ export const api = {
     sourceTables: (id) => request(`/v1/integration/sources/${encodeURIComponent(id)}/tables`),
     sourceColumns: (id, schema, table) => request(`/v1/integration/sources/${encodeURIComponent(id)}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`),
     discoverDatabases: (config, password = '') => request('/v1/integration/sources/discover-databases', {method: 'POST', body: JSON.stringify({config, password})}),
-    saveSource: (id, config, password = '') => request(`/v1/integration/sources/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password})}),
+    saveSource: (id, config, password = '', options = {}) => request(`/v1/integration/sources/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password, ...options})}),
+    connectionUsage: (kind, id) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}/usage`),
+    connection: (kind, id) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}`),
+    deleteConnection: (kind, id, revision) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}?expected_revision=${encodeURIComponent(revision)}`, {method:'DELETE'}),
     targets: () => request('/v1/integration/targets'),
     targetOrganizations: (id) => request(`/v1/integration/targets/${encodeURIComponent(id)}/organizations`),
     discoverAccounts: (base_url, system) => request('/v1/integration/targets/discover-accounts', {method: 'POST', body: JSON.stringify({base_url, system})}),
     testTarget: (config, password = '') => request('/v1/integration/targets/test', {method: 'POST', body: JSON.stringify({config, password})}),
-    saveTarget: (id, config, password = '') => request(`/v1/integration/targets/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password})}),
+    saveTarget: (id, config, password = '', options = {}) => request(`/v1/integration/targets/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password, ...options})}),
     catalog: () => request('/v1/integration/catalog'),
     parseExpression: (expression) => request('/v1/integration/expressions/parse', {method: 'POST', body: JSON.stringify({expression})}),
     targetFields: (config) => request('/v1/integration/tasks/target-fields', {method:'POST',body:JSON.stringify(config)}),

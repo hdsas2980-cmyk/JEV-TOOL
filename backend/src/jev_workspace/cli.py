@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--release-content-hash", help="受管发布内容hash")
     parser.add_argument("--release-store", type=Path, help="本机去重版本仓；不启动业务服务")
     parser.add_argument("--release-control", help="JSON控制请求；WPF与脚本共享此入口")
-    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import"), help="本机GUI控制入口")
+    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import", "auth-reset", "collection-status", "collection-test", "collection-initialize", "collection-migrate"), help="本机GUI控制入口")
     args = parser.parse_args(argv)
     if args.desktop_control:
         if not args.root or args.control or args.release_store or args.release_control or args.host or args.port or args.import_database or args.import_attendance_database or args.import_cache_database or args.frontend or args.release_id or args.release_content_hash:

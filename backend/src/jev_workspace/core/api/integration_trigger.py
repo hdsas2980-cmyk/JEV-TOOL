@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from jev_workspace.core.api.auth import (
     NO_STORE,
-    has_valid_query_access_token,
+    has_valid_access_token,
     invalid_access_token_response,
 )
 from jev_workspace.core.services.kingdee import KingdeeRequestError
@@ -108,14 +108,13 @@ async def execute_external_task_fixed(
     payload: Annotated[FixedExternalTriggerRequest | None, Body()] = None,
     task_id: str | None = Query(default=None, min_length=1, max_length=64),
     record_id: str | None = Query(default=None, min_length=1, max_length=128),
-    access_token: str | None = Query(default=None),
     compact: bool = Query(default=False),
 ) -> JSONResponse:
-    """Query/Bearer token transport, with a fixed URL and two business fields."""
-    del access_token, compact  # All responses are the same safe scalar envelope.
-    if not has_valid_query_access_token(request):
-        return invalid_access_token_response("任务触发需要有效的 access_token；可放在查询参数或 Authorization: Bearer 请求头。")
-    unknown = set(request.query_params) - {"task_id", "record_id", "access_token", "compact"}
+    """JWT Bearer authentication, with a fixed URL and two business fields."""
+    del compact  # All responses are the same safe scalar envelope.
+    if not has_valid_access_token(request):
+        return invalid_access_token_response("任务触发需要有效的 JWT；仅支持 Authorization: Bearer 请求头。")
+    unknown = set(request.query_params) - {"task_id", "record_id", "compact"}
     if unknown or (payload is not None and (task_id is not None or record_id is not None)):
         return JSONResponse(status_code=422, headers=NO_STORE, content={
             "error": "invalid_external_request",
@@ -151,12 +150,10 @@ def get_command(
     record_id: str | None = Query(default=None, min_length=1, max_length=128),
     target_id: str | None = Query(default=None, min_length=1, max_length=128),
     target_number: str | None = Query(default=None, min_length=1, max_length=128),
-    access_token: str | None = Query(default=None),
 ) -> JSONResponse:
-    del access_token
-    if not has_valid_query_access_token(request):
-        return invalid_access_token_response("命令查询需要有效的 access_token；可放在查询参数或 Authorization: Bearer 请求头。")
-    allowed = {"command_id", "task_id", "record_id", "target_id", "target_number", "access_token"}
+    if not has_valid_access_token(request):
+        return invalid_access_token_response("命令查询需要有效的 JWT；仅支持 Authorization: Bearer 请求头。")
+    allowed = {"command_id", "task_id", "record_id", "target_id", "target_number"}
     unknown = set(request.query_params) - allowed
     repeated = [name for name in allowed if len(request.query_params.getlist(name)) > 1]
     values = [command_id, task_id, record_id, target_id, target_number]

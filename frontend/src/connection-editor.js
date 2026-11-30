@@ -1,9 +1,10 @@
+import {connectionIdentityChanged, connectionUsageText} from './connection-model.js';
 import { api } from './api.js';
 import { notifyFeedback, confirmAction } from './component-library.js';
 import { esc } from './editor-model.js';
 import { icon, makeDialogWindow, openPicker, toggleDialogMaximized } from './ui.js';
 
-let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false;
+let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false,selectedAccount=null,viewOnly=false;
 const $=selector=>dialog?.querySelector(selector);
 const field=(label,key,value,extra='')=>`<label class="editor-field"><span>${esc(label)}</span><input data-connection-field="${esc(key)}" value="${esc(value??'')}" ${extra}></label>`;
 const generatedId=connectionKind=>`${connectionKind==='source'?'source':'target'}-${crypto.randomUUID().replaceAll('-','').slice(0,12)}`;
@@ -14,23 +15,62 @@ function ensure(){
   if(dialog)return;
   dialog=document.createElement('dialog');dialog.className='connection-editor-dialog';makeDialogWindow(dialog);dialog.setAttribute('aria-labelledby','connection-editor-title');document.body.append(dialog);
   dialog.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
-  const changed=()=>{dirty=true;dialog.dataset.dirty='true';setFeedback('有未保存修改',false,true);};
+  const changed=event=>{
+    if(viewOnly)return;
+    dirty=true;dialog.dataset.dirty='true';
+    if(kind==='target'&&event.target.dataset.connectionField==='base_url'){
+      const address=event.target.value.trim().replace(/\/+$/,'');
+      if(address!==String(draft.base_url||'').trim().replace(/\/+$/,'')){
+        draft.base_url=address;setField('account_id','');selectedAccount=null;syncAccountBinding();
+        $('#connection-result').textContent='服务地址已更改，请重新发现账套。';
+      }
+    }
+    setFeedback('有未保存修改',false,true);
+  };
   dialog.addEventListener('input',changed);dialog.addEventListener('change',changed);
   dialog.addEventListener('click',event=>{
     const action=event.target.closest('[data-connection-action]')?.dataset.connectionAction;
+    if(action==='edit'){viewOnly=false;render();return;}
     if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='test')test();if(action==='discover')discover();
-    const account=event.target.closest('[data-discover-value]');if(account){const value=account.dataset.discoverValue;const key=kind==='target'?'account_id':'database';if(original?.password_saved&&String(value)!==String(draft[key]||'')){setFeedback('连接 ID 已绑定原服务/账套；如需切换，请新建连接 ID。',true);return;}setField(key,value);const label=account.dataset.discoverName||value;const number=account.dataset.discoverNumber;setFeedback(kind==='target'?`已选择账套：${label} · ID：${value}${number?` · 编号：${number}`:''}；保存后写入连接配置。`:`已选择 ${value}，保存后写入连接配置。`);}
+    const account=event.target.closest('[data-discover-value]');if(account)selectDiscovery(account);
   });
+}
+function selectDiscovery(account){
+  if(viewOnly)return;
+  const value=String(account.dataset.discoverValue||'').trim();
+  if(!value){setFeedback('目录条目缺少有效 ID，请重新发现。',true);return;}
+  const key=kind==='target'?'account_id':'database';
+  setField(key,value);
+  const name=account.dataset.discoverName||value;const number=account.dataset.discoverNumber||'';
+  if(kind==='target'){selectedAccount={id:value,name,number};syncAccountBinding();}
+  setFeedback(kind==='target'?`已选择账套：${name}；测试通过后保存连接。`:`已选择 ${value}，保存后写入连接配置。`);
+}
+function syncAccountBinding(){
+  if(kind!=='target')return;
+  const id=String(draft.account_id||'');
+  const label=$('#connection-account-label');
+  if(label)label.textContent=selectedAccount?.id===id?`${selectedAccount.name}${selectedAccount.number?` · 编号 ${selectedAccount.number}`:''}`:id?'已保存账套':'尚未选择账套';
+  const status=$('#connection-account-status');
+  if(status){status.textContent=id?(original?.password_saved&&!connectionIdentityChanged(kind,original,draft)?'已绑定':'已选择'):'待选择';status.className=`tag ${id?'tag-success':'tag-muted'}`;}
+  dialog.querySelectorAll('[data-discover-value]').forEach(node=>{const chosen=Boolean(id)&&node.dataset.discoverValue===id;node.classList.toggle('is-selected',chosen);node.setAttribute('aria-pressed',String(chosen));});
 }
 function setFeedback(text,error=false,silent=false){for(const node of [$('#connection-feedback'),$('#connection-foot-feedback')])if(node){node.textContent=text;node.classList.toggle('error-text',error);node.classList.toggle('success-text',!error&&/已保存|完成|已返回/.test(text));}if(!silent)notifyFeedback(text,error);}
 function setField(key,value){const input=$(`[data-connection-field="${key}"]`);if(input)input.value=value;draft[key]=value;dirty=true;dialog.dataset.dirty='true';}
-function read(){
+function read(mode='save'){
+  const fields=mode==='discover'
+    ?(kind==='target'?['base_url']:['server','port','username','password','tds_version'])
+    :mode==='test'?(kind==='target'?['base_url','account_id','username','password']:['server','port','username','password','tds_version']):null;
   for(const node of dialog.querySelectorAll('[data-connection-field]')){
+    if(fields&&!fields.includes(node.dataset.connectionField))continue;
     if(node.validity.valid && (!node.required || node.value.trim()))continue;
     node.focus();
     throw new Error((node.labels?.[0]?.textContent?.trim()||'当前字段')+'：'+(node.validationMessage||'请填写必填内容。'));
   }
-  const next={...draft};dialog.querySelectorAll('[data-connection-field]').forEach(node=>{const value=node.value.trim();next[node.dataset.connectionField]=node.type==='number'&&value!==''?Number(value):value;});return next;
+  const next={...draft};dialog.querySelectorAll('[data-connection-field]').forEach(node=>{const value=node.value.trim();next[node.dataset.connectionField]=node.type==='number'&&value!==''?Number(value):value;});
+  if(kind==='target'&&mode!=='discover'&&!String(next.account_id||'').trim()){
+    $('[data-connection-action="discover"]')?.focus();throw new Error('请先发现账套并选择一项，再测试或保存连接。');
+  }
+  return next;
 }
 function result(value,error=false){
   const node=$('#connection-result');node.className=`connection-result ${error?'connection-error':''}`;
@@ -44,11 +84,39 @@ function result(value,error=false){
       const detail=kind==='target'?`ID：${val}${number?` · 编号：${number}`:''}`:(item.server?`${item.server} · ${val}`:item.schema?`${item.schema} · ${val}`:val);
       return `<button type="button" class="discovery-item discovery-account" data-discover-value="${esc(val)}" data-discover-name="${esc(name)}" data-discover-number="${esc(number)}"><span><strong>${esc(name)}</strong><small>${esc(detail)}</small></span>${icon('arrow',14)}</button>`;
     }).join('')}</div>`;
+    syncAccountBinding();
   }else node.textContent=typeof value==='string'?value:JSON.stringify(value,null,2);
 }
 function render(){
-  const isSource=kind==='source';const saved=Boolean(original?.password_saved);const bindingLocked=saved;const hasSavedConfig=Boolean(isSource?original?.server:original?.base_url);
-  dialog.innerHTML=`<div class="connection-editor-shell"><header class="editor-head connection-editor-heading"><h2 id="connection-editor-title">${hasSavedConfig?'编辑':'新增'}${isSource?'来源连接':'目标连接'}</h2><div class="editor-window-actions"><span class="tag ${saved?'tag-success':'tag-muted'}">${saved?'密码已保存':'需要凭据'}</span><button type="button" class="icon-close" data-connection-action="collapse" aria-label="收起弹窗" title="收起">${icon('minimize')}</button><button type="button" class="icon-close" data-connection-action="maximize" aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-connection-action="close" aria-label="关闭" title="关闭">${icon('close')}</button></div></header><section class="connection-editor-body"><p class="notice">${isSource?'只读 SQL Server 目录；密码只写入本机安全存储。':'目标系统地址、账套和用户名来自实际连接；测试不会写入单据。'}</p><div class="connection-layout"><section class="editor-section"><div class="editor-section-head"><div><h3>连接基本信息</h3><p>必填项集中在这里，其他字段不要求手写 JSON。</p></div><span class="tag tag-muted">${hasSavedConfig?'已配置连接':'新连接'}</span></div><div class="editor-grid two">${field('连接 ID','id',draft.id,'readonly')}${field('连接名称','name',draft.name||'','required placeholder="用于页面识别"')}${isSource?field('服务器','server',draft.server,`required placeholder="主机名或 IP" ${bindingLocked?'readonly':''}`):field('目标系统根地址','base_url',draft.base_url,`required placeholder="http://host/K3Cloud" ${bindingLocked?'readonly':''}`)}${isSource?field('端口','port',draft.port??1433,`type="number" min="1" max="65535" ${bindingLocked?'readonly':''}`):''}${field(isSource?'数据库':'账套 ID',isSource?'database':'account_id',isSource?draft.database:draft.account_id,`required ${bindingLocked?'readonly':''}`)}${field('用户名','username',draft.username,'required')}${isSource?field('TDS 版本','tds_version',draft.tds_version||'7.0','placeholder="7.0"'):field('系统适配器','system',draft.system||'kingdee','readonly')}</div>${saved?`<div class="connection-binding-note"><strong>连接绑定已锁定</strong><span>${isSource?'原连接 ID 绑定的服务器、端口和数据库不可改指其他来源。':'原连接 ID 绑定的服务地址和账套不可改指其他目标。'}如需切换，请创建新的连接 ID；连接名称仍可单独修改。</span></div>`:''}<label class="editor-field connection-password"><span>新密码</span><input data-connection-field="password" type="password" autocomplete="new-password" ${saved?'':'required'} placeholder="${saved?'留空保留已保存密码':'首次保存必须填写'}"></label><div class="connection-security-note"><strong>密码边界</strong><span>${saved?'服务端仅返回 password_saved，不回显密码；留空保存会保留原凭据。':'首次保存必须输入密码；不会创建 TXT 文件。'}</span></div></section><section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>测试与发现</h3><p>结果只展示服务真实响应，不自动修改连接或业务单据。</p></div><span id="connection-feedback" class="muted">未执行</span></div><div id="connection-result" class="connection-result">选择“发现目录”读取真实账套/数据库枚举。</div></section></div></section><footer class="editor-foot"><span class="editor-feedback" id="connection-foot-feedback">${saved?'密码已保存；可直接测试连接。':'未保存'}</span><div class="editor-actions"><button type="button" class="button secondary" data-connection-action="discover">${isSource?'发现数据库':'发现账套'}</button><button type="button" class="button secondary" data-connection-action="test">测试连接</button><button type="button" class="button secondary" data-connection-action="close">取消</button><button type="button" class="button primary" data-connection-action="save">保存连接</button></div></footer></div>`;
+  const isSource=kind==='source';const saved=Boolean(original?.password_saved);const bindingLocked=viewOnly;const hasSavedConfig=Boolean(isSource?original?.server:original?.base_url);
+  dialog.innerHTML=`<div class="connection-editor-shell">
+    <header class="editor-head connection-editor-heading"><h2 id="connection-editor-title">${viewOnly?'查看':hasSavedConfig?'修改':'新增'}${isSource?'来源连接':'目标连接'}</h2><div class="editor-window-actions"><span class="tag ${saved?'tag-success':'tag-muted'}">${saved?'密码已保存':'需要凭据'}</span><button type="button" class="icon-close" data-connection-action="collapse" aria-label="收起弹窗" title="收起">${icon('minimize')}</button><button type="button" class="icon-close" data-connection-action="maximize" aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-connection-action="close" aria-label="关闭" title="关闭">${icon('close')}</button></div></header>
+    <section class="connection-editor-body"><p class="notice">${viewOnly?'当前为只读查看；需要变更时点击下方“修改连接”。':isSource?'填写服务器和凭据后发现数据库，再选择并保存连接。':'填写服务地址后发现账套，选中账套再测试并保存。测试不会写入业务单据。'}</p>
+      <div class="connection-layout"><section class="editor-section"><div class="editor-section-head"><h3>连接基本信息</h3><span class="tag tag-muted">${hasSavedConfig?'已配置连接':'新连接'}</span></div>
+        <div class="editor-grid two">
+          ${field('连接 ID','id',draft.id,'readonly')}${field('连接名称','name',draft.name||'','required placeholder="用于页面识别"')}
+          ${isSource?field('服务器','server',draft.server,`required placeholder="主机名或 IP" ${bindingLocked?'readonly':''}`):`<div class="connection-full-row">${field('目标系统根地址','base_url',draft.base_url,`type="url" required placeholder="http://host/K3Cloud" ${bindingLocked?'readonly':''}`)}</div>`}
+          ${isSource?field('端口','port',draft.port??1433,`type="number" min="1" max="65535" ${bindingLocked?'readonly':''}`)+field('数据库','database',draft.database,`required ${bindingLocked?'readonly':''}`):''}
+          ${field('用户名','username',draft.username,'required')}
+          ${isSource?field('TDS 版本','tds_version',draft.tds_version||'7.0','placeholder="7.0"'):field('系统适配器','system',draft.system||'kingdee','readonly')}
+        </div>
+        ${saved?'<div class="connection-binding-note"><strong>环境变更</strong><span>可修改连接定位。保存前检查引用任务；须停用关联任务、重新输入凭据并确认，不会自动启用任务。</span></div>':''}
+        <label class="editor-field connection-password"><span>新密码</span><input data-connection-field="password" type="password" autocomplete="new-password" ${saved?'':'required'} placeholder="${saved?'留空保留已保存密码':'首次保存必须填写'}"></label>
+        <div class="connection-security-note"><strong>凭据</strong><span>${saved?'留空保留已保存密码；服务端不回显密码。':isSource?'发现数据库、测试或首次保存需填写密码。':'首次测试或保存需填写密码；发现账套不需要凭据。'}</span></div>
+      </section>
+      <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'测试与发现':'账套发现与绑定'}</h3><p>${isSource?'发现数据库后点击条目回填。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。'}</p></div></div>
+        <div id="connection-feedback" class="connection-inline-feedback muted" role="status" aria-live="polite">未执行</div>
+        <div id="connection-result" class="connection-result">${isSource?'填写服务器与凭据，点击“发现数据库”。':'点击“发现账套”读取目录，无需预先填写账套 ID。'}</div>
+        ${isSource?'':`<section class="connection-account-binding" aria-label="账套绑定"><div class="connection-account-heading"><strong id="connection-account-label">尚未选择账套</strong><span id="connection-account-status" class="tag tag-muted">待选择</span></div>${field('账套 ID','account_id',draft.account_id,'readonly placeholder="选择上方账套后自动填入" aria-describedby="connection-account-help"')}<small id="connection-account-help">${saved?'切换账套需确认引用影响并重新输入密码。':'选择只更新当前表单，点击“保存连接”后生效。'}</small></section>`}
+      </section></div>
+    </section>
+    <footer class="editor-foot"><span class="editor-feedback" id="connection-foot-feedback">${saved?'密码已保存；可直接测试连接。':'未保存'}</span><div class="editor-actions"><button type="button" class="button secondary" data-connection-action="discover">${isSource?'发现数据库':'发现账套'}</button><button type="button" class="button secondary" data-connection-action="test">测试连接</button><button type="button" class="button secondary" data-connection-action="close">取消</button><button type="button" class="button primary" data-connection-action="save">保存连接</button></div></footer>
+  </div>`;
+  syncAccountBinding();
+  if(viewOnly){
+    dialog.querySelectorAll('[data-connection-field]').forEach(node=>{node.readOnly=true;});
+    $('.editor-actions').innerHTML='<button type="button" class="button secondary" data-connection-action="close">关闭</button><button type="button" class="button primary" data-connection-action="edit">修改连接</button>';
+  }
 }
 function setBusy(value,mode='') {
   busy=value;operation=mode;dialog.setAttribute('aria-busy',String(value&&mode==='save'));
@@ -66,21 +134,34 @@ async function closeEditor(){
 }
 async function run(mode,work){
   if(busy)return;
-  let config;try{config=read();}catch(error){setFeedback(error.message,true);return;}
+  let config;try{config=read(mode);}catch(error){setFeedback(error.message,true);return;}
   const token=++epoch;setBusy(true,mode);
   try{await work(config,()=>token===epoch&&dialog.open);}catch(error){if(token===epoch&&dialog.open){result(error.message,true);setFeedback(error.message,true);}}
   finally{if(token===epoch)setBusy(false);}
 }
 async function test(){
-  return run('test',async(config,active)=>{setFeedback('正在测试真实连接…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.testTarget(config,password);if(!active())return;const failed=value?.ok===false||value?.success===false;result(value,failed);setFeedback(failed?(value.message||'连接测试未通过'):'连接测试完成 · 非业务写入验收',failed);});
+  return run('test',async(config,active)=>{setFeedback('正在测试真实连接…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.testTarget(config,password);if(!active())return;const failed=value?.ok===false||value?.success===false;if(kind==='source'||failed)result(value,failed);setFeedback(failed?(value.message||'连接测试未通过'):'连接测试完成 · 非业务写入验收',failed);});
 }
 async function discover(){
-  return run('discover',async(config,active)=>{setFeedback('正在读取真实目录…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.discoverAccounts(config.base_url,config.system||'kingdee');if(!active())return;result({items:value.items||value});setFeedback('目录已返回；点击条目回填后保存。');});
+  return run('discover',async(config,active)=>{setFeedback('正在读取真实目录…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.discoverAccounts(config.base_url,config.system||'kingdee');if(!active())return;result({items:value.items||value});setFeedback('目录已返回，请选择一项。');});
 }
 async function save(){
-  return run('save',async(config,active)=>{setFeedback('正在保存真实连接…');const password=config.password||'';delete config.password;const saved=kind==='source'?await api.integration.saveSource(original.id,config,password):await api.integration.saveTarget(original.id,config,password);if(!active())return;original=saved;draft={...config,password:''};dirty=false;dialog.dataset.dirty='false';render();setFeedback('已保存；密码不会在页面回显。');onSaved(saved);});
+  if(viewOnly)return;
+  return run('save',async(config,active)=>{
+    const rebind=connectionIdentityChanged(kind,original,config);
+    if(rebind){
+      const usage=await api.integration.connectionUsage(kind,original.id);
+      if(!active())return;
+      if(usage.connection_revision!==original.connection_revision)throw new Error('连接已变化，请关闭并重新打开。');
+      if(!usage.can_rebind)throw new Error('请先停用引用任务或处理未闭合命令。'+connectionUsageText(usage));
+      if(!config.password)throw new Error('更换连接定位时必须重新输入密码。');
+      if(!await confirmAction({title:'确认修改连接定位',message:connectionUsageText(usage)+'\n旧预览会失效；历史命令不会改查新账套。请重新检查任务来源、账套和字段映射，再发布/启用。',confirmText:'确认修改连接',tone:'warning'}))return;
+      if(!active())return;
+    }
+    const options={expected_revision:original.connection_revision||null,confirm_rebind:rebind};
+    setFeedback('正在保存连接…');const password=config.password||'';delete config.password;const saved=kind==='source'?await api.integration.saveSource(original.id,config,password,options):await api.integration.saveTarget(original.id,config,password,options);if(!active())return;original=saved;draft={...config,password:''};dirty=false;dialog.dataset.dirty='false';render();setFeedback('已保存；密码不会在页面回显。');onSaved(saved);});
 }
-export function openConnectionEditor(connectionKind,value,callback){
+export function openConnectionEditor(connectionKind,value,callback,options={}){
   ensure();if(dialog.open){dialog.focus();return;}
-  epoch++;setBusy(false);dirty=false;dialog.dataset.dirty='false';kind=connectionKind;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
+  epoch++;setBusy(false);dirty=false;dialog.dataset.dirty='false';kind=connectionKind;viewOnly=Boolean(options.readOnly);selectedAccount=null;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
 }

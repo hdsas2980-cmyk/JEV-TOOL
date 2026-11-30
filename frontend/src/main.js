@@ -1,3 +1,5 @@
+import {attendanceStatusLabel, attendanceResultMetrics} from './attendance-model.js';
+import {connectionUsageText} from './connection-model.js';
 import { modules, createNavigation, parseRoute, routeHash, routeLabel } from './navigation.js';
 import { openCommandRecovery } from './command-recovery.js';
 import { publicationLabel, publicationPayload } from './task-publication.js';
@@ -5,8 +7,8 @@ import {renderDashboard} from './dashboard.js';
 import './dashboard.css';
 import {apiDocs, apiEntries, apiAudience, authDescription} from './api-docs.js';
 import {openApiReference} from './api-reference-dialog.js';
-import './auth-dialog.js';
-import { api, ApiError, login, logout, request } from './api.js';
+import {showAuthenticationGate} from './auth-dialog.js';
+import { api, ApiError, login, logout, request, clearAuthentication } from './api.js';
 import { openTaskEditor, openNewTaskEditor, taskEditorNeedsProtection } from './task-editor.js';
 import { openConnectionEditor } from './connection-editor.js';
 import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
@@ -193,7 +195,7 @@ function renderSettings() {
 }
 function renderSystem() {
   if (state.context === 'settings') return renderSettings();
-  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/workspace/login</code></dd></div><div><dt>凭据</dt><dd>管理员密码</dd></div><div><dt>会话</dt><dd>HttpOnly Cookie + CSRF</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>NX 服务间鉴权</h2><span class="tag tag-muted">机器身份</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/tokens</code></dd></div><div><dt>启动凭据</dt><dd>JEV-API-KEY</dd></div><div><dt>调用令牌</dt><dd>短期 Token</dd></div></dl><p class="panel-copy security-note">开发候选包启用 <code>JEV_DEV_AUTO_LOGIN=true</code> 时，仅从 127.0.0.1 / localhost 访问免口令；使用局域网 IP 或生产配置仍需管理员口令。</p></article></div>`);
+  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>凭据</dt><dd>用户名和密码</dd></div><div><dt>会话</dt><dd>JWT · HttpOnly会话恢复</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>模块调用鉴权</h2><span class="tag tag-muted">Bearer JWT</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>登录凭据</dt><dd>用户名和密码</dd></div><div><dt>调用令牌</dt><dd>JWT</dd></div></dl><p class="panel-copy security-note">所有部署模式均需登录。密码仅在本机控制台重置；重置后旧令牌立即失效。</p></article></div>`);
   return renderApiDocs('system');
 }
 function renderLogTable(data, module) {
@@ -206,15 +208,15 @@ function renderLogTable(data, module) {
   if (!items.length) return renderEmpty('暂无日志', '暂无日志记录。');
   const rows = items.map((item) => {
     const timestamp = item.timestamp || item.updated_at || item.finished_at || item.created_at || item.started_at;
-    const action = item.action || item.kind || item.kind_label || '服务事件';
+    const action = item.action || (module === 'attendance' ? {people:'同步人员', records:'同步记录'}[item.kind] : null) || item.kind || item.kind_label || '服务事件';
     const objectId = item.object_id || item.job_id || item.run_id || item.source_document_no || item.source_document_id || '—';
-    const baseDetail = item.detail || item.error_code || (item.result ? JSON.stringify(item.result) : '');
+    const baseDetail = item.detail || (module === 'attendance' ? item.error_message : '') || item.error_code || (module === 'attendance' ? attendanceResultMetrics(item.result).map(row => row.label + ' ' + row.value).join(' · ') : item.result ? JSON.stringify(item.result) : '');
     const timing = item.performance;
     const timingDetail = Number.isFinite(timing?.total?.ms)
       ? `总耗时 ${timing.total.ms.toFixed(1)} ms · 排队 ${['record_lock_wait', 'capacity_wait', 'configuration_wait'].reduce((sum, key) => sum + (timing[key]?.ms || 0), 0).toFixed(1)} ms · 目标投递 ${(timing.target_dispatch?.ms || 0).toFixed(1)} ms`
       : '';
     const detail = [baseDetail, timingDetail].filter(Boolean).join('；');
-    const status = item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
+    const status = module === 'attendance' ? attendanceStatusLabel(item.status) : item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
     return `<tr><td class="log-time"><code>${showValue(timestamp, '未记录')}</code></td><td><strong>${escapeHtml(action)}</strong></td><td><span class="state-pill">${escapeHtml(status)}</span></td><td><code>${showValue(objectId, '—')}</code></td><td>${showValue(detail, '—')}</td></tr>`;
   }).join('');
   return `<div class="table-wrap log-table-wrap"><table class="data-table log-table"><thead><tr><th>时间</th><th>动作</th><th>状态</th><th>关联对象</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -283,18 +285,18 @@ function renderAttendanceTable(items, kind) {
 function renderAttendanceSync() {
   const job = state.attendanceJob;
   const active = job && ['queued', 'running'].includes(job.status);
-  return '<article class="panel"><div class="panel-heading"><h2>采集任务</h2><span class="tag tag-muted">异步执行</span></div><div class="sync-actions"><button class="button secondary" data-action="sync-people"' + (active ? ' disabled' : '') + '>同步人员</button><form id="attendance-sync-form" class="compact-form"><input id="sync-from" type="date" aria-label="考勤开始日期" required' + (active ? ' disabled' : '') + '><input id="sync-to" type="date" aria-label="考勤结束日期" required' + (active ? ' disabled' : '') + '><button class="button secondary" type="submit"' + (active ? ' disabled' : '') + '>同步记录</button></form></div>' + (job ? '<div class="job-status"><strong>' + showValue(job.status, '未知') + '</strong><span>job_id: ' + showValue(job.job_id, '无') + '</span>' + (job.error_message ? '<span class="state-danger">' + showValue(job.error_message) + '</span>' : '') + (job.result ? '<pre class="job-result">' + escapeHtml(JSON.stringify(job.result, null, 2)) + '</pre>' : '') + '</div>' : '<p class="muted">启动采集后轮询真实 job，未到终态不会显示“完成”。</p>') + '</article>';
+  return '<article class="panel"><div class="panel-heading"><h2>采集任务</h2><span class="tag tag-muted">异步执行</span></div><div class="sync-actions"><button class="button secondary" data-action="sync-people"' + (active ? ' disabled' : '') + '>同步人员</button><form id="attendance-sync-form" class="compact-form"><label class="editor-field"><span>开始日期</span><input id="sync-from" type="date" aria-label="考勤开始日期" required' + (active ? ' disabled' : '') + '></label><label class="editor-field"><span>结束日期</span><input id="sync-to" type="date" aria-label="考勤结束日期" required' + (active ? ' disabled' : '') + '></label><button class="button secondary" type="submit"' + (active ? ' disabled' : '') + '>同步记录</button></form></div>' + (job ? '<div class="job-status"><strong>' + attendanceStatusLabel(job.status) + '</strong><span>任务编号：' + showValue(job.job_id, '无') + '</span>' + (job.error_message ? '<span class="state-danger">' + showValue(job.error_message) + '</span>' : '') + (job.result ? '<span class="job-result">' + attendanceResultMetrics(job.result).map(item => item.label + ' ' + item.value).join(' · ') + '</span>' : '') + '</div>' : '<p class="muted">同步人员后，选择日期范围采集考勤记录。</p>') + '</article>';
 }
 function renderAttendanceStatus(data) {
-  const stats = data?.stats || {}; const modes = data?.collection_modes || {};
-  return '<div class="settings-grid"><article class="panel"><div class="panel-heading"><h2>当前采集状态</h2><span class="state-pill">' + showValue(data?.status, '未知') + '</span></div><dl class="detail-list"><div><dt>最近采集</dt><dd>' + showValue(data?.last_sync, '尚未采集') + '</dd></div><div><dt>待处理任务</dt><dd>' + showValue(data?.pending_count, '0') + '</dd></div><div><dt>定时调度</dt><dd>' + (data?.scheduler?.running ? '运行中' : '未启用') + '</dd></div></dl></article><article class="panel"><div class="panel-heading"><h2>本地缓存统计</h2></div><dl class="detail-list">' + Object.entries(stats).map(([key,value]) => '<div><dt>' + escapeHtml(key) + '</dt><dd>' + showValue(value, '0') + '</dd></div>').join('') + '</dl><p class="panel-copy">手动采集：' + (modes.manual ? '支持' : '不支持') + '；定时采集：' + (modes.scheduled ? '支持' : '不支持') + '；实时轮询：' + (modes.realtime_polling ? '启用' : '暂不启用') + '。</p></article></div>';
+  const stats = data?.stats || {};
+  return (data?.record_storage ? '<article class="panel"><div class="panel-heading"><h2>采集记录写入目标</h2><span class="tag tag-success">持久存储</span></div><p><code>'+escapeHtml(data.record_storage.target)+'</code></p><p class="muted">以任务日志中的“已入库”为准；NX直接读取目标表。连接与初始化在本机控制台“采集”中管理。</p></article>' : '') + '<div class="settings-grid"><article class="panel"><div class="panel-heading"><h2>当前采集状态</h2><span class="state-pill">' + attendanceStatusLabel(data?.status) + '</span></div><dl class="detail-list"><div><dt>最近采集</dt><dd>' + showValue(data?.last_sync, '尚未采集') + '</dd></div><div><dt>待处理任务</dt><dd>' + showValue(data?.pending_count, '0') + '</dd></div><div><dt>定时调度</dt><dd>' + (data?.scheduler?.running ? '运行中' : '未启用') + '</dd></div></dl></article><article class="panel"><div class="panel-heading"><h2>本地缓存统计</h2></div><dl class="detail-list">' + Object.entries({people:'人员', records:'考勤记录', jobs:'采集任务'}).map(([key,label]) => '<div><dt>' + label + '</dt><dd>' + showValue(stats[key], '0') + '</dd></div>').join('') + '</dl></article></div>';
 }
 function renderAttendance() {
   if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
   const data = state.data || {};
   if (state.context === 'status') return pageFrame('采集状态', '采集任务、调度状态和本地缓存统计', renderAttendanceStatus(data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  if (state.context === 'logs') return pageFrame('采集日志', '人员与考勤同步任务的真实异步状态和结果', renderLogTable(data, 'attendance'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  return renderApiDocs('attendance');
+  if (state.context === 'logs') return pageFrame('采集日志', '人员与考勤记录采集的状态与结果', renderLogTable(data, 'attendance'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
+  return pageFrame('采集任务', '钉钉人员与考勤记录采集', renderAttendanceSync() + renderAttendanceStatus(data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
 }
 function taskSource(task) {
   const sources = Array.isArray(task?.source_entities) ? task.source_entities : [];
@@ -307,10 +309,25 @@ function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
   return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>发布版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${escapeHtml(publicationLabel(task))}${task.has_unpublished_changes?'<small class="task-draft-marker">草稿待发布</small>':''}</td><td class="task-operation"><div class="task-operation-actions">${task.has_unpublished_changes?`<button type="button" class="table-action task-publish-action" data-task-action="publish" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}">发布</button>`:''}<button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" ${task.published_version==null?'disabled':''} data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
+async function connectionAction(button) {
+  const kind=button.dataset.connectionKind, id=button.dataset.connectionId, action=button.dataset.connectionAction;
+  const reload=reloadCurrentPage();button.disabled=true;
+  try {
+    const item=await api.integration.connection(kind,id);
+    if(action!=='delete'){openConnectionEditor(kind,item,reload,{readOnly:action==='view'});return;}
+    const usage=await api.integration.connectionUsage(kind,id);
+    if(!usage.can_delete){toast('不能删除仍被引用或有未闭合命令的连接。'+connectionUsageText(usage),'warning');return;}
+    if(!await confirmAction({title:'删除'+(kind==='source'?'来源':'目标')+'连接',message:'确认删除“'+(item.name||id)+'”？仅删除连接配置，不删除任务历史、来源数据库或金蝶数据；保留恢复快照。',confirmText:'确认删除连接',tone:'warning'}))return;
+    await api.integration.deleteConnection(kind,id,item.connection_revision);
+    toast('连接已删除，历史与恢复快照已保留。','success');await reload();
+  } catch(error){toast(error.message,'error');}
+  finally{button.disabled=false;}
+}
+
 function renderSourceList(data, connectionKind = 'source') {
   const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
   if (!items.length) return renderEmpty(connectionKind === 'source' ? '暂无来源连接' : '暂无目标连接', '暂无连接配置。');
-  return '<div class="table-wrap"><table class="data-table source-table"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / 数据库</th><th>凭据</th><th>操作</th></tr></thead><tbody>' + items.map((item) => { const kind = item.kind || item.type || item.system || (connectionKind === 'source' ? 'SQL Server' : '目标系统'); const address = connectionKind === 'source' ? [item.server || item.host, item.port, item.database].filter(value => value !== undefined && value !== null && value !== '').join(':').replace(/:(\d+):/, ':$1 / ') : (item.base_url || item.host || item.database); return '<tr><td><strong>' + showValue(item.name || item.id, '未命名连接') + '</strong><code>' + showValue(item.id, '无 ID') + '</code></td><td>' + showValue(kind, '未配置') + '</td><td>' + showValue(address, '未配置') + '</td><td>' + (item.password_saved ? '<span class="state-pill">已保存</span>' : '<span class="state-pill">未保存</span>') + '</td><td><button class="table-action" data-connection-kind="' + connectionKind + '" data-connection-id="' + escapeHtml(item.id || '') + '">查看连接</button></td></tr>'; }).join('') + '</tbody></table></div>';
+  return '<div class="table-wrap"><table class="data-table source-table"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / 数据库</th><th>凭据</th><th>操作</th></tr></thead><tbody>' + items.map((item) => { const kind = item.kind || item.type || item.system || (connectionKind === 'source' ? 'SQL Server' : '目标系统'); const address = connectionKind === 'source' ? [item.server || item.host, item.port, item.database].filter(value => value !== undefined && value !== null && value !== '').join(':').replace(/:(\d+):/, ':$1 / ') : (item.base_url || item.host || item.database); return '<tr><td><strong>' + showValue(item.name || item.id, '未命名连接') + '</strong><code>' + showValue(item.id, '无 ID') + '</code></td><td>' + showValue(kind, '未配置') + '</td><td>' + showValue(address, '未配置') + '</td><td>' + (item.password_saved ? '<span class="state-pill">已保存</span>' : '<span class="state-pill">未保存</span>') + '</td><td>' + ['view','edit','delete'].map(action => '<button type="button" class="table-action" data-connection-action="'+action+'" data-connection-kind="'+connectionKind+'" data-connection-id="'+escapeHtml(item.id || '')+'">'+({view:'查看',edit:'修改',delete:'删除'}[action])+'</button>').join('') + '</td></tr>'; }).join('') + '</tbody></table></div>';
 }
 function renderCatalog(data) {
   const types = Array.isArray(data?.types) ? data.types : [];
@@ -393,7 +410,7 @@ async function loadModule({background=false}={}) {
   state.error = null;
   if (gatewayView) { gatewayView.dispose(); gatewayView = null; }
   const gatewaySequence = ++gatewayMountSequence;
-  if (modules[module].requiresAuth && !state.session.authenticated) { state.loading = false; renderContent(); setStatus('需要登录', `请登录后读取 ${modules[module].title}`); return; }
+  if (!state.session.authenticated) { state.loading = false; renderContent(); setStatus('需要登录', `请登录后读取 ${modules[module].title}`); return; }
   if (!background) { state.loading = true; renderContent(); }
   try {
     let data = null;
@@ -413,7 +430,7 @@ async function loadModule({background=false}={}) {
       else data = await api.ocr.templates(true);
     }
     if (module === 'attendance') {
-      if (context === 'status') data = await api.attendance.collectionStatus();
+      if (context === 'status' || context === 'overview') data = await api.attendance.collectionStatus();
       else if (context === 'people') data = await api.attendance.people(state.attendanceQuery.people);
       else if (context === 'records') data = state.attendanceQuery.records ? await api.attendance.records(state.attendanceQuery.records) : {items: [], next_cursor: null};
       else if (context === 'logs') data = await api.attendance.logs();
@@ -455,29 +472,38 @@ function updateConnectionIndicator() {
   const ready = state.service?.ready === true;
   $('#connection-indicator').innerHTML = `<i class="status-dot ${ready ? 'status-dot-success' : 'status-dot-muted'}"></i><span>${ready ? '服务就绪' : '服务未检查'}</span>`;
 }
-function openLogin() {
-  const dialog = $('#login-dialog');
-  $('#login-password').value = '';
-  $('#login-error').hidden = true;
-  if (!dialog.open) dialog.showModal();
-  setTimeout(() => $('#login-password').focus(), 0);
+function openLogin(message = '') {
+  state.loadSequence++; gatewayMountSequence++;
+  gatewayView?.dispose(); gatewayView = null;
+  state.session = {authenticated: false}; state.data = null; state.error = null;
+  state.ocrResult = null; state.attendanceJob = null; state.executionQuery = null;
+  state.loading = false; pageDirty = false; pageSaving = false;
+  showAuthenticationGate(false, message);
 }
+window.addEventListener('jev:authentication-required', () => openLogin('登录已过期，请重新登录。'));
 async function submitLogin(event) {
   event.preventDefault();
-  const form = event.currentTarget;
+  if ($('#login-submit').disabled) return;
   const password = $('#login-password').value;
   const errorNode = $('#login-error');
-  if (!password) { errorNode.textContent = '请输入管理员密码。'; errorNode.hidden = false; toast(errorNode.textContent,'error'); return; }
-  $('#login-submit').disabled = true; $('#login-dialog').setAttribute('aria-busy','true'); $('#login-dialog [data-login-cancel]').disabled=true;
-  try { state.session = await login(password); $('#login-dialog').close(); renderSidebar();  await loadModule(); toast('管理会话已建立', 'success'); }
-  catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; toast(error.message,'error'); }
-  finally { $('#login-submit').disabled = false; $('#login-dialog').setAttribute('aria-busy','false'); $('#login-dialog [data-login-cancel]').disabled=false; }
+  if (!password) { errorNode.textContent = '请输入密码。'; errorNode.hidden = false; return; }
+  $('#login-submit').disabled = true; $('#login-form').setAttribute('aria-busy','true');
+  errorNode.hidden = true;
+  try {
+    state.session = await login($('#login-username').value.trim(), password);
+    if (!state.session.authenticated || state.session.role !== 'admin') { clearAuthentication(); state.session = {authenticated:false}; throw new Error('请使用工作台管理员账户登录。'); }
+    showAuthenticationGate(true); renderSidebar();
+    await refresh();
+    $('#content-area').setAttribute('tabindex', '-1'); $('#content-area').focus();
+  } catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; }
+  finally { $('#login-submit').disabled = false; $('#login-form').setAttribute('aria-busy','false'); }
 }
 async function pollAttendanceJob(jobId, routeKey) {
-  const stillHere=()=>routeHash(navigation.route)===routeKey;
+  const stillHere=()=>state.session.authenticated && routeHash(navigation.route)===routeKey;
   state.attendanceJob = {job_id: jobId, status: 'queued'}; if(stillHere())renderContent();
   for (let attempt = 0; attempt < 60; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!state.session.authenticated) return;
     try { state.attendanceJob = await api.attendance.job(jobId); if(stillHere())renderContent(); if (['completed', 'failed'].includes(state.attendanceJob.status)) { toast(state.attendanceJob.status === 'completed' ? '采集任务已完成' : '采集任务失败', state.attendanceJob.status === 'completed' ? 'success' : 'error'); if(stillHere())await loadModule(); return; } }
     catch (error) { state.attendanceJob = {job_id: jobId, status: 'failed', error_message: error.message}; if(stillHere())renderContent(); toast('采集状态查询失败：'+error.message,'error'); return; }
   }
@@ -587,7 +613,7 @@ async function queryExecutionRecord(recordId) {
 
 async function handleAction(action, source = null) {
   if (action === 'login') return openLogin();
-  if (action === 'logout') { try { await logout(); pageDirty=false; state.loadSequence++; state.loading=false; state.error=null; gatewayView?.dispose(); gatewayView=null; state.session = {authenticated:false}; state.data = null; renderSidebar();  renderContent(); toast('已退出管理面', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
+  if (action === 'logout') { try { await logout(); openLogin(); toast('已退出工作台', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
   if (action === 'refresh') { pageDirty=false; return refresh(); }
   if (action === 'dashboard-window') {state.dashboardHours=Number(source?.dataset.hours)===1?1:24; return loadModule();}
   if (action === 'clear-log-filter') return navigation.navigate({module:'integration',context:'logs'});
@@ -653,7 +679,7 @@ document.addEventListener('click', (event) => {
   const task = event.target.closest('[data-task-id]');
   if (task) { openTaskEditor(task.dataset.taskId, reloadCurrentPage()).catch((error) => toast(error.message, 'error')); return; }
   const connection = event.target.closest('[data-connection-id]');
-  if (connection) { const items = Array.isArray(state.data?.items) ? state.data.items : []; const item = items.find((entry) => String(entry.id) === String(connection.dataset.connectionId)); if (item) openConnectionEditor(connection.dataset.connectionKind, item, reloadCurrentPage()); return; }
+  if (connection) { void connectionAction(connection); return; }
 });
 window.addEventListener('beforeunload', (event) => {
   navigation.checkpoint();
@@ -664,6 +690,7 @@ document.addEventListener('keydown', event => {
 });
 
 setInterval(() => {
+  if (state.session.authenticated && document.visibilityState === 'visible') api.session().catch(() => {});
   if (state.module === 'home' && state.session.authenticated && !state.loading && document.visibilityState === 'visible') loadModule({background:true});
 }, 30000);
 
@@ -671,8 +698,10 @@ setInterval(() => {
   state.module=navigation.route.module; state.context=navigation.route.context;
   state.executionTask=navigation.route.module==='execution'?navigation.route.task||'':''; state.executionTaskVersion=navigation.route.version||null;
   state.integrationLogTask=navigation.route.module==='integration'?navigation.route.task||'':'';
-  renderSidebar(); renderContent();
-  try { state.session = await api.session(); } catch (error) { state.session = {authenticated: false}; }
+  try { state.session = await api.session(); }
+  catch (error) { openLogin(error.status === 401 ? '' : '无法验证登录状态，请检查服务后重试登录。'); return; }
+  if (!state.session.authenticated) { openLogin(); return; }
+  showAuthenticationGate(true);
   try { state.service = await api.status(); } catch (error) { state.service = {ready: false}; }
   renderSidebar();  renderContent(); updateConnectionIndicator();
   await loadModule();

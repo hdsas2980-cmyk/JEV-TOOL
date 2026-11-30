@@ -32,7 +32,7 @@ def client(app):
 
 @pytest.fixture
 def admin(client):
-    response = client.post("/v1/workspace/login", json={"password": PASSWORD})
+    response = client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD})
     assert response.status_code == 200
     client.headers["X-JEV-CSRF"] = response.json()["csrf_token"]
     return client

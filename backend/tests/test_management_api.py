@@ -22,15 +22,15 @@ def test_factory_has_no_side_effects(tmp_path):
     assert "jev_workspace.core.app.main" not in sys.modules
 
 
-def test_management_requires_admin_not_nx_key(client):
+def test_management_requires_login_and_key_exchange_is_retired(client):
     assert client.get("/v1/workspace/status").json()["ready"]
-    assert client.get("/v1/workspace/session").json() == {"authenticated": False}
-    assert client.get("/v1/integration/tasks", headers={"JEV-API-KEY": os.environ["JEV_API_KEY"]}).status_code == 401
-    assert client.post("/v1/auth/tokens").status_code == 401
-    token = client.post("/v1/auth/tokens", headers={"JEV-API-KEY": os.environ["JEV_API_KEY"]}).json()["access_token"]
-    assert client.get("/v1/integration/tasks", headers={"Authorization": "Bearer " + token}).status_code == 401
-    clock = client.get("/v1/auth/token-clock", params={"access_token": token})
-    assert clock.status_code == 200 and clock.json()["ttl_seconds"] == 600
+    assert client.get("/v1/workspace/session").json()=={"authenticated":False}
+    assert client.get("/v1/integration/tasks",headers={"JEV-API-KEY":"retired"}).status_code==401
+    assert client.post("/v1/auth/tokens").status_code==410
+    token=client.post("/v1/auth/login",json={"username":"admin","password":PASSWORD}).json()["access_token"]
+    assert client.get("/v1/integration/tasks",headers={"Authorization":"Bearer "+token}).status_code==200
+    clock=client.get("/v1/auth/token-clock",headers={"Authorization":"Bearer "+token})
+    assert clock.status_code==200 and clock.json()["ttl_seconds"]==1800
     assert token not in clock.text
 
 
@@ -45,12 +45,12 @@ def test_cookie_csrf_and_logout(admin):
 
 def test_login_cookie_flags_and_safe_validation(client):
     secret = "must-not-be-in-error"
-    bad = client.post("/v1/workspace/login", json={"password": {"secret": secret}})
+    bad = client.post("/v1/workspace/login", json={"username": "admin", "password": {"secret": secret}})
     assert bad.status_code == 422 and secret not in bad.text
-    assert client.post("/v1/workspace/login", json={"password": PASSWORD}, headers={"Origin": "http://evil.invalid"}).status_code == 403
-    r = client.post("/v1/workspace/login", json={"password": PASSWORD})
+    assert client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD}, headers={"Origin": "http://evil.invalid"}).status_code == 403
+    r = client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD})
     flags = r.headers["set-cookie"]
-    assert "HttpOnly" in flags and "SameSite=strict" in flags and "Max-Age=28800" in flags
+    assert "HttpOnly" in flags and "SameSite=strict" in flags and "Max-Age=1800" in flags
     assert admin_cookie(r) != r.json()["csrf_token"]
 
 
@@ -60,8 +60,8 @@ def admin_cookie(response):
 
 def test_login_rate_limit(client):
     for _ in range(5):
-        assert client.post("/v1/workspace/login", json={"password": "wrong"}).status_code == 401
-    assert client.post("/v1/workspace/login", json={"password": PASSWORD}).status_code == 429
+        assert client.post("/v1/workspace/login", json={"username": "admin", "password": "wrong"}).status_code == 401
+    assert client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD}).status_code == 429
 
 
 def test_task_roundtrip_and_version_conflicts(admin, config):
@@ -191,8 +191,8 @@ def test_connections_mask_and_retain_passwords(admin, app):
     assert admin.get("/v1/integration/sources/readonly").json()["password_saved"]
     changed_binding = {**source, "database": "another-db"}
     rejected = admin.put("/v1/integration/sources/readonly", json={"config": changed_binding, "password": ""})
-    assert rejected.status_code == 400
-    assert "请新建连接 ID" in rejected.json()["detail"]
+    assert rejected.status_code == 409
+    assert "缺少读取版本" in rejected.json()["detail"]
     assert "password_encrypted" not in admin.get("/v1/integration/sources").text
     target = {"id": "target", "name": "Test account", "system": "kingdee", "base_url": "http://127.0.0.1/K3Cloud", "account_id": "test-account", "username": "test-user"}
     secret = "never-return-this-target-password"
@@ -270,7 +270,7 @@ def test_reopen_persists_same_domain_config(tmp_path, config):
     settings = Settings(root=tmp_path)
     for i in range(2):
         with TestClient(create_app(settings)) as c:
-            c.headers["X-JEV-CSRF"] = c.post("/v1/workspace/login", json={"password": PASSWORD}).json()["csrf_token"]
+            c.headers["X-JEV-CSRF"] = c.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD}).json()["csrf_token"]
             if i == 0:
                 assert c.put("/v1/integration/tasks/api-roundtrip", json=config).status_code == 200
             else:
@@ -338,7 +338,7 @@ def test_settings_no_secret_export_and_restart_semantics(admin, app):
     result = admin.get("/v1/workspace/settings")
     assert result.status_code == 200
     payload = result.json()
-    assert os.environ["JEV_API_KEY"] not in result.text
+    assert "JEV_API_KEY" not in result.text
     assert "JEV_ADMIN_PASSWORD_HASH" not in result.text
     assert payload["storage"] == "core_database"
     before = app.state.settings.config_file.read_bytes()
@@ -347,7 +347,7 @@ def test_settings_no_secret_export_and_restart_semantics(admin, app):
     assert first.status_code == 200, first.text
     assert first.json()["restart_required"] is True
     assert "test-secret-only-local" not in first.text
-    assert app.state.access_tokens._ttl_seconds == 600
+    assert app.state.auth.lifetime == 1800
     assert app.state.settings.config_file.read_bytes() == before
     stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"], "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "900"}})
     assert stale.status_code == 409

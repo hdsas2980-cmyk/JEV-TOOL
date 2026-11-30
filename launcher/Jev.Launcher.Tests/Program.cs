@@ -157,4 +157,15 @@ await ExitCase("exit-unconfirmed-drift-must-not-pretend-stopped",async()=>{
  if(!rejected||exited)throw new Exception("unsafe exit");
 });
 Case("exit-cancel-clears-waiting-message",()=>{if(!mainCode.Contains("var exited=await ExitLifecycle.RunAsync")||!mainCode.Contains("if(!exited)Notify(\"已取消退出，服务状态未更改。\")"))throw new Exception("cancel leaves misleading exit notice");});
+foreach(var weak in new[]{"Ab1!abc","abcdefgh!1","ABCDEFGH!1","Abcdefgh!","Abcdefgh1","Abcdef1 ","Abcde1!\n"})Case("password-reject-"+weak.Length+"-"+passed,()=>{if(AccountPasswordPolicy.IsValid(weak))throw new Exception("weak accepted");});
+foreach(var strong in new[]{"Abcdef1!","Ab1! 中文 空格","Aa1!"+new string('a',252)})Case("password-accept-"+strong.Length,()=>{if(!AccountPasswordPolicy.IsValid(strong))throw new Exception("strong rejected");});
+Case("password-reject-overlength",()=>{if(AccountPasswordPolicy.IsValid("Aa1!"+new string('a',253)))throw new Exception();});
+foreach(var host in new[]{"127.0.0.1","127.0.0.2","::1","localhost"})Case("access-loopback-"+host,()=>{if(ExternalAccessPolicy.IsExternal(host))throw new Exception();});
+foreach(var host in new[]{"0.0.0.0","::","192.168.130.2"})Case("access-external-"+host,()=>{if(!ExternalAccessPolicy.IsExternal(host))throw new Exception();});
+Case("access-switch-single-config-owner",()=>{if(ExternalAccessPolicy.HostFor(true)!="0.0.0.0"||ExternalAccessPolicy.HostFor(false)!="127.0.0.1")throw new Exception();});
+Case("navigation-exactly-three-primary-pages",()=>{var doc=System.Xml.Linq.XDocument.Parse(xaml);System.Xml.Linq.XNamespace x="http://schemas.microsoft.com/winfx/2006/xaml";var nav=doc.Descendants().Single(n=>(string?)n.Attribute(x+"Name")=="SettingsNav");var labels=nav.Elements().Select(n=>(string?)n.Attribute("Content")).ToArray();if(!labels.SequenceEqual(new[]{"服务状态","系统设置","数据管理"}))throw new Exception(string.Join(",",labels));});
+Case("data-collection-is-secondary-tab",()=>{if(!xaml.Contains("DataSections")||!xaml.Contains("运行库与备份")||!xaml.Contains("采集存储")||!mainCode.Contains("DataSections.Visibility=_group==\"collection\""))throw new Exception();});
+Case("system-merges-account-and-deployment",()=>{if(!mainCode.Contains("_group==\"system\"&&itemGroup==\"security\"")||!mainCode.Contains("AppendNetworkControls();AppendAccountControls();"))throw new Exception();});
+var networkCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","MainWindow.Network.cs"));
+Case("lan-switch-confirms-production-without-firewall-mutation",()=>{if(!networkCode.Contains("MessageBoxButton.OKCancel")||!networkCode.Contains("production")||networkCode.Contains("netsh")||networkCode.Contains("New-NetFirewallRule"))throw new Exception();});
 Console.WriteLine($"TOTAL INCLUDING EXIT: {passed} passed");

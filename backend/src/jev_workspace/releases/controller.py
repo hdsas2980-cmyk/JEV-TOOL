@@ -1,10 +1,9 @@
 """One Python control contract shared by WPF and scripts; never a second service."""
 from __future__ import annotations
 
-import json
 import ipaddress
+import json
 import os
-import secrets
 import shutil
 import socket
 import subprocess
@@ -105,10 +104,9 @@ class ReleaseController:
             data.mkdir(parents=True)
             env = (f"# {'独立候选配置，不承接正式业务数据' if test_only else 'JEV受管正式安装配置'}\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
                    f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
-                   f"JEV_DEV_AUTO_LOGIN={'true' if test_only else 'false'}\n"
                    "JEV_OCR_WARMUP=false\nJEV_GATEWAY_ENABLED=true\nJEV_GATEWAY_ALLOW_WRITES=false\n"
                    "JEV_ATTENDANCE_SCHEDULER_ENABLED=false\nJEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false\n"
-                   f"JEV_ADMIN_PASSWORD={secrets.token_urlsafe(32)}\nJEV_API_KEY={secrets.token_urlsafe(32)}\n")
+                   "JEV_JWT_TTL_SECONDS=1800\n")
             (data / "jev.env").write_text(env, encoding="utf-8")
             if adopt_adjacent_databases and not test_only:
                 from ..cli import _upgrade_imported_unified_schema, import_database
@@ -163,15 +161,16 @@ class ReleaseController:
         if profile["test_only"]:
             required.update(JEV_GATEWAY_ALLOW_WRITES="false", JEV_OCR_WARMUP="false",
                             JEV_ATTENDANCE_SCHEDULER_ENABLED="false", JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP="false",
-                            JEV_DEPLOYMENT_PROFILE="development", JEV_DEV_AUTO_LOGIN="true")
+                            JEV_DEPLOYMENT_PROFILE="development")
         if any(values.get(k) != v for k, v in required.items()):
             raise ReleaseError("配置违反受管安装合同（端口/身份/调度/写入）；未自动修正。")
         forbidden = {"JEV_FRONTEND_DIR", "JEV_WORKSPACE_ROOT", "JEV_CONFIG_FILE", "JEV_RELEASE_ID",
                      "JEV_RELEASE_CONTENT_HASH", "JEV_KINGDEE_DB_FILE", "JEV_ATTENDANCE_DB_FILE"}
         if forbidden.intersection(values):
             raise ReleaseError("运行配置试图覆盖代码/前端/数据库身份，拒绝漂移。")
-        from ..settings_api import HOST_SPECS, SettingsUpdate, validate_configuration
         from fastapi import HTTPException
+
+        from ..settings_api import HOST_SPECS, SettingsUpdate, validate_configuration
         try:
             checked = {key: values[key] for key, spec in HOST_SPECS.items()
                        if key in values and spec["kind"] != "secret"}
@@ -180,8 +179,6 @@ class ReleaseController:
             raise ReleaseError("运行配置未通过登录与部署安全校验，未修改。") from exc
         if values.get("JEV_DEPLOYMENT_PROFILE", "production") not in {"production", "development"}:
             raise ReleaseError("部署模式无效。")
-        if values.get("JEV_DEV_AUTO_LOGIN", "false") not in {"true", "false"}:
-            raise ReleaseError("开发免登录配置无效。")
 
     def state(self, profile):
         from ..process_control import _read_state
@@ -245,7 +242,13 @@ class ReleaseController:
         import sqlite3
 
         from ..db_drivers import sqlite_connect
-        path = no_links(self.data(profile) / "gateway" / "gateway.sqlite3")
+        root = self.data(profile)
+        capabilities = set(manifest.get("capabilities", []))
+        if (root / ".auth" / "identity.json").exists() and "username_password_jwt_v1" not in capabilities:
+            raise ReleaseError("当前数据已升级JWT身份；目标版本不支持。请使用升级前完整程序和数据快照回滚。")
+        if (root / "JEV_SC.db").exists() and "dingtalk_collection_store_v1" not in capabilities:
+            raise ReleaseError("当前数据包含独立采集记录库；目标版本不支持，拒绝盲目回退。")
+        path = no_links(root / "gateway" / "gateway.sqlite3")
         if not path.exists():
             return
         required = set()
@@ -281,7 +284,7 @@ class ReleaseController:
             raise ReleaseError("目标版本不支持当前数据能力：" + ", ".join(missing) + "；配置未更改，禁止盲目回退。")
 
     def start(self, name, revision):
-        from ..process_control import _ready, _url
+        from ..process_control import _ready
         profile = self.profile(name)
         self.cas(profile, revision)
         self.validate_config(profile)

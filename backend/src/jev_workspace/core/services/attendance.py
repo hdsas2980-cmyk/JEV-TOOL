@@ -1,4 +1,4 @@
-"""Orchestration for controlled DingTalk collection and NX delivery."""
+"""Orchestration for controlled DingTalk collection into local cache."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from typing import Any, Protocol
 
 from jev_workspace.core.attendance.storage import AttendanceStore, utc_now
 from jev_workspace.core.integrations.dingtalk.basic import DingTalkBasicClient
-from jev_workspace.core.integrations.nx.attendance import NxAttendanceClient
 
 
 class AttendanceSource(Protocol):
@@ -32,12 +31,12 @@ class AttendanceService:
         store: AttendanceStore,
         *,
         source: AttendanceSource,
-        nx_sink: NxAttendanceClient | None = None,
         max_workers: int = 2,
+        record_sink=None,
     ) -> None:
         self.store = store
         self.source = source
-        self.nx_sink = nx_sink
+        self.record_sink = record_sink
         self._executor = ThreadPoolExecutor(max_workers=max(1, min(max_workers, 4)))
         self._jobs_lock = threading.Lock()
         self._scheduler_stop = threading.Event()
@@ -55,18 +54,20 @@ class AttendanceService:
         cls,
         *,
         source: AttendanceSource | None = None,
-        nx_sink: NxAttendanceClient | None = None,
     ) -> AttendanceService:
         return cls(
             AttendanceStore(":memory:"),
             source=source or DingTalkBasicClient(),
-            nx_sink=nx_sink,
         )
 
     @classmethod
     def from_environment(cls) -> AttendanceService:
+        from jev_workspace.collection_store import CollectionStore
         from jev_workspace.db_drivers import runtime_storage_config
-
+        root = Path(os.environ["JEV_CONFIG_FILE"]).parent
+        sink = CollectionStore(root)
+        if sink.engine == "sqlite" and not sink.path.exists():
+            sink.initialize()
         storage = runtime_storage_config()
         if storage["JEV_STORAGE_TARGET"] != "sqlite":
             store = AttendanceStore(
@@ -77,8 +78,8 @@ class AttendanceService:
             service = cls(
                 store,
                 source=DingTalkBasicClient.from_environment(),
-                nx_sink=NxAttendanceClient.from_environment(),
                 max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),
+                record_sink=sink,
             )
             service.start_scheduler_from_environment()
             return service
@@ -94,15 +95,15 @@ class AttendanceService:
         service = cls(
             AttendanceStore(store_path, job_path=os.getenv("JEV_ATTENDANCE_JOBS_DB_FILE") or None),
             source=DingTalkBasicClient.from_environment(),
-            nx_sink=NxAttendanceClient.from_environment(),
             max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),
+                record_sink=sink,
         )
         service.start_scheduler_from_environment()
         return service
 
     def close(self) -> None:
         self.stop_scheduler()
-        self._executor.shutdown(wait=False, cancel_futures=True)
+        self._executor.shutdown(wait=True, cancel_futures=True)
         self.store.close()
 
     def start_scheduler_from_environment(self) -> bool:
@@ -312,20 +313,17 @@ class AttendanceService:
             records: list[dict[str, Any]] = []
             for slice_from, slice_to in _date_slices(work_date_from, work_date_to, days=7):
                 records.extend(self.source.fetch_attendance(slice_from, slice_to, userids))
+            from jev_workspace.collection_management import namespace
+            stored = self.record_sink.write_records(records, namespace(os.environ)) if self.record_sink else 0
             cached, skipped = self.store.upsert_records(records)
             result: dict[str, Any] = {
                 "collected": len(records),
+                "stored": stored,
+                "storage_target": self.record_sink.target if self.record_sink else "test-memory",
                 "cached": cached,
                 "skipped": skipped,
-                "nx_delivery": "not_configured",
                 "completed_at": utc_now(),
             }
-            if self.nx_sink is not None and records:
-                response = self.nx_sink.import_records(batch_id=job_id, records=records)
-                keys = [self._record_key_for(record) for record in records]
-                self.store.mark_records_nx(keys, status="imported", response=response)
-                result["nx_delivery"] = "imported"
-                result["nx_response"] = response
             self.store.update_job(
                 job_id,
                 status="completed",
@@ -352,15 +350,6 @@ class AttendanceService:
             if not cursor:
                 return userids
 
-    @staticmethod
-    def _record_key_for(record: dict[str, Any]) -> str:
-        record_key = str(record.get("record_key") or "").strip()
-        if record_key:
-            return record_key
-        source_id = str(record.get("source_record_id") or "").strip()
-        if source_id:
-            return source_id
-        return ""
 
 
 def _date_slices(start: date, end: date, *, days: int) -> list[tuple[date, date]]:

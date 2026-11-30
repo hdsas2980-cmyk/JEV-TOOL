@@ -166,6 +166,12 @@ class AttendanceDmlPlan:
             (job_id,),
         )
 
+    def recent_jobs(self, limit: int) -> SqlStatement:
+        q = self.dialect.quote
+        sql = f"SELECT * FROM {q('attendance_sync_jobs')} ORDER BY {q('created_at')} DESC, {q('job_id')} DESC"
+        sql, params = self._limit(sql, [], limit)
+        return SqlStatement(sql, tuple(params))
+
     def latest_job(self, kind: str) -> SqlStatement:
         q = self.dialect.quote
         sql = (

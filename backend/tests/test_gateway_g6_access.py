@@ -65,7 +65,7 @@ def test_direct_peer_policy_denies_first_and_ignores_forwarded_headers(gateway_c
     try:
         response = allowed.get(
             "/g/acceptance/warehouses?active=1",
-            headers={"Forwarded": "for=198.51.100.2", "X-Forwarded-For": "198.51.100.2"},
+            headers={"Authorization":gateway.headers["Authorization"], "Forwarded": "for=198.51.100.2", "X-Forwarded-For": "198.51.100.2"},
         )
         assert response.status_code == 200
         assert denied.get("/g/acceptance/warehouses?active=1").status_code == 403
@@ -110,13 +110,14 @@ def test_application_rate_limit_returns_retry_after_and_counts_valid_failures(ga
     app = gateway.post(
         "/v1/gateway/config/apps",
         json={
-            "name": "受限调用方",
+            "password": "GatewayPasswordForTest1!", "name": "受限调用方",
             "groups": ["default"],
             "rate_limit_per_minute": 60,
             "rate_limit_burst": 2,
         },
     ).json()
-    headers = {"Authorization": "Bearer " + app["credential"]}
+    token=gateway.post("/v1/auth/login",json={"username":app["username"],"password":"GatewayPasswordForTest1!"}).json()["access_token"]
+    headers = {"Authorization": "Bearer " + token}
     assert gateway.get("/g/acceptance/warehouses?active=1", headers=headers).status_code == 200
     assert gateway.get("/g/acceptance/warehouses", headers=headers).status_code == 422
     limited = gateway.get("/g/acceptance/warehouses?active=1", headers=headers)
@@ -230,12 +231,12 @@ def test_gateway_export_excludes_access_policy_and_app_credentials(gateway_clien
         "enabled": True, "deny_cidrs": ["203.0.113.0/24"], "version": 0
     })
     app = gateway.post("/v1/gateway/config/apps", json={
-        "name": "export-secret", "groups": ["default"],
+        "password": "GatewayPasswordForTest1!", "name": "export-secret", "groups": ["default"],
         "rate_limit_per_minute": 60, "rate_limit_burst": 10
     }).json()
     exported = gateway.get("/v1/gateway/export").json()
     serialized = json.dumps(exported, ensure_ascii=False)
     assert set(exported) == {"format", "endpoints", "note"}
     assert "访问策略由JEV完整数据库备份覆盖" in exported["note"]
-    assert app["credential"] not in serialized
+    assert "password_hash" not in serialized and "GatewayPasswordForTest1!" not in serialized
     assert "203.0.113.0/24" not in serialized
