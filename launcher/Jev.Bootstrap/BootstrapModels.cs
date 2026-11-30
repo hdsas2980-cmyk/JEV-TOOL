@@ -3,21 +3,24 @@ using System.Text.RegularExpressions;
 
 namespace Jev.Bootstrap;
 
-public sealed record BootstrapOptions(bool Startup, string? ConfigFile, string? UpdateServer=null, bool UpdateServerExplicit=false)
+public sealed record BootstrapOptions(bool Startup, string? ConfigFile, string? UpdateServer=null, bool UpdateServerExplicit=false, bool UpdateRequested=false, int? WaitForPid=null)
 {
  public static BootstrapOptions Parse(string[] args)
  {
-  var startup=false;string? config=null;string? updateServer=null;var updateServerExplicit=false;
+  var startup=false;var update=false;int? waitForPid=null;string? config=null;string? updateServer=null;var updateServerExplicit=false;
   for(var i=0;i<args.Length;i++)
   {
    if(args[i]=="--startup")startup=true;
+   else if(args[i]=="--update")update=true;
+   else if(args[i]=="--wait-for-pid"&&i+1<args.Length&&int.TryParse(args[++i],out var pid)&&pid>0)waitForPid=pid;
    else if(args[i]=="--config"&&i+1<args.Length&&config==null)config=Path.GetFullPath(args[++i]);
    else if(args[i]=="--update-server"&&i+1<args.Length&&!updateServerExplicit){updateServerExplicit=true;var value=args[++i];updateServer=value.Equals("default",StringComparison.OrdinalIgnoreCase)?null:UpdateSource.Normalize(value).AbsoluteUri;}
-   else throw new InvalidOperationException("仅支持 --startup、--config <配置文件> 与 --update-server <地址|default>。");
+   else throw new InvalidOperationException("支持 --startup、--update、--config <配置文件> 与 --update-server <地址|default>。");
   }
-  return new BootstrapOptions(startup,config,updateServer,updateServerExplicit);
+  if(waitForPid!=null&&!update)throw new InvalidOperationException("等待退出仅用于更新操作。");
+  return new BootstrapOptions(startup,config,updateServer,updateServerExplicit,update,waitForPid);
  }
- public string[] ForwardArguments(){var values=new List<string>();if(Startup)values.Add("--startup");if(ConfigFile!=null){values.Add("--config");values.Add(ConfigFile);}if(UpdateServerExplicit){values.Add("--update-server");values.Add(UpdateServer??"default");}return values.ToArray();}
+ public string[] ForwardArguments(){var values=new List<string>();if(Startup)values.Add("--startup");if(UpdateRequested)values.Add("--update");if(WaitForPid!=null){values.Add("--wait-for-pid");values.Add(WaitForPid.Value.ToString());}if(ConfigFile!=null){values.Add("--config");values.Add(ConfigFile);}if(UpdateServerExplicit){values.Add("--update-server");values.Add(UpdateServer??"default");}return values.ToArray();}
 }
 
 public static class UpdateSource
@@ -48,7 +51,7 @@ public sealed record OnlineAsset(string Name,Uri Url,long Bytes,string Sha256,st
  }
 }
 
-public sealed record OnlineManifest(string Version,string ReleaseId,string Profile,int Port,string MinimumBootstrapVersion,OnlineAsset FullPackage,IReadOnlyList<OnlineAsset> Components)
+public sealed record OnlineManifest(string Version,string ReleaseId,string Profile,int Port,string MinimumBootstrapVersion,OnlineAsset FullPackage,IReadOnlyList<OnlineAsset> Components,int LayoutVersion=1)
 {
  public static OnlineManifest Parse(string json,Uri? updateServer=null)
  {
@@ -68,23 +71,26 @@ public sealed record OnlineManifest(string Version,string ReleaseId,string Profi
    components.Add(OnlineAsset.Parse(row,component,updateServer));
   }
   if(components.Count>16)throw new InvalidOperationException("组件数量超出限制。");
-  return new OnlineManifest(version,release,profile,port,minimum,full,components);
+  return new OnlineManifest(version,release,profile,port,minimum,full,components,root.TryGetProperty("installation_layout",out var layout)?layout.GetInt32():1);
  }
 }
 
-public sealed record BootstrapState(string CurrentReleaseId,string? PreviousReleaseId,string Profile,string ConfigFile,string? UpdateServer=null)
+public sealed record BootstrapState(string CurrentReleaseId,string? PreviousReleaseId,string Profile,string ConfigFile,string? UpdateServer=null,int LayoutVersion=1)
 {
  public static BootstrapState? Load(string path)
  {
   if(!File.Exists(path))return null;
   using var doc=JsonDocument.Parse(File.ReadAllText(path));var root=doc.RootElement;
   if(root.GetProperty("format").GetString()!="jev-bootstrap-state-v1")throw new InvalidOperationException("本机安装状态格式无效。");
-  return new BootstrapState(root.GetProperty("current_release_id").GetString()!,root.TryGetProperty("previous_release_id",out var p)&&p.ValueKind!=JsonValueKind.Null?p.GetString():null,root.GetProperty("profile").GetString()!,Path.GetFullPath(root.GetProperty("config_file").GetString()!),root.TryGetProperty("update_server",out var u)&&u.ValueKind==JsonValueKind.String?UpdateSource.Normalize(u.GetString()!).AbsoluteUri:null);
+  var state=new BootstrapState(root.GetProperty("current_release_id").GetString()!,root.TryGetProperty("previous_release_id",out var p)&&p.ValueKind!=JsonValueKind.Null?p.GetString():null,root.GetProperty("profile").GetString()!,Path.GetFullPath(root.GetProperty("config_file").GetString()!),root.TryGetProperty("update_server",out var u)&&u.ValueKind==JsonValueKind.String?UpdateSource.Normalize(u.GetString()!).AbsoluteUri:null,root.TryGetProperty("layout_version",out var l)?l.GetInt32():1);
+  foreach(var id in new[]{state.CurrentReleaseId,state.PreviousReleaseId,state.Profile})if(id!=null&&(!Regex.IsMatch(id,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||id.Contains("..")))throw new InvalidOperationException("安装状态身份无效。");
+  if(state.LayoutVersion is not (1 or 2))throw new InvalidOperationException("安装布局版本不受支持。");
+  return state;
  }
  public void Save(string path)
  {
   Directory.CreateDirectory(Path.GetDirectoryName(path)!);var temp=path+".tmp";
-  File.WriteAllText(temp,$$"""{"format":"jev-bootstrap-state-v1","current_release_id":{{Json(CurrentReleaseId)}},"previous_release_id":{{(PreviousReleaseId==null?"null":Json(PreviousReleaseId))}},"profile":{{Json(Profile)}},"config_file":{{Json(ConfigFile)}},"update_server":{{(UpdateServer==null?"null":Json(UpdateSource.Normalize(UpdateServer).AbsoluteUri))}}}""");
+  File.WriteAllText(temp,$$"""{"format":"jev-bootstrap-state-v1","layout_version":{{LayoutVersion}},"current_release_id":{{Json(CurrentReleaseId)}},"previous_release_id":{{(PreviousReleaseId==null?"null":Json(PreviousReleaseId))}},"profile":{{Json(Profile)}},"config_file":{{Json(ConfigFile)}},"update_server":{{(UpdateServer==null?"null":Json(UpdateSource.Normalize(UpdateServer).AbsoluteUri))}}}""");
   File.Move(temp,path,true);
  }
  internal static string Json(string value)=>'"'+JsonEncodedText.Encode(value).ToString()+'"';

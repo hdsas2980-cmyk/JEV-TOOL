@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 namespace Jev.Launcher;
-public sealed record ServiceSnapshot(string Status,int Revision,bool HasProcess=false);
+public sealed record ServiceSnapshot(string Status,int Revision,bool HasProcess=false,bool StoppedConfirmed=false);
 public static class ServiceLifecycle
 {
  public static async Task RunAsync(string action,Func<Task<ServiceSnapshot>> read,Func<string,int,Task> send){

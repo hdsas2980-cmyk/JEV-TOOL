@@ -14,7 +14,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Jev.Launcher</AssemblyName>
     <RootNamespace>Jev.Bootstrap</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <ApplicationIcon>..\Jev.Launcher\Assets\jev.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

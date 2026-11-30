@@ -67,14 +67,15 @@ public partial class MainWindow : Window
  private void SetUnknown(){_state=null;_status="unknown";UpdateState();}
  private async Task<ServiceSnapshot> ReadState(){
   var result=await _client.StatusAsync();
-  if(_client.Settings.PackageRoot!=null){var p=result.GetProperty("profile");_instance=Instance with {Host=p.GetProperty("host").GetString()!,Port=p.GetProperty("port").GetInt32(),ReleaseId=p.GetProperty("release_id").GetString()!,ContentHash=p.GetProperty("content_hash").GetString()!,TestOnly=p.GetProperty("test_only").GetBoolean()};}
+  {var p=result.GetProperty("profile");_instance=Instance with {Host=p.GetProperty("host").GetString()!,Port=p.GetProperty("port").GetInt32(),ReleaseId=p.GetProperty("release_id").GetString()!,ContentHash=p.GetProperty("content_hash").GetString()!,TestOnly=p.GetProperty("test_only").GetBoolean()};}
   _state=result;_status=Text(result,"status","unknown");
-  if(HasProcess)_runtimeJob.Attach(result.GetProperty("pid").GetInt32());else if(_status=="stopped")_runtimeJob.ObserveStopped();
+  var stoppedConfirmed=Text(result,"status")=="stopped"||(result.TryGetProperty("stopped_confirmed",out var stopped)&&stopped.GetBoolean());
+  if(HasProcess)_runtimeJob.Attach(result.GetProperty("pid").GetInt32());else if(stoppedConfirmed)_runtimeJob.ObserveStopped();
   if(_status=="stopped"&&IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x=>x.Port==Instance.Port))_status="port-conflict";
   _checked=DateTime.Now;UpdateState();
   if(_status=="port-conflict")Notify("配置端口已被其他监听占用。未换端口、未结束占用进程；请通过维护流程解决冲突。",true);
   else if(_status is "drifted" or "unmanaged")Notify(Text(result,"message"),true);
-  return new ServiceSnapshot(_status,result.GetProperty("profile").GetProperty("revision").GetInt32(),HasProcess);
+  return new ServiceSnapshot(_status,result.GetProperty("profile").GetProperty("revision").GetInt32(),HasProcess,stoppedConfirmed);
  }
  private async Task RefreshAsync(bool manual){
   if(_busy||!await _gate.WaitAsync(0))return;
@@ -109,7 +110,7 @@ public partial class MainWindow : Window
   await RefreshAsync(false);if(_busy||_status!="running"){RestoreWindow();Notify("服务尚未确认就绪，请先检查状态。",true);return;}
   try{Process.Start(new ProcessStartInfo(AccessUrl()+"/"){UseShellExecute=true});}catch(Exception){Notify("无法打开浏览器，请手动使用上方地址。",true);}
  }
- private string AccessUrl(){var host=Instance.Host is "0.0.0.0" or "::"?"127.0.0.1":Instance.Host;return $"http://{(host.Contains(':')?"["+host+"]":host)}:{Instance.Port}";}
+ private string AccessUrl(){var host=Instance.Host=="0.0.0.0"?"127.0.0.1":Instance.Host=="::"?"::1":Instance.Host;return $"http://{(host.Contains(':')?"["+host+"]":host)}:{Instance.Port}";}
  private sealed class SecretEditorState
  {
   public SecretEditorState(string key,PasswordBox password,TextBox visible,Button toggle,Grid container){Key=key;Password=password;Visible=visible;Toggle=toggle;Container=container;}
@@ -203,14 +204,30 @@ public partial class MainWindow : Window
  private void WindowStateChanged(object? sender,EventArgs e){if(WindowState==WindowState.Minimized)HideToTray(true);}
  private void WindowClosing(object? sender,CancelEventArgs e){if(!_exit){e.Cancel=true;HideToTray(true);}}
  private async void ExitClick(object sender,RoutedEventArgs e)=>await ExitAsync();
- private async Task ExitAsync(){
+ private async void UpdateClick(object sender,RoutedEventArgs e){
+  if(_client.Settings.UserLauncher==null){Notify("当前为完整便携包，请使用已下载的新完整包更新；保留原数据目录。",true);return;}
+  await ExitAsync(update:true);
+ }
+ private async Task ExitAsync(bool update=false){
   if(_busy||_dataBusy||_settingsBusy){RestoreWindow();Notify("控制操作尚未结束，请等待后退出。",true);return;}
-  RestoreWindow();if(!ConfirmNavigationLoss(data:true,settings:true,discard:false))return;await RefreshAsync(true);
-  var prompt=_status=="stopped"?"退出 JEV？":"退出 JEV 将先正常停止当前服务。正在进行的访问可能中断；服务未确认停止时主程序不会假装退出。";
-  if(MessageBox.Show(this,prompt,"退出 JEV",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
-  if(_status!="stopped"&&(!await RunAction("stop")||_status!="stopped"))return;
-  if(!await _gate.WaitAsync(0)){Notify("状态核对尚未结束，请稍后退出。",true);return;}
-  _exit=true;_timer.Stop();_tray.Visible=false;_tray.Dispose();System.Windows.Application.Current.Shutdown();
+  _busy=true;_timer.Stop();UpdateButtons();SettingsNav.IsEnabled=false;SettingsPanel.IsEnabled=false;DataPanel.IsEnabled=false;
+  try{
+   RestoreWindow();if(!ConfirmNavigationLoss(data:true,settings:true,discard:false))return;
+   Notify("正在核对服务，完成后退出…");
+   await ExitLifecycle.RunAsync(_gate,ReadState,state=>{
+    var prompt=update?"停止服务并检查更新？确认后退出当前控制台；只有你执行此操作才会访问更新服务器。":state.Status=="stopped"?"退出 JEV？":"退出 JEV 将先正常停止当前服务。正在进行的访问可能中断；服务未确认停止时主程序不会假装退出。";
+    return MessageBox.Show(this,prompt,"退出 JEV",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;
+   },async(action,revision)=>{Notify("正在停止服务，请稍候…");await _client.ControlAsync(action,revision);},()=>{
+    if(update){
+     var info=new ProcessStartInfo(_client.Settings.UserLauncher!){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=_client.Settings.InstallDirectory()};
+     info.ArgumentList.Add("--update");info.ArgumentList.Add("--wait-for-pid");info.ArgumentList.Add(Environment.ProcessId.ToString());
+     if(_startupConfig!=null){info.ArgumentList.Add("--config");info.ArgumentList.Add(_startupConfig);}
+     _ = Process.Start(info)??throw new InvalidOperationException("无法启动更新程序，未退出。");
+    }
+    _exit=true;_tray.Visible=false;_tray.Dispose();System.Windows.Application.Current.Shutdown();
+   });
+  }catch(Exception ex){Notify("未退出："+ex.Message,true);Record("退出未完成；保留控制台与服务状态。");}
+  finally{if(!_exit){_busy=false;SettingsNav.IsEnabled=true;SettingsPanel.IsEnabled=true;DataPanel.IsEnabled=true;_timer.Start();UpdateButtons();}}
  }
  private async void AcceptConfigurationClick(object sender,RoutedEventArgs e){
   if(_busy||_settingsBusy||_dataBusy)return;

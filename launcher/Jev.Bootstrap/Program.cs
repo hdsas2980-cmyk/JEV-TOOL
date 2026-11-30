@@ -13,8 +13,17 @@ public static class Program
   {
    var options=BootstrapOptions.Parse(args);var current=Environment.ProcessPath??throw new InvalidOperationException("无法确定JEV引导程序路径。");var layout=InstallLayout.ForExecutable(current).WithConfig(options.ConfigFile);
    if(!layout.IsStableExecutable(current)){InstallStableEntry(current,layout.BootstrapExecutable,args);return 0;}
+   if(options.WaitForPid is int parentPid){
+    try{
+     using var parent=Process.GetProcessById(parentPid);
+     var installed=BootstrapState.Load(layout.StateFile)??throw new InvalidOperationException("缺少安装身份，未等待其他进程。");
+     if(!string.Equals(parent.MainModule?.FileName,layout.Gui(installed.CurrentReleaseId),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("更新请求不属于当前JEV主程序。");
+     using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(120));await parent.WaitForExitAsync(deadline.Token);
+    }catch(ArgumentException){ /* The requesting GUI already exited. */ }
+   }
+   using var installationLock=new FileStream(Path.Combine(layout.Root,".bootstrap.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
    var saved=BootstrapState.Load(layout.StateFile);var effectiveServer=options.UpdateServerExplicit?options.UpdateServer:saved?.UpdateServer;options=options with {UpdateServer=effectiveServer};var server=effectiveServer==null?null:UpdateSource.Normalize(effectiveServer);var manifest=server==null?StableManifest:UpdateSource.Manifest(server);
-    using var progress=new BootstrapProgress();using var http=BootstrapHttp.CreateClient();await new BootstrapApplication(layout,http,progress,manifest,updateServer:server,confirmConfiguration:text=>MessageBoxW(IntPtr.Zero,text,"JEV · 核对配置",0x134)==6).RunAsync(options);return 0;
+    using IProgressSink progress=saved!=null&&!options.UpdateRequested?new SilentProgress():new BootstrapProgress();using var http=BootstrapHttp.CreateClient();await new BootstrapApplication(layout,http,progress,manifest,updateServer:server,confirmConfiguration:text=>MessageBoxW(IntPtr.Zero,text,"JEV · 核对配置",0x134)==6).RunAsync(options);return 0;
   }
   catch(Exception error){MessageBoxW(IntPtr.Zero,error.Message,"JEV 启动失败",0x10);return 1;}
  }

@@ -49,11 +49,11 @@ JEV\
 
 ### 在线引导与增量更新
 
-公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行以该 EXE 所在目录作为安装根目录，在同目录生成规范入口、版本仓、下载缓存和稳定数据目录，创建受管正式 profile、双库和随机管理员/API 密钥，通过 HTTP 健康检查后再打开 GUI。
+公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行以该 EXE 所在目录作为安装根目录，在同目录生成规范入口、app程序目录、data数据目录和.installation安装元数据，创建受管正式 profile、双库和随机管理员/API 密钥，通过 HTTP 健康检查后再打开 GUI。
 
-完整离线包固定命名为 `release-20261128-143214-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；后续版本按组件 SHA-256 复用本地缓存。程序版本进入不可变 Release Store，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
+完整离线包固定命名为 `release-20261128-143214-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；下载组件逐项核对SHA-256，成功后清理下载暂存。开发端保留不可变Release Store，用户安装只保留当前及上一程序，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
 
-默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
+已安装普通启动不访问网络；更新须在GUI点击“检查并更新”或使用 `--update`。默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
 
 发布包不携带现场业务数据库或连接凭据。首次受管安装若在 `Jev.Launcher.exe` 同目录发现既有 `sqlite.db`、`cache.db`，会通过 SQLite 只读备份导入稳定数据目录，来源文件不删除、不覆盖；以后升级持续复用该数据目录。换电脑或更换 Windows 账号后，DPAPI 凭据需要在“集成服务 → 来源链接 / 目标链接”中使用新增按钮重新录入。
 

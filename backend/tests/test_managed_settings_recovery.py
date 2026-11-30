@@ -32,8 +32,8 @@ def save(root, values, desktop=True):
 @pytest.mark.parametrize("values", [
     {"JEV_DEPLOYMENT_PROFILE": "development", "JEV_DEV_AUTO_LOGIN": "true"},
     {"JEV_API_KEY": "k" * 40}, {"JEV_ADMIN_PASSWORD": "local-new-password"},
-    {"JEV_GATEWAY_ALLOW_WRITES": "true"}, {"JEV_OCR_WARMUP": "true"},
-    {"JEV_ATTENDANCE_SCHEDULER_ENABLED": "true"}, {"JEV_BACKUP_ENABLED": "true"},
+    {"JEV_COOKIE_SECURE": "true"}, {"JEV_TOKEN_TTL_SECONDS": "900"},
+    {"JEV_ADMIN_SESSION_SECONDS": "3600"}, {"JEV_BACKUP_ENABLED": "true"},
 ])
 def test_authorized_save_updates_hash_and_keeps_identity(managed, values):
     controller, root = managed
@@ -49,23 +49,39 @@ def test_authorized_save_updates_hash_and_keeps_identity(managed, values):
     assert controller.status("production")["status"] == "stopped"
 
 
-def test_web_and_desktop_share_managed_save(managed):
+def test_web_cannot_write_host_env_and_desktop_can(managed):
     controller, root = managed
-    save(root, {"JEV_TOKEN_TTL_SECONDS": "900"}, desktop=False)
+    with pytest.raises(HTTPException):
+        save(root, {"JEV_TOKEN_TTL_SECONDS": "900"}, desktop=False)
     assert controller.profile("production")["config_hash"] == digest(root / "jev.env")
     view = dispatch(root, "settings")
     dispatch(root, "save-settings", {"expected_revision": view["revision"], "values": {"JEV_COOKIE_SECURE": "false"}})
     assert controller.status("production")["status"] == "stopped"
 
 
-def test_port_edit_rejected_and_both_files_unchanged(managed):
+def test_stopped_port_edit_updates_env_and_identity(managed):
     controller, root = managed
-    before, profile = (root / "jev.env").read_bytes(), controller.profile("production")
-    with pytest.raises(HTTPException):
-        save(root, {"JEV_PORT": "18766"})
+    before = controller.profile("production")
+    save(root, {"JEV_PORT": "18889"})
+    after = controller.profile("production")
+    assert after["port"] == 18889
+    assert after["revision"] == before["revision"] + 1
+    assert after["config_hash"] == digest(root / "jev.env")
+    assert controller.status("production")["status"] == "stopped"
+
+
+def test_running_port_edit_restores_env_and_identity(managed, monkeypatch):
+    from jev_workspace.releases.store import ReleaseError
+    controller, root = managed
+    before = (root / "jev.env").read_bytes()
+    profile = controller.profile("production")
+    def occupied(*args):
+        raise ReleaseError("请先停止服务")
+    monkeypatch.setattr(type(controller), "require_stopped", occupied)
+    with pytest.raises(HTTPException, match="409"):
+        save(root, {"JEV_PORT": "18889"})
     assert (root / "jev.env").read_bytes() == before
     assert controller.profile("production") == profile
-    assert all(item["read_only"] for item in configuration_view(root / "jev.env")["items"] if item["key"] in {"JEV_HOST", "JEV_PORT"})
 
 
 def test_failed_profile_commit_rolls_back_env(managed, monkeypatch):
@@ -111,7 +127,7 @@ def test_test_only_policy_is_not_relaxed(tmp_path):
     profile = controller.create_profile("qa", "r1", 18765, test_only=True)
     root = controller.data(profile)
     before = (root / "jev.env").read_bytes()
-    with pytest.raises(HTTPException, match="安装合同"):
+    with pytest.raises(HTTPException):
         save(root, {"JEV_GATEWAY_ALLOW_WRITES": "true"})
     assert (root / "jev.env").read_bytes() == before
 

@@ -23,7 +23,9 @@ This file is the mandatory working agreement for future automated or human maint
 - Prefer dense, content-first layouts consistent with the existing JEV shell. Avoid demo copy, AI-flavored explanatory text, oversized whitespace, and redundant descriptions.
 - Every drill-in page or record detail must have a visible and tested return path. Scan sibling pages whenever one navigation defect is found.
 - Passwords and API keys use a label above an input and an explicit show/hide control inside or beside the input.
-- Web and Launcher settings must use the same `jev.env` schema and persistence rules. Never create a second hidden configuration model.
+- Launcher owns host-level configuration (host, port, deployment/login, admin password, API key, storage connection and backup policy) in `jev.env`. Web owns module configuration (attendance, collection, OCR, gateway, integration tasks) in the unified core database. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
+- Installed startup is local-first and must not wait for the network. First installation downloads components; subsequent updates require an explicit action.
+- End-user installs retain one current program and at most one rollback program, with independent persistent data. The developer release/object store is not the user installation layout. Migrate existing installs only after backup, identity verification and successful health checks.
 - Task editing and task publication are separate actions. Repeated saves must not create published versions.
 - Manual-review/idempotency locks must be visible, explainable, and operable through an authorized reset or explicit ignore policy; operators must not need a code edit to recover.
 

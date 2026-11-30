@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace Jev.Bootstrap;
 
+public sealed class SilentProgress:IProgressSink{public void Report(string text,int percent){} public void Dispose(){}}
+
 public interface IProgressSink:IDisposable{void Report(string text,int percent);}
 
 public sealed class BootstrapProgress:IProgressSink

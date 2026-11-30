@@ -10,30 +10,37 @@ from jev_workspace.desktop_control import dispatch
 from jev_workspace.config import Settings
 
 
-def test_same_schema_values_and_file_for_web_and_gui(tmp_path,monkeypatch):
+def test_web_and_gui_have_disjoint_owners(tmp_path):
+    from jev_workspace.core.kingdee.storage import KingdeeStore
+    from jev_workspace.module_settings import migrate_modules, module_view
+    from jev_workspace.settings_api import HOST_SPECS, MODULE_SPECS
     env=tmp_path/'jev.env';env.write_text('JEV_PORT=8890\nJEV_API_KEY=test-secret-not-exported\nJEV_GATEWAY_ENABLED=true\n',encoding='utf-8')
-    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=Settings(root=tmp_path,port=8891),access_tokens=SimpleNamespace(_ttl_seconds=600))))
-    web=settings_view(request);gui=dispatch(tmp_path,'settings')
-    assert web['revision']==gui['revision'] and web['config_file']==gui['config_file']==str(env)
-    assert web['groups']==gui['groups'][:len(GROUPS)]==GROUPS and len(web['items'])==16
-    assert len(gui['items'])>16  # Local-only login/deployment/storage administration
-    for a,b in zip(web['items'],gui['items']):
-        assert {k:v for k,v in a.items() if k!='effective_value'}=={k:v for k,v in b.items() if k!='effective_value'}
-    assert 'test-secret-not-exported' not in json.dumps(web) + json.dumps(gui)
-    port=next(x for x in web['items'] if x['key']=='JEV_PORT')
-    assert port['value']=='8890' and port['effective_value']=='8891'
+    store=KingdeeStore(tmp_path/'sqlite.db')
+    try:
+        migrate_modules(store, env)
+        web=module_view(store);gui=dispatch(tmp_path,'settings')
+        assert {x['key'] for x in web['items']} == set(MODULE_SPECS)
+        assert {x['key'] for x in gui['items']} == set(HOST_SPECS)
+        assert not (set(MODULE_SPECS) & set(HOST_SPECS))
+        assert 'test-secret-not-exported' not in json.dumps(web) + json.dumps(gui)
+        assert next(x for x in gui['items'] if x['key']=='JEV_PORT')['value']=='8890'
+        assert next(x for x in web['items'] if x['key']=='JEV_GATEWAY_ENABLED')['value']=='true'
+    finally:
+        store.close()
 
 
-def test_gui_save_web_read_and_stale_web_save_rejected(tmp_path):
+def test_gui_host_edit_keeps_legacy_module_values_but_cannot_edit_them(tmp_path):
     env=tmp_path/'jev.env';env.write_text('# preserved\nJEV_PORT=8890\nPRIVATE_EXTRA=keep\nJEV_DINGTALK_APP_SECRET=original\n',encoding='utf-8')
     first=dispatch(tmp_path,'settings')
-    saved=dispatch(tmp_path,'save-settings',{'expected_revision':first['revision'],'values':{'JEV_PORT':'8891','JEV_DINGTALK_APP_SECRET':''}})
+    saved=dispatch(tmp_path,'save-settings',{'expected_revision':first['revision'],'values':{'JEV_PORT':'8891'}})
     assert read_config(env)[1]['JEV_PORT']=='8891' and 'PRIVATE_EXTRA=keep' in env.read_text()
     assert read_config(env)[1]['JEV_DINGTALK_APP_SECRET']=='original'
-    with pytest.raises(HTTPException) as error:save_configuration(env,SettingsUpdate(expected_revision=first['revision'],values={'JEV_PORT':'8892'}))
+    with pytest.raises(HTTPException) as error:
+        save_configuration(env,SettingsUpdate(expected_revision=first['revision'],values={'JEV_PORT':'8892'}),desktop=True)
     assert error.value.status_code==409
-    save_configuration(env,SettingsUpdate(expected_revision=saved['revision'],values={'JEV_GATEWAY_ENABLED':'true'}))
-    assert next(x for x in dispatch(tmp_path,'settings')['items'] if x['key']=='JEV_GATEWAY_ENABLED')['value']=='true'
+    with pytest.raises(HTTPException) as error:
+        dispatch(tmp_path,'save-settings',{'expected_revision':saved['revision'],'values':{'JEV_GATEWAY_ENABLED':'true'}})
+    assert error.value.status_code==422
 
 
 def test_gui_tests_current_connection_values_without_writing_env(tmp_path,monkeypatch):

@@ -10,6 +10,7 @@ public sealed class ManagedController(InstallLayout layout,string executable)
 {
  public JsonElement Call(JsonObject request,int timeoutSeconds=180)
  {
+  if(layout.Modern){Directory.CreateDirectory(layout.Store);var marker=Path.Combine(layout.Store,"installation.json");if(!File.Exists(marker))File.WriteAllText(marker,"{\"format\":\"jev-installation-v2\"}");}
   if(!File.Exists(executable))throw new InvalidOperationException("JEV内部运行时缺失。");
   var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,WorkingDirectory=Path.GetDirectoryName(executable)!};
   info.ArgumentList.Add("--release-store");info.ArgumentList.Add(layout.Store);info.ArgumentList.Add("--release-control");info.ArgumentList.Add(request.ToJsonString());

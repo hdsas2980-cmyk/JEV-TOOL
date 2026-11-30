@@ -30,16 +30,21 @@ public sealed record LauncherSettings(string Store,string Controller,string Cont
   if(PackageRoot!=null){if(!SamePath(Controller,RuntimeController(PackageRoot))||!File.Exists(Controller))throw new InvalidOperationException("内部Python运行时缺失。");return;}
   var i=Instance??throw new InvalidOperationException("尚未绑定当前安装；不会搜索或挑选其他版本。");
   if(!System.Text.RegularExpressions.Regex.IsMatch(i.Profile,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||i.Profile.Contains("..")||!System.Text.RegularExpressions.Regex.IsMatch(i.ReleaseId,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")||i.ReleaseId.Contains(".."))throw new InvalidOperationException("安装身份格式无效。");
-  if(i.Host!="127.0.0.1"||i.Port<1024||i.Port>65535||(i.TestOnly&&i.Port==8766))throw new InvalidOperationException("本机安装绑定无效。");
+  if((i.Host!="localhost"&&!System.Net.IPAddress.TryParse(i.Host,out _))||i.Port<1024||i.Port>65535||(i.TestOnly&&(i.Host!="127.0.0.1"||i.Port==8766)))throw new InvalidOperationException("本机安装绑定无效。");
   if(!System.Text.RegularExpressions.Regex.IsMatch(i.ContentHash,@"^[0-9a-f]{64}$")||ControllerSha256.Length!=64)throw new InvalidOperationException("安装指纹无效。");
-  if(!SamePath(i.DataRoot,Path.Combine(Store,"profiles",i.Profile,"data"))||!SamePath(ControllerManifest,Path.Combine(Store,"releases",i.ReleaseId,"manifest.json")))throw new InvalidOperationException("安装绑定路径不一致。");
+  var modern=Path.GetFileName(Store)==".installation"&&File.Exists(Path.Combine(Store,"installation.json"));
+  if(modern){using var marker=JsonDocument.Parse(File.ReadAllText(Path.Combine(Store,"installation.json")));if(marker.RootElement.GetProperty("format").GetString()!="jev-installation-v2")throw new InvalidOperationException("安装布局标识无效。");}
+  var root=Path.GetDirectoryName(Store)!;
+  if(!SamePath(i.DataRoot,modern?Path.Combine(root,"data"):Path.Combine(Store,"profiles",i.Profile,"data"))||!SamePath(ControllerManifest,modern?Path.Combine(root,"app",i.ReleaseId,"manifest.json"):Path.Combine(Store,"releases",i.ReleaseId,"manifest.json")))throw new InvalidOperationException("安装绑定路径不一致。");
   using var manifest=JsonDocument.Parse(File.ReadAllText(ControllerManifest,Encoding.UTF8));
   if(manifest.RootElement.GetProperty("release_id").GetString()!=i.ReleaseId||manifest.RootElement.GetProperty("content_hash").GetString()!=i.ContentHash)throw new InvalidOperationException("当前程序与安装绑定不一致；不会自动切换。");
  }
  public void ValidateStatus(JsonElement state){
   if(PackageRoot!=null){if(!SamePath(state.GetProperty("data_root").GetString()!,PackageRoot)||!SamePath(state.GetProperty("executable").GetString()!,Controller))throw new InvalidOperationException("服务目录不匹配。");return;}
   var i=Instance??throw new InvalidOperationException("未绑定安装。");var p=state.GetProperty("profile");
-  if(p.GetProperty("name").GetString()!=i.Profile||p.GetProperty("release_id").GetString()!=i.ReleaseId||p.GetProperty("content_hash").GetString()!=i.ContentHash||p.GetProperty("host").GetString()!=i.Host||p.GetProperty("port").GetInt32()!=i.Port||p.GetProperty("test_only").GetBoolean()!=i.TestOnly||!SamePath(state.GetProperty("data_root").GetString()!,i.DataRoot)||!SamePath(state.GetProperty("executable").GetString()!,Controller))throw new InvalidOperationException("当前实例身份已变化，拒绝操作；请通过发布维护流程核对安装，不会改控其他版本或目录。");
+  if(p.GetProperty("name").GetString()!=i.Profile||p.GetProperty("release_id").GetString()!=i.ReleaseId||p.GetProperty("content_hash").GetString()!=i.ContentHash||p.GetProperty("test_only").GetBoolean()!=i.TestOnly||!SamePath(state.GetProperty("data_root").GetString()!,i.DataRoot)||!SamePath(state.GetProperty("executable").GetString()!,Controller))throw new InvalidOperationException("当前实例身份已变化，拒绝操作；请通过发布维护流程核对安装，不会改控其他版本或目录。");
+  var host=p.GetProperty("host").GetString();var port=p.GetProperty("port").GetInt32();
+  if((host!="localhost"&&!System.Net.IPAddress.TryParse(host,out _))||port<1024||port>65535||(i.TestOnly&&(host!="127.0.0.1"||port==8766)))throw new InvalidOperationException("服务地址无效。");
   if(p.GetProperty("revision").GetInt32()<1)throw new InvalidOperationException("安装修订号无效。");
  }
  public Dictionary<string,object?> ServiceRequest(string action,int? revision=null){

@@ -34,7 +34,8 @@ Case("missing-binding-refuses-default",()=> (bound with {Instance=null}).Validat
  Case("binding-allows-production-8766",()=> (bound with {Instance=instance with {Port=8766,TestOnly=false}}).ValidateBinding());
 JsonElement State(InstalledInstance i,int revision=4,string? executable=null)=>JsonSerializer.SerializeToElement(new{profile=new{name=i.Profile,release_id=i.ReleaseId,content_hash=i.ContentHash,host=i.Host,port=i.Port,test_only=i.TestOnly,revision},data_root=i.DataRoot,executable=executable??exe,status="stopped",pid=(int?)null});
 Case("status-exact-install",()=>bound.ValidateStatus(State(instance)));
-foreach(var bad in new[]{instance with {Profile="other"},instance with {ReleaseId="other"},instance with {ContentHash=new string('b',64)},instance with {Port=18887},instance with {Host="localhost"},instance with {TestOnly=false},instance with {DataRoot=work}})
+Case("status-allows-validated-port-change",()=>bound.ValidateStatus(State(instance with {Port=18887})));
+foreach(var bad in new[]{instance with {Profile="other"},instance with {ReleaseId="other"},instance with {ContentHash=new string('b',64)},instance with {Port=1},instance with {Host="0.0.0.0"},instance with {TestOnly=false},instance with {DataRoot=work}})
  Case("status-refuses-drift-"+passed,()=>bound.ValidateStatus(State(bad)),true);
 Case("status-refuses-other-executable",()=>bound.ValidateStatus(State(instance,executable:Path.Combine(work,"other.exe"))),true);
 Case("status-refuses-invalid-revision",()=>bound.ValidateStatus(State(instance,0)),true);
@@ -105,7 +106,7 @@ Case("secret-ui-inline-toggle-without-dialog",()=>{if(mainCode.Contains("查看�
 Case("storage-secret-inline-toggle",()=>{foreach(var marker in new[]{"StoragePasswordVisibleBox","StoragePasswordToggleButton","ToggleStoragePasswordClick"})if(!xaml.Contains(marker)&&!dataCode.Contains(marker))throw new Exception(marker);});
 Case("secret-ui-auto-hides",()=>{if(!dataCode.Contains("TimeSpan.FromSeconds(30)")||!dataCode.Contains("HideAllSecrets")||!mainCode.Contains("Deactivated"))throw new Exception();});
 Case("startup-ui-starts-current-service",()=>{foreach(var marker in new[]{"StartupCheck","登录 Windows 后自动启动 JEV 服务","控制台驻留任务栏托盘"})if(!xaml.Contains(marker))throw new Exception(marker);foreach(var marker in new[]{"StartupRegistration.SetEnabled","StartupCheckClick","StartServiceAtLogin","await RunAction(\"start\")"})if(!mainCode.Contains(marker))throw new Exception(marker);});
-Case("exit-jEV-stops-service-before-shutdown",()=>{if(mainCode.Contains("仅退出控制台")||mainCode.Contains("服务保持现状")||mainCode.Contains("MessageBoxButton.YesNoCancel"))throw new Exception("legacy fake-exit option remains");foreach(var marker in new[]{"退出 JEV","RunAction(\"stop\")","_status!=\"stopped\"","Application.Current.Shutdown"})if(!mainCode.Contains(marker))throw new Exception(marker);});
+Case("exit-jEV-stops-service-before-shutdown",()=>{if(mainCode.Contains("仅退出控制台")||mainCode.Contains("服务保持现状")||mainCode.Contains("MessageBoxButton.YesNoCancel"))throw new Exception("legacy fake-exit option remains");foreach(var marker in new[]{"退出 JEV","ExitLifecycle.RunAsync","_timer.Stop()","Application.Current.Shutdown"})if(!mainCode.Contains(marker))throw new Exception(marker);});
 Case("window-close-hides-with-clear-runtime-hint",()=>{foreach(var marker in new[]{"WindowClosing","HideToTray(true)","JEV仍在运行","使用“退出 JEV”将先停止服务再退出"})if(!mainCode.Contains(marker))throw new Exception(marker);});
 Case("runtime-job-kills-runtime-on-launcher-exit",()=>{foreach(var marker in new[]{"RuntimeJob","Attach","JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE","AssignProcessToJobObject"})if(!runtimeJobCode.Contains(marker,StringComparison.OrdinalIgnoreCase))throw new Exception(marker);if(!mainCode.Contains("_runtimeJob.Attach")||!appCode.Contains("ReleaseRuntimeOwnership"))throw new Exception("runtime ownership is not wired");});
 Console.WriteLine($"{passed} cases passed; no service started.");
@@ -117,3 +118,42 @@ Case("navigation-empty-secret-keeps-saved",()=>{if(DirtyValuePolicy.HasChanges(n
 Case("navigation-edited-secret-is-protected",()=>{if(!DirtyValuePolicy.HasChanges(new Dictionary<string,string>{{"secret","edited"}},new Dictionary<string,string>{{"secret",""}},new HashSet<string>{"secret"}))throw new Exception("secret lost");});
 Case("navigation-missing-baseline-is-dirty",()=>{if(!DirtyValuePolicy.HasChanges(new Dictionary<string,string>{{"new","yes"}},new Dictionary<string,string>(),new HashSet<string>()))throw new Exception("missing new field");});
 Console.WriteLine($"TOTAL INCLUDING NAVIGATION: {passed} passed");
+
+// Execute the real async exit coordinator with a deliberately occupied polling gate.
+async Task ExitCase(string name,Func<Task> run){await run();passed++;Console.WriteLine("PASS "+name);}
+await ExitCase("exit-waits-for-background-poll",async()=>{
+ using var gate=new SemaphoreSlim(0,1);var exited=false;
+ var pending=ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("stopped",1)),_=>true,(_,_)=>throw new Exception("unexpected stop"),()=>exited=true);
+ await Task.Delay(40);if(pending.IsCompleted||exited)throw new Exception("did not wait");gate.Release();
+ if(!await pending||!exited||gate.CurrentCount!=1)throw new Exception("did not exit/release");
+});
+await ExitCase("exit-confirmation-owns-gate-and-rechecks",async()=>{
+ using var gate=new SemaphoreSlim(1,1);var reads=0;var stopped=false;var exited=false;
+ await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot(++reads==1||stopped?"stopped":"running",reads,!stopped&&reads>1)),_=>{if(gate.Wait(0))throw new Exception("poll can steal gate");return true;},(action,revision)=>{if(action!="stop"||revision!=3)throw new Exception("stale stop");stopped=true;return Task.CompletedTask;},()=>exited=true);
+ if(!stopped||!exited)throw new Exception("service survived exit");
+});
+await ExitCase("exit-cancel-releases-polling",async()=>{
+ using var gate=new SemaphoreSlim(1,1);
+ if(await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("running",1,true)),_=>false,(_,_)=>throw new Exception("unexpected stop"),()=>throw new Exception("unexpected exit"))||gate.CurrentCount!=1)throw new Exception("cancel failed");
+});
+await ExitCase("exit-stop-failure-does-not-shutdown",async()=>{
+ using var gate=new SemaphoreSlim(1,1);var exited=false;var failed=false;
+ try{await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("running",1,true)),_=>true,(_,_)=>throw new InvalidOperationException("stop failed"),()=>exited=true);}catch(InvalidOperationException){failed=true;}
+ if(!failed||exited||gate.CurrentCount!=1)throw new Exception("unsafe exit");
+});
+await ExitCase("exit-query-timeout-does-not-release-foreign-gate",async()=>{
+ using var gate=new SemaphoreSlim(0,1);var failed=false;
+ try{await ExitLifecycle.RunAsync(gate,()=>throw new Exception("unexpected read"),_=>true,(_,_)=>Task.CompletedTask,()=>throw new Exception("unexpected exit"),TimeSpan.FromMilliseconds(30));}catch(InvalidOperationException){failed=true;}
+ if(!failed||gate.CurrentCount!=0)throw new Exception("gate ownership lost");
+});
+await ExitCase("exit-confirmed-stopped-drift-does-not-trap-user",async()=>{
+ using var gate=new SemaphoreSlim(1,1);var exited=false;
+ await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("drifted",1,false,true)),_=>true,(_,_)=>throw new Exception("unexpected stop"),()=>exited=true);
+ if(!exited)throw new Exception("trapped in config drift");
+});
+await ExitCase("exit-unconfirmed-drift-must-not-pretend-stopped",async()=>{
+ using var gate=new SemaphoreSlim(1,1);var exited=false;var rejected=false;
+ try{await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("drifted",1,false,false)),_=>true,(_,_)=>Task.CompletedTask,()=>exited=true);}catch(InvalidOperationException){rejected=true;}
+ if(!rejected||exited)throw new Exception("unsafe exit");
+});
+Console.WriteLine($"TOTAL INCLUDING EXIT: {passed} passed");

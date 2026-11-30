@@ -14,7 +14,7 @@ from contextlib import closing
 from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import HTTPCookieProcessor, build_opener, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 
 def sha(path):
@@ -23,14 +23,18 @@ def sha(path):
 
 def settings_snapshot(path):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        return db.execute("SELECT name,value_json FROM kingdee_settings ORDER BY name").fetchall()
+        return db.execute("SELECT name,value_json FROM kingdee_settings WHERE name != 'workspace-module-settings-v1' ORDER BY name").fetchall()
 
 
-def run(bundle, source, output, port):
+def run(bundle, source, output, port, modern=False):
     output.mkdir(parents=True, exist_ok=False)
-    store = output / "store"
+    store = output / (".installation" if modern else "store")
+    if modern:
+        store.mkdir()
+        (store / "installation.json").write_text(json.dumps({"format": "jev-installation-v2"}), encoding="utf-8")
     exe = bundle / "Runtime" / "jev-runtime.exe"
-    root = store / "profiles" / "production" / "data"
+    root = output / "data" if modern else store / "profiles" / "production" / "data"
+    config = root / "jev.env"
     env = {key: value for key, value in os.environ.items() if not key.startswith(("JEV_", "NX_", "DINGTALK_", "PYTHON"))}
     checks = []
 
@@ -96,7 +100,20 @@ def run(bundle, source, output, port):
         base = f"http://127.0.0.1:{port}"
         browser = build_opener(HTTPCookieProcessor(CookieJar()))
         with browser.open(base + "/v1/workspace/session", timeout=20) as response:
-            assert json.load(response)["authenticated"]
+            session = json.load(response)
+            assert session["authenticated"]
+        with browser.open(base + "/v1/workspace/settings", timeout=20) as response:
+            module_view = json.load(response)
+        host_env = sha(config)
+        host_identity = status()["profile"]["config_hash"]
+        assert module_view["storage"] == "core_database"
+        assert not {"JEV_HOST", "JEV_PORT", "JEV_API_KEY"} & {item["key"] for item in module_view["items"]}
+        edit = {"expected_revision": module_view["revision"], "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "1234"}}
+        request = Request(base + "/v1/workspace/settings", data=json.dumps(edit).encode(), headers={"Content-Type": "application/json", "X-JEV-CSRF": session["csrf_token"]}, method="PUT")
+        with browser.open(request, timeout=20) as response:
+            assert json.load(response)["restart_required"]
+        assert sha(config) == host_env and status()["profile"]["config_hash"] == host_identity
+        checks.append("Web module saves use core database without env/managed hash drift")
         for route, expected in (("sources", preview["incoming"]["sources"]), ("targets", preview["incoming"]["targets"]),
                                 ("tasks", preview["incoming"]["tasks"])):
             with browser.open(base + "/v1/integration/" + route, timeout=20) as response:
@@ -134,7 +151,7 @@ def run(bundle, source, output, port):
         checks.append("all integration settings and source database retained")
 
         selected = status()["profile"]
-        payload = store / "releases" / selected["release_id"] / "payload"
+        payload = (output / "app" if modern else store / "releases") / selected["release_id"] / "payload"
         controller = payload / "Runtime" / "jev-runtime.exe"
         manifest_file = payload.parent / "manifest.json"
         binding = {"format": "jev-service-console-v1", "store": str(store), "controller": str(controller),
@@ -160,5 +177,6 @@ if __name__ == "__main__":
     parser.add_argument("--source-db", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18766)
+    parser.add_argument("--modern", action="store_true")
     args = parser.parse_args()
-    run(args.bundle.resolve(), args.source_db.resolve(), args.output.resolve(), args.port)
+    run(args.bundle.resolve(), args.source_db.resolve(), args.output.resolve(), args.port, args.modern)

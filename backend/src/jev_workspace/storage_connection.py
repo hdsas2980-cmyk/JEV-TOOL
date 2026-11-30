@@ -156,4 +156,15 @@ class PortableConnection:
 
 def external_repository_connection(saved: dict[str, str]) -> PortableConnection:
     engine = saved["JEV_STORAGE_TARGET"]
-    return PortableConnection(connect_external(saved), engine)
+    raw = connect_external(saved)
+    if engine == "mysql":
+        # Long-lived read-only repository calls must not retain a stale snapshot.
+        cursor = raw.cursor()
+        try:
+            cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        except BaseException:
+            raw.close()
+            raise
+        finally:
+            cursor.close()
+    return PortableConnection(raw, engine)

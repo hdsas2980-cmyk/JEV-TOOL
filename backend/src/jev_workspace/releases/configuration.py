@@ -1,7 +1,7 @@
 """Keep editable env and managed identity in one local transaction.
 
-This adapter is used by both HTTP and desktop settings, never by an alternate
-GUI-only writer. Immutable release identity and user settings remain separate.
+This adapter owns desktop host settings only. Web module settings are stored
+in the core database. Immutable program identity stays separate.
 """
 from __future__ import annotations
 
@@ -17,6 +17,14 @@ from .store import ReleaseError, digest, no_links
 def binding(path: Path):
     path = Path(path).absolute()
     folder = path.parent.parent
+    marker = folder / ".installation" / "installation.json"
+    if path.parent.name == "data" and marker.is_file():
+        no_links(path)
+        controller = ReleaseController(marker.parent)
+        profile = controller.profile("production")
+        if controller.data(profile) != path.parent:
+            raise ReleaseError("安装数据目录不一致。")
+        return controller, profile
     if path.parent.name != "data" or folder.parent.name != "profiles":
         return None
     if not (folder / "profile.json").exists():
@@ -66,10 +74,23 @@ def _managed_edit(path: Path):
         before = path.read_bytes()
         try:
             yield
-            controller.validate_config(profile, hash_check=False)
+            from .controller import env_values
+            values = env_values(path)
+            proposed = profile | {"host": values.get("JEV_HOST"), "port": int(values.get("JEV_PORT", "0"))}
+            if proposed["host"] != profile["host"] or proposed["port"] != profile["port"]:
+                # Revert the proposed bytes while checking the original live identity.
+                proposed_raw = path.read_bytes()
+                replace_bytes(path, before)
+                controller.require_stopped(profile)
+                controller.validate_address(proposed["host"], proposed["port"], profile["test_only"])
+                if any(p.get("name") != profile["name"] and p.get("port") == proposed["port"] for p in controller.list_profiles()):
+                    raise ReleaseError("端口已分配给另一个运行配置。")
+                controller.snapshot(profile)
+                replace_bytes(path, proposed_raw)
+            controller.validate_config(proposed, hash_check=False)
             new_hash = digest(path)
             if new_hash != profile["config_hash"]:
-                controller.save(profile | {"config_hash": new_hash, "revision": profile["revision"] + 1})
+                controller.save(proposed | {"config_hash": new_hash, "revision": profile["revision"] + 1})
         except BaseException:
             if path.read_bytes() != before:
                 replace_bytes(path, before)

@@ -78,6 +78,12 @@ async def lifespan(app):
         app.state.access_tokens = NxAccessTokenService()
         kingdee = KingdeeService.from_environment()
         app.state.kingdee_service = kingdee
+        from .module_settings import activate_modules
+        settings, app.state.module_effective = activate_modules(kingdee.store, settings)
+        app.state.settings = settings
+        gateway = getattr(app.state, "gateway_host", None)
+        if gateway is not None:
+            gateway.settings = settings
         policy = kingdee.store.setting("integration-write-policy") or {}
         kingdee.store.put_setting("integration-write-policy", policy | {"task_bound_only": True})
         attendance = AttendanceService.from_environment()

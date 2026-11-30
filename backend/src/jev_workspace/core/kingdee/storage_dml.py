@@ -90,11 +90,13 @@ class KingdeeDmlPlan:
             "kingdee_settings", {"name": name, "value_json": value_json}
         )
 
-    def get_setting(self, name: str) -> SqlStatement:
+    def get_setting(self, name: str, *, for_update: bool = False) -> SqlStatement:
         q = self.dialect.quote
+        lock = " WITH (UPDLOCK,HOLDLOCK)" if for_update and self.engine == "mssql" else ""
+        tail = " FOR UPDATE" if for_update and self.engine == "mysql" else ""
         return SqlStatement(
-            f"SELECT {q('value_json')} FROM {q('kingdee_settings')} "
-            f"WHERE {q('name')}={self.dialect.placeholder}",
+            f"SELECT {q('value_json')} FROM {q('kingdee_settings')}{lock} "
+            f"WHERE {q('name')}={self.dialect.placeholder}{tail}",
             (name,),
         )
 

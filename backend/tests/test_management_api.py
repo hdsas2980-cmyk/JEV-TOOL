@@ -334,26 +334,30 @@ def test_single_instance_across_processes(tmp_path):
 
 
 def test_settings_no_secret_export_and_restart_semantics(admin, app):
+    from jev_workspace.module_settings import RECORD, _decode
     result = admin.get("/v1/workspace/settings")
     assert result.status_code == 200
     payload = result.json()
     assert os.environ["JEV_API_KEY"] not in result.text
     assert "JEV_ADMIN_PASSWORD_HASH" not in result.text
-    assert payload["active_token_ttl_seconds"] == 600
+    assert payload["storage"] == "core_database"
+    before = app.state.settings.config_file.read_bytes()
     first = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"],
-        "values": {"JEV_TOKEN_TTL_SECONDS": "1200", "JEV_DINGTALK_APP_SECRET": "test-secret-only-local"}})
+        "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "1200", "JEV_DINGTALK_APP_SECRET": "test-secret-only-local"}})
     assert first.status_code == 200, first.text
     assert first.json()["restart_required"] is True
-    assert first.json()["active_token_ttl_seconds"] == 600
     assert "test-secret-only-local" not in first.text
     assert app.state.access_tokens._ttl_seconds == 600
-    assert 'JEV_TOKEN_TTL_SECONDS="1200"' in app.state.settings.config_file.read_text(encoding="utf-8-sig")
-    stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"], "values": {"JEV_TOKEN_TTL_SECONDS": "900"}})
+    assert app.state.settings.config_file.read_bytes() == before
+    stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"], "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "900"}})
     assert stale.status_code == 409
     revision = first.json()["revision"]
     retained = admin.put("/v1/workspace/settings", json={"expected_revision": revision, "values": {"JEV_DINGTALK_APP_SECRET": ""}})
     assert retained.status_code == 200
-    assert 'JEV_DINGTALK_APP_SECRET="test-secret-only-local"' in app.state.settings.config_file.read_text(encoding="utf-8-sig")
+    values, errors = _decode(app.state.kingdee_service.store.setting(RECORD))
+    assert not errors and values["JEV_DINGTALK_APP_SECRET"] == "test-secret-only-local"
+    assert values["JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS"] == "1200"
+    assert app.state.settings.config_file.read_bytes() == before
 
 
 def test_settings_rejects_unknown_out_of_range_and_injection(admin):

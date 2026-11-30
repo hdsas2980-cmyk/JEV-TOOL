@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import math
 import os
 import re
 import tempfile
@@ -18,7 +19,7 @@ from .security import require_admin
 router = APIRouter(dependencies=[Depends(require_admin)])
 _config_lock = threading.RLock()
 
-# Existing env remains the maintenance authority; no duplicated SQL settings.
+# Schemas are shared validation metadata, not duplicate editable storage owners.
 SPECS = {
     "JEV_HOST": {"label": "监听地址", "kind": "host", "default": "0.0.0.0"},
     "JEV_PORT": {"label": "服务端口", "kind": "integer", "default": "8766", "minimum": 1, "maximum": 65535},
@@ -71,6 +72,40 @@ DESKTOP_SPECS = {
     "JEV_BACKUP_INTERVAL_HOURS": {"label": "自动备份间隔（小时）", "kind": "integer", "default": "24", "minimum": 1, "maximum": 8760, "group": "data"},
     "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含采集记录", "kind": "boolean", "default": "true", "group": "data"},
 }
+MODULE_SPECS = {key: spec for key, spec in SPECS.items() if spec["group"] in {"attendance", "ocr", "gateway"}}
+# Collection transport settings belong to the module, not the Windows host.
+for _key, _label, _default, _minimum, _maximum in [
+    ("JEV_ATTENDANCE_MAX_WORKERS", "采集并发数", "2", 1, 4),
+    ("JEV_DINGTALK_PAGE_SIZE", "人员分页大小", "50", 1, 100),
+    ("JEV_DINGTALK_MAX_PAGES", "最大分页数", "1000", 1, 10000),
+    ("JEV_DINGTALK_MAX_RETRY", "请求重试次数", "5", 0, 20),
+    ("JEV_OCR_THREADS", "识别线程数", "2", 1, 64),
+]:
+    MODULE_SPECS[_key] = {"label": _label, "kind": "integer", "default": _default,
+                          "minimum": _minimum, "maximum": _maximum,
+                          "group": "ocr" if _key == "JEV_OCR_THREADS" else "attendance"}
+for _key, _label, _default, _minimum, _maximum in [
+    ("JEV_DINGTALK_TIMEOUT_SECONDS", "钉钉请求超时（秒）", "15", 1, 300),
+    ("JEV_DINGTALK_QPS_INTERVAL_SECONDS", "请求间隔（秒）", "0.2", 0.05, 60),
+    ("JEV_DINGTALK_BACKOFF_BASE_SECONDS", "重试初始等待（秒）", "2", 0.1, 120),
+    ("JEV_DINGTALK_BACKOFF_MAX_SECONDS", "重试最大等待（秒）", "60", 1, 600),
+    ("JEV_NX_ATTENDANCE_TIMEOUT_SECONDS", "NX 投递超时（秒）", "15", 1, 300),
+]:
+    MODULE_SPECS[_key] = {"label": _label, "kind": "number", "default": _default,
+                          "minimum": _minimum, "maximum": _maximum, "group": "attendance"}
+for _key, _label, _default, _kind in [
+    ("JEV_DINGTALK_BASE_URL", "钉钉接口地址", "https://oapi.dingtalk.com", "url"),
+    ("JEV_DINGTALK_ROOT_DEPARTMENT_ID", "采集根部门 ID", "1", "text"),
+    ("JEV_DINGTALK_ACCESS_TOKEN", "钉钉指定 Access Token", "", "secret"),
+    ("JEV_NX_ATTENDANCE_BASE_URL", "NX 考勤接收地址", "", "url"),
+    ("JEV_NX_ATTENDANCE_IMPORT_PATH", "NX 导入路径", "/api/attendance/records/import", "text"),
+    ("JEV_NX_ATTENDANCE_API_TOKEN", "NX 考勤凭据", "", "secret"),
+    ("JEV_NX_ATTENDANCE_AUTH_HEADER", "NX 鉴权请求头", "Authorization", "text"),
+]:
+    MODULE_SPECS[_key] = {"label": _label, "kind": _kind, "default": _default, "group": "attendance"}
+HOST_SPECS = {key: spec for key, spec in SPECS.items() if key not in MODULE_SPECS} | DESKTOP_SPECS
+HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "service", "security", "data"}]
+MODULE_GROUPS = [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
 REVEAL_KEYS = {"JEV_ADMIN_PASSWORD", "JEV_API_KEY", "JEV_STORAGE_PASSWORD"}
 
 
@@ -125,42 +160,39 @@ def configuration_view(path: Path, effective=None, active_token_ttl_seconds=None
     managed = binding(path)
     raw, saved = read_config(path)
     items = []
-    for key, spec in (SPECS | DESKTOP_SPECS if desktop else SPECS).items():
+    for key, spec in (HOST_SPECS if desktop else {}).items():
         current = (effective or {}).get(key)
         value = saved.get(key, spec["default"])
         secret = spec["kind"] == "secret"
         item = {"key": key, **spec, "secret": secret, "configured": bool(value), "restart_required": True}
         if managed and key in {"JEV_HOST", "JEV_PORT"}:
-            item.update(read_only=True, help="受管安装的监听地址与端口由安装绑定固定。")
+            item.update(help="修改监听地址或端口前请先停止服务。")
         if not secret:
             item.update(value=value, effective_value=current)
         items.append(item)
-    return {"revision": hashlib.sha256(raw).hexdigest(), "items": items, "groups": DESKTOP_GROUPS if desktop else GROUPS,
+    return {"revision": hashlib.sha256(raw).hexdigest(), "items": items, "groups": HOST_GROUPS if desktop else [],
             "config_file": str(path), "active_token_ttl_seconds": active_token_ttl_seconds,
             "save_effect": "restart_required"}
 
 
 def settings_view(request: Request):
-    settings = request.app.state.settings
-    effective = {key: os.getenv(key, spec["default"]) for key, spec in SPECS.items()}
-    for key, attr in {"JEV_HOST":"host", "JEV_PORT":"port", "JEV_COOKIE_SECURE":"secure_cookie",
-                      "JEV_ADMIN_SESSION_SECONDS":"session_seconds", "JEV_OCR_WARMUP":"warmup_ocr",
-                      "JEV_GATEWAY_ENABLED":"gateway_enabled", "JEV_GATEWAY_ALLOW_WRITES":"gateway_allow_writes"}.items():
-        effective[key] = str(getattr(settings, attr)).lower()
-    effective["JEV_TOKEN_TTL_SECONDS"] = str(request.app.state.access_tokens._ttl_seconds)
-    return configuration_view(settings.config_file, effective, request.app.state.access_tokens._ttl_seconds)
+    from .module_settings import module_view
+    state = request.app.state
+    return module_view(state.kingdee_service.store, getattr(state, "module_effective", {}))
 
 
 @router.get("/v1/workspace/settings")
 def get_settings(request: Request):
-    with _config_lock:
-        return settings_view(request)
+    return settings_view(request)
 
 
 @router.put("/v1/workspace/settings")
 def update_settings(request: Request, payload: SettingsUpdate):
-    result = save_configuration(request.app.state.settings.config_file, payload)
-    return {**settings_view(request), **{k: result[k] for k in ("restart_required", "updated_keys", "message")}}
+    from .module_settings import save_modules
+    result = save_modules(request.app.state.kingdee_service.store, payload,
+                          config_file=request.app.state.settings.config_file)
+    return {**settings_view(request), **result}
+
 
 def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
     """Validate a configuration edit without writing it.
@@ -172,9 +204,14 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
     raw, existing = read_config(path)
     if hashlib.sha256(raw).hexdigest() != payload.expected_revision:
         raise HTTPException(409, "配置文件已改变，请重新读取后保存。")
+    updates, proposed = validate_values(existing, payload.values, HOST_SPECS if desktop else {})
+    return raw, existing, updates, proposed
+
+
+def validate_values(existing, values, specs):
     updates = {}
-    for key, value in payload.values.items():
-        spec = (SPECS | DESKTOP_SPECS if desktop else SPECS).get(key)
+    for key, value in values.items():
+        spec = specs.get(key)
         if spec is None:
             raise HTTPException(422, "存在不允许通过管理面修改的配置项。")
         if len(value) > 1024 or any(c in value for c in "\r\n\x00"):
@@ -191,6 +228,25 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
             if not value.isascii() or not value.isdecimal() or not spec["minimum"] <= int(value) <= spec["maximum"]:
                 raise HTTPException(422, spec["label"] + "超出允许范围。")
             value = str(int(value))
+        if spec["kind"] == "number":
+            try:
+                number = float(value)
+                if not math.isfinite(number) or not spec["minimum"] <= number <= spec["maximum"]:
+                    raise ValueError()
+            except ValueError:
+                raise HTTPException(422, spec["label"] + "超出允许范围。") from None
+        if spec["kind"] == "url" and value:
+            from urllib.parse import urlsplit
+            try:
+                parsed = urlsplit(value)
+            except ValueError:
+                raise HTTPException(422, spec["label"] + "格式无效。") from None
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+                raise HTTPException(422, spec["label"] + "必须为不含凭据的HTTP(S)地址。")
+        if key == "JEV_NX_ATTENDANCE_AUTH_HEADER" and not re.fullmatch(r"[A-Za-z0-9-]+", value):
+            raise HTTPException(422, "鉴权请求头名称无效。")
+        if key == "JEV_NX_ATTENDANCE_IMPORT_PATH" and (not value.startswith("/") or value.startswith("//")):
+            raise HTTPException(422, "NX导入路径必须以单个斜杠开头。")
         if spec["kind"] == "host":
             try:
                 ipaddress.ip_address(value)
@@ -205,7 +261,7 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
         raise HTTPException(422, "开发环境只能监听本机回环地址。")
     if proposed.get("JEV_DEV_AUTO_LOGIN", "false").lower() == "true" and proposed.get("JEV_DEPLOYMENT_PROFILE", "production") != "development":
         raise HTTPException(422, "开发免登录只能在开发模式启用。")
-    return raw, existing, updates, proposed
+    return updates, proposed
 
 
 def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):

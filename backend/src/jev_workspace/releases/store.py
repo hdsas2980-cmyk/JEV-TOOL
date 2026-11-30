@@ -117,7 +117,13 @@ class ReleaseStore:
     def __init__(self, root):
         self.root = no_links(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        for name in ("objects", "releases", "profiles", "backups"):
+        marker = self.root / "installation.json"
+        self.installed = marker.is_file()
+        if self.installed and read_json(marker, 65536) != {"format": "jev-installation-v2"}:
+            raise ReleaseError("安装布局标识无效。")
+        self.release_root = no_links(self.root.parent / "app" if self.installed else self.root / "releases")
+        self.release_root.mkdir(exist_ok=True)
+        for name in (("profiles", "backups") if self.installed else ("objects", "releases", "profiles", "backups")):
             no_links(self.root / name).mkdir(exist_ok=True)
 
     @contextmanager
@@ -150,7 +156,7 @@ class ReleaseStore:
             stream.write(json.dumps({"at": stamp(), "action": action, **detail}, ensure_ascii=False) + "\n")
 
     def manifest(self, release_id):
-        folder = self.root / "releases" / identifier(release_id)
+        folder = self.release_root / identifier(release_id)
         value = read_json(folder / "manifest.json")
         if value.get("release_id") != release_id or value.get("format") != "jev-release-v1":
             raise ReleaseError("版本清单身份不匹配。")
@@ -177,7 +183,7 @@ class ReleaseStore:
         return value
 
     def payload(self, release_id):
-        return no_links(self.root / "releases" / identifier(release_id) / "payload")
+        return no_links(self.release_root / identifier(release_id) / "payload")
 
     def verify(self, release_id):
         value = self.manifest(release_id)
@@ -214,7 +220,7 @@ class ReleaseStore:
     def register(self, bundle, release_id=None, label=None):
         bundle = no_links(bundle)
         release_id = identifier(release_id or bundle.parent.name)
-        destination = no_links(self.root / "releases" / release_id)
+        destination = no_links(self.release_root / release_id)
         if destination.exists():
             raise ReleaseError("版本ID已存在，禁止原地覆盖；请生成新版本。")
         runtime = bundle / "Runtime" / "jev-runtime.exe"
@@ -251,14 +257,17 @@ class ReleaseStore:
                     "source": build.get("source", {"status": "legacy_unknown"}),
                     "verification": build.get("verification", "legacy_checksums_only")}
         manifest["metadata_hash"] = identity(manifest)
-        staging = no_links(self.root / "releases" / (".staging-" + uuid.uuid4().hex))
+        staging = no_links(self.release_root / (".staging-" + uuid.uuid4().hex))
         staging.mkdir()
         try:
             for row, (_, source) in zip(rows, selected):
-                obj = self._object(source, row["sha256"], row["bytes"])
+                obj = None if self.installed else self._object(source, row["sha256"], row["bytes"])
                 target = staging / "payload" / row["path"]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                os.link(obj, target)  # Same-volume only. No hidden full-copy fallback.
+                if self.installed:
+                    shutil.copyfile(source, target)
+                else:
+                    os.link(obj, target)  # Developer history shares immutable objects.
             atomic_json(staging / "manifest.json", manifest)
             os.rename(staging, destination)
         except BaseException:
@@ -270,6 +279,8 @@ class ReleaseStore:
         return result | {"manifest": manifest}
 
     def compact(self, release_id, *, apply=False, live_images=None):
+        if self.installed:
+            raise ReleaseError("正式安装不使用开发版本对象仓。")
         manifest = self.manifest(release_id)
         self.verify(release_id)
         source = no_links(manifest["source_bundle"])
@@ -331,8 +342,10 @@ class ReleaseStore:
                     value = profile.get(key)
                     if value:
                         keep.add(identifier(value))
+        if self.installed and len(keep) > 2:
+            raise ReleaseError("正式安装最多保留当前与上一程序。")
         removed = []
-        releases = self.root / "releases"
+        releases = self.release_root
         for path in sorted(releases.iterdir()):
             if path.name.startswith(".") or path.name in keep:
                 continue
@@ -379,7 +392,7 @@ class ReleaseStore:
 
     def inventory(self):
         versions, errors = [], []
-        for path in sorted((self.root / "releases").iterdir(), reverse=True):
+        for path in sorted(self.release_root.iterdir(), reverse=True):
             if path.name.startswith("."):
                 continue
             try:
@@ -390,6 +403,8 @@ class ReleaseStore:
         objects = [p for p in (self.root / "objects").glob("*/*") if p.is_file() and not p.name.startswith(".")]
         stored = sum(p.stat().st_size for p in objects)
         logical = sum(v["logical_bytes"] for v in versions)
+        if self.installed:
+            stored = logical
         return {"store": str(self.root), "versions": versions, "errors": errors,
                 "storage": {"objects": len(objects), "object_bytes": stored, "logical_bytes": logical,
                             "deduplicated_bytes": max(0, logical - stored)}}

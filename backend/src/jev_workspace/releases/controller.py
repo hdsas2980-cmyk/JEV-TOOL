@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 import secrets
 import shutil
@@ -54,14 +55,24 @@ class ReleaseController:
             raise ReleaseError("运行配置身份不匹配。")
         port = value.get("port")
         test_only = value.get("test_only") is True
-        if value.get("host") != "127.0.0.1" or type(port) is not int or not 1024 <= port <= 65535:
-            raise ReleaseError("启动壳仅管理本机1024以上端口。")
+        self.validate_address(value.get("host"), port, test_only)
         if test_only and port == 8766:
             raise ReleaseError("候选实例不得占用正式8766端口。")
         return value
 
+    @staticmethod
+    def validate_address(host, port, test_only=False):
+        try:
+            address = ipaddress.ip_address(host) if host != "localhost" else ipaddress.ip_address("127.0.0.1")
+        except ValueError as exc:
+            raise ReleaseError("监听地址必须为IP地址或localhost。") from exc
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ReleaseError("受管端口必须位于1024到65535之间。")
+        if test_only and (not address.is_loopback or port == 8766):
+            raise ReleaseError("测试实例必须使用回环地址且不得占用8766端口。")
+
     def data(self, profile):
-        return no_links(self.profile_dir(profile["name"]) / "data")
+        return no_links(self.store.root.parent / "data" if self.store.installed else self.profile_dir(profile["name"]) / "data")
 
     def save(self, profile):
         atomic_json(self.profile_dir(profile["name"]) / "profile.json", profile)
@@ -83,9 +94,14 @@ class ReleaseController:
             if other.get("port") == port:
                 raise ReleaseError("端口已分配给另一运行配置；不会自动换端口。")
         folder = self.profile_dir(name)
-        data = folder / "data"
+        if self.store.installed and (self.list_profiles() or name != "production"):
+            raise ReleaseError("正式安装只允许一个 production 实例。")
+        data = self.data({"name": name})
+        if data.exists():
+            raise ReleaseError("数据目录已存在，拒绝覆盖；请使用已有安装恢复流程。")
         adopted = []
         try:
+            folder.mkdir(parents=True, exist_ok=True)
             data.mkdir(parents=True)
             env = (f"# {'独立候选配置，不承接正式业务数据' if test_only else 'JEV受管正式安装配置'}\nJEV_HOST=127.0.0.1\nJEV_PORT={port}\n"
                    f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
@@ -116,6 +132,11 @@ class ReleaseController:
                                test_only=bool(test_only), adopted_databases=adopted)
             return profile
         except BaseException:
+            if self.store.installed and data.exists():
+                recovery = no_links(self.store.root / "backups" / ("uninitialized-" + uuid.uuid4().hex))
+                for path in data.rglob("*"):
+                    no_links(path)
+                os.rename(data, recovery)
             shutil.rmtree(folder, ignore_errors=True)
             raise
 
@@ -149,10 +170,10 @@ class ReleaseController:
                      "JEV_RELEASE_CONTENT_HASH", "JEV_KINGDEE_DB_FILE", "JEV_ATTENDANCE_DB_FILE"}
         if forbidden.intersection(values):
             raise ReleaseError("运行配置试图覆盖代码/前端/数据库身份，拒绝漂移。")
-        from ..settings_api import DESKTOP_SPECS, SPECS, SettingsUpdate, validate_configuration
+        from ..settings_api import HOST_SPECS, SettingsUpdate, validate_configuration
         from fastapi import HTTPException
         try:
-            checked = {key: values[key] for key, spec in (SPECS | DESKTOP_SPECS).items()
+            checked = {key: values[key] for key, spec in HOST_SPECS.items()
                        if key in values and spec["kind"] != "secret"}
             validate_configuration(path, SettingsUpdate(expected_revision=digest(path), values=checked), desktop=True)
         except HTTPException as exc:
@@ -183,7 +204,7 @@ class ReleaseController:
         probe.release()
 
     def status(self, name):
-        from ..process_control import _ready
+        from ..process_control import _ready, _url
         profile = self.profile(name)
         state = self.state(profile)
         drift = None
@@ -201,9 +222,10 @@ class ReleaseController:
             except ReleaseError:
                 status = "unmanaged"
         return {"profile": profile, "status": "drifted" if drift else status,
+                "stopped_confirmed": status == "stopped" and not state,
                 "can_accept_configuration": bool(drift and not state and digest(self.data(profile) / "jev.env") != profile["config_hash"]),
                 "pid": state["pid"] if state else None, "message": drift or "身份核对完成。",
-                "url": f"http://127.0.0.1:{profile['port']}/#gateway", "data_root": str(self.data(profile)),
+                "url": _url(profile["host"], profile["port"]), "data_root": str(self.data(profile)),
                 "executable": str(self.expected(profile))}
 
     def _port_guard(self, profile):
@@ -259,7 +281,7 @@ class ReleaseController:
             raise ReleaseError("目标版本不支持当前数据能力：" + ", ".join(missing) + "；配置未更改，禁止盲目回退。")
 
     def start(self, name, revision):
-        from ..process_control import _ready
+        from ..process_control import _ready, _url
         profile = self.profile(name)
         self.cas(profile, revision)
         self.validate_config(profile)
@@ -275,7 +297,7 @@ class ReleaseController:
         self.require_stopped(profile)
         guard = self._port_guard(profile)
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            with socket.socket(socket.AF_INET6 if ":" in profile["host"] else socket.AF_INET, socket.SOCK_STREAM) as probe:
                 if os.name == "nt":
                     probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 try:
@@ -429,7 +451,18 @@ class ReleaseController:
             return self.status(request["profile"])
         if action == "verify":
             return self.store.verify(request["release_id"])
+        # Moving the metadata directory cannot hold its Windows lock file open.
+        # Bootstrap serializes this recovery; both installations must be stopped.
+        if action == "abandon-installation":
+            from .installation import abandon
+            return abandon(self)
         with self.store.lock():
+            if action == "migrate-installation":
+                from .installation import prepare
+                return prepare(self, request["profile"], request.get("revision"))
+            if action == "finalize-installation":
+                from .installation import finalize
+                return finalize(self)
             if action == "register":
                 manifest = self.store.register(request["bundle"], request.get("release_id"), request.get("label"))["manifest"]
                 return {k: manifest[k] for k in ("release_id", "content_hash", "logical_bytes", "managed_protocol", "capabilities")}

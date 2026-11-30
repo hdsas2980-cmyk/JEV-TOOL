@@ -695,15 +695,23 @@ class KingdeeStore:
         self, name: str, expected: dict | None, value: dict
     ) -> None:
         """Reject stale configuration editors, including writers in another process."""
-        with self._lock, self._connection:
-            self._connection.execute("BEGIN IMMEDIATE")
-            lookup = self.dml.get_setting(name)
-            row = self._connection.execute(lookup.sql, lookup.params).fetchone()
-            current = json_loads(row[0], {}) if row else None
-            if current != expected:
-                raise ValueError("配置已被其他操作修改，请重新载入后再保存。")
-            statement = self.dml.upsert_setting(name, json_dumps(value))
-            self._connection.execute(statement.sql, statement.params)
+        try:
+            with self._lock, self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                lookup = self.dml.get_setting(name, for_update=True)
+                row = self._connection.execute(lookup.sql, lookup.params).fetchone()
+                current = json_loads(row[0], {}) if row else None
+                if current != expected:
+                    raise ValueError("配置已被其他操作修改，请重新载入后再保存。")
+                statement = (self.dml.insert_setting(name, json_dumps(value)) if row is None
+                             else self.dml.upsert_setting(name, json_dumps(value)))
+                self._connection.execute(statement.sql, statement.params)
+        except Exception as exc:
+            # Under MySQL READ COMMITTED an absent key has no gap lock. A unique
+            # insert, not an upsert, makes concurrent initialization lose safely.
+            if type(exc).__name__ == "IntegrityError" and expected is None:
+                raise ValueError("配置已被其他操作创建，请重新载入后再保存。") from exc
+            raise
 
     def put_integration_run(self, summary: dict) -> None:
         """Insert historical/imported records only; lifecycle updates require ownership."""
@@ -895,7 +903,7 @@ class KingdeeStore:
         """Atomically keep a recovery snapshot and reject concurrent config changes."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            lookup = self.dml.get_setting(name)
+            lookup = self.dml.get_setting(name, for_update=True)
             row = self._connection.execute(lookup.sql, lookup.params).fetchone()
             if row is None or json_loads(row[0], {}) != expected:
                 raise ValueError("配置已被其他操作修改或删除，请刷新后重试。")

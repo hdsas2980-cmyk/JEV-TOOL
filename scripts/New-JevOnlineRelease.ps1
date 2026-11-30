@@ -33,7 +33,7 @@ try{
 }finally{foreach($writer in $Writers.Values){$writer.Dispose()};$Input.Dispose()}
 $Components=@();foreach($component in @('core','frontend','gui','runtime-core','runtime-database','runtime-vision')){if(-not $Files.ContainsKey($component)){throw "缺少组件：$component"};$item=$Files[$component];$Components+=Asset $item.Path $item.Name $component}
 $BootstrapName='Jev.Launcher.exe';$Bootstrap=Join-Path $OutputDirectory $BootstrapName;Copy-Item -LiteralPath $BootstrapExe -Destination $Bootstrap -Force
-$Manifest=[ordered]@{format='jev-online-channel-v1';channel='stable';version=$Version;release_id=$ReleaseId;profile='production';port=8766;minimum_bootstrap_version='0.1.0';bootstrap=Asset $Bootstrap $BootstrapName;full_package=Asset $Full $FullName;components=$Components}
+$Manifest=[ordered]@{format='jev-online-channel-v1';channel='stable';version=$Version;release_id=$ReleaseId;profile='production';port=8766;minimum_bootstrap_version='0.2.0';installation_layout=2;bootstrap=Asset $Bootstrap $BootstrapName;full_package=Asset $Full $FullName;components=$Components}
 $ManifestPath=Join-Path $OutputDirectory 'jev-release-manifest.json';$Manifest|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $ManifestPath -Encoding utf8
 $ManifestHash=(Get-FileHash $ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant();Set-Content -LiteralPath ($ManifestPath+'.sha256') -Value "$ManifestHash  jev-release-manifest.json" -Encoding ascii
 $FullHash=(Get-FileHash $Full -Algorithm SHA256).Hash.ToLowerInvariant();Set-Content -LiteralPath (Join-Path $OutputDirectory ($FullName+'.sha256')) -Value "$FullHash  $FullName" -Encoding ascii

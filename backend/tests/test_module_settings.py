@@ -1,0 +1,101 @@
+import hashlib
+import json
+import pytest
+from fastapi import HTTPException
+from jev_workspace.config import Settings
+from jev_workspace.core.kingdee.storage import KingdeeStore
+from jev_workspace.module_settings import RECORD, activate_modules, migrate_modules, module_view, save_modules
+from jev_workspace.settings_api import SettingsUpdate
+
+
+def edit(store, path, values, expected=None):
+    return save_modules(store, SettingsUpdate(expected_revision=expected or module_view(store)["revision"], values=values), config_file=path)
+
+
+def test_legacy_migration_is_once_and_preserves_host_file(tmp_path):
+    path=tmp_path/'jev.env';path.write_text('JEV_GATEWAY_ENABLED=true\nJEV_ATTENDANCE_RECORD_INTERVAL_SECONDS=7200\nJEV_DINGTALK_APP_SECRET=private-legacy-value\n')
+    raw=path.read_bytes();store=KingdeeStore(tmp_path/'sqlite.db')
+    try:
+        record=migrate_modules(store,path)
+        assert 'private-legacy-value' not in json.dumps(record)
+        assert record['migration']['env_sha256']==hashlib.sha256(raw).hexdigest()
+        assert path.read_bytes()==raw
+        edit(store,path,{'JEV_GATEWAY_ENABLED':'false','JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS':'1200'})
+        path.write_text('JEV_GATEWAY_ENABLED=true\nJEV_ATTENDANCE_RECORD_INTERVAL_SECONDS=9000\n')
+        config, effective=activate_modules(store,Settings(root=tmp_path,gateway_enabled=True))
+        assert not config.gateway_enabled and effective['JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS']=='1200'
+        assert effective['JEV_DINGTALK_APP_SECRET']=='private-legacy-value'
+    finally:store.close()
+
+
+def test_cross_connection_cas_and_secret_blank_preservation(tmp_path):
+    path=tmp_path/'jev.env';path.write_text('')
+    one=KingdeeStore(tmp_path/'sqlite.db');two=KingdeeStore(tmp_path/'sqlite.db')
+    try:
+        migrate_modules(one,path);old=module_view(two)['revision']
+        edit(one,path,{'JEV_DINGTALK_APP_KEY':'private-key'})
+        with pytest.raises(HTTPException) as error:edit(two,path,{'JEV_OCR_WARMUP':'true'},old)
+        assert error.value.status_code==409
+        before=one.setting(RECORD)['values']['JEV_DINGTALK_APP_KEY']
+        edit(two,path,{'JEV_DINGTALK_APP_KEY':''})
+        assert one.setting(RECORD)['values']['JEV_DINGTALK_APP_KEY']==before
+        assert path.read_bytes()==b''
+    finally:one.close();two.close()
+
+
+@pytest.mark.parametrize('key',['JEV_HOST','JEV_PORT','JEV_ADMIN_PASSWORD','JEV_API_KEY','JEV_DEPLOYMENT_PROFILE','JEV_DEV_AUTO_LOGIN','JEV_STORAGE_TARGET','JEV_BACKUP_ENABLED'])
+def test_web_rejects_host_configuration(admin,app,key):
+    before=app.state.settings.config_file.read_bytes()
+    payload=admin.get('/v1/workspace/settings').json()
+    response=admin.put('/v1/workspace/settings',json={'expected_revision':payload['revision'],'values':{key:'changed'}})
+    assert response.status_code==422
+    assert app.state.settings.config_file.read_bytes()==before
+
+
+def test_new_values_apply_after_restart_not_on_save(tmp_path):
+    path=tmp_path/'jev.env';path.write_text('')
+    store=KingdeeStore(tmp_path/'sqlite.db')
+    try:
+        old,values=activate_modules(store,Settings(root=tmp_path))
+        edit(store,path,{'JEV_GATEWAY_ENABLED':'true','JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS':'1234'})
+        assert not old.gateway_enabled and values['JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS']=='3600'
+        store.close();store=KingdeeStore(tmp_path/'sqlite.db')
+        new,values=activate_modules(store,Settings(root=tmp_path))
+        assert new.gateway_enabled and values['JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS']=='1234'
+    finally:store.close()
+
+
+def test_undecryptable_credentials_are_visible_and_disable_collection(tmp_path,monkeypatch):
+    import jev_workspace.module_settings as modules
+    path=tmp_path/'jev.env';path.write_text('')
+    store=KingdeeStore(tmp_path/'sqlite.db')
+    try:
+        migrate_modules(store,path)
+        edit(store,path,{'JEV_DINGTALK_APP_SECRET':'foreign-secret','JEV_ATTENDANCE_SCHEDULER_ENABLED':'true'})
+        monkeypatch.setattr(modules,'protect_secret',lambda *args,**kwargs: (_ for _ in ()).throw(ValueError('cannot decrypt')))
+        view=module_view(store)
+        assert view['unavailable_secrets']==['JEV_DINGTALK_APP_SECRET']
+        _,effective=activate_modules(store,Settings(root=tmp_path))
+        assert effective['JEV_ATTENDANCE_SCHEDULER_ENABLED']=='false'
+        assert effective['JEV_DINGTALK_APP_SECRET']==''
+    finally:store.close()
+
+
+def test_collection_parameters_and_legacy_aliases_migrate(tmp_path, monkeypatch):
+    for key in ('JEV_DINGTALK_APP_KEY', 'JEV_DINGTALK_APP_SECRET'):
+        monkeypatch.delenv(key, raising=False)
+    path = tmp_path / 'jev.env'
+    path.write_text('DINGTALK_CLIENT_ID=legacy-key\nJEV_NX_ATTENDANCE_BASE_URL=https://nx.example.test\nJEV_DINGTALK_QPS_INTERVAL_SECONDS=0.4\n', encoding='utf-8')
+    store = KingdeeStore(tmp_path / 'sqlite.db')
+    try:
+        migrate_modules(store, path)
+        _, values = activate_modules(store, Settings(root=tmp_path))
+        assert values['JEV_DINGTALK_APP_KEY'] == 'legacy-key'
+        assert values['JEV_NX_ATTENDANCE_BASE_URL'] == 'https://nx.example.test'
+        assert values['JEV_DINGTALK_QPS_INTERVAL_SECONDS'] == '0.4'
+        assert 'legacy-key' not in json.dumps(module_view(store))
+        for value in ('NaN', 'inf', '-1', 'invalid'):
+            with pytest.raises(HTTPException):
+                edit(store, path, {'JEV_DINGTALK_QPS_INTERVAL_SECONDS': value})
+    finally:
+        store.close()

@@ -98,7 +98,7 @@ def install(app, settings):
     @router.get("/status")
     async def status(request: Request):
         require_admin(request)
-        if not settings.gateway_enabled:
+        if not host.settings.gateway_enabled:
             return {"enabled": False, "ready": False, "message": "网关已隔离关闭", "isolated": True}
         await host.run(lambda service: service.store.list("groups"))
         return {"enabled": True, "ready": True, "isolated": True}

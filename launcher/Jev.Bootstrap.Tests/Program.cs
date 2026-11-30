@@ -21,7 +21,7 @@ if(args.Length==4&&args[0]=="--integration-adopt")
 var passed=0;var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-tests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 void Case(string name,Action test,bool reject=false){var failed=false;try{test();}catch{failed=true;}if(failed!=reject)throw new Exception(name+" unexpected result");passed++;Console.WriteLine("PASS "+name);}
 var entryDirectory=Path.Combine(root,"entry");Directory.CreateDirectory(entryDirectory);var remoteEntry=Path.Combine(entryDirectory,"remote-Jev.Launcher.exe");File.WriteAllText(remoteEntry,"fixture");var entryLayout=InstallLayout.ForExecutable(remoteEntry);
-Case("layout-installs-beside-remote-entry",()=>{if(entryLayout.Root!=entryDirectory||entryLayout.BootstrapExecutable!=Path.Combine(entryDirectory,"Jev.Launcher.exe")||entryLayout.Store!=Path.Combine(entryDirectory,"store")||entryLayout.Downloads!=Path.Combine(entryDirectory,"downloads"))throw new Exception();});
+Case("layout-installs-beside-remote-entry",()=>{if(entryLayout.Root!=entryDirectory||entryLayout.BootstrapExecutable!=Path.Combine(entryDirectory,"Jev.Launcher.exe")||entryLayout.Store!=Path.Combine(entryDirectory,".installation")||entryLayout.Downloads!=Path.Combine(entryDirectory,"downloads"))throw new Exception();});
 Case("layout-rejects-relative-entry",()=>InstallLayout.ForExecutable("remote-Jev.Launcher.exe"),true);
 Case("arguments",()=>{var value=BootstrapOptions.Parse(["--startup","--config",Path.Combine(root,"x.json")]);if(!value.Startup||value.ConfigFile==null)throw new Exception();});
 Case("arguments-update-server",()=>{var value=BootstrapOptions.Parse(["--update-server","https://downloads.example.com/jev"]);if(!value.UpdateServerExplicit||value.UpdateServer!="https://downloads.example.com/jev/")throw new Exception(value.UpdateServer);});
@@ -34,7 +34,7 @@ Case("proxy-prefers-https",()=>{var values=new Dictionary<string,string>{{"HTTPS
 Case("proxy-falls-back-to-http-for-https-downloads",()=>{var values=new Dictionary<string,string>{{"HTTP_PROXY","http://127.0.0.1:7897"}};if(BootstrapHttp.ResolveExplicitProxy(name=>values.GetValueOrDefault(name))?.AbsoluteUri!="http://127.0.0.1:7897/")throw new Exception();});
 Case("proxy-ignores-invalid-schemes",()=>{var values=new Dictionary<string,string>{{"HTTPS_PROXY","file:///tmp/proxy"}};if(BootstrapHttp.ResolveExplicitProxy(name=>values.GetValueOrDefault(name))!=null)throw new Exception();});
 var assetBytes=System.Text.Encoding.UTF8.GetBytes("asset");var sha=Convert.ToHexString(SHA256.HashData(assetBytes)).ToLowerInvariant();
-var manifest=$$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"release-20261128-143214","profile":"production","port":8766,"minimum_bootstrap_version":"0.1.0","full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/v0.3.0/release-20261128-143214-portable.zip","bytes":5,"sha256":"{{sha}}"},"components":[]}""";
+var manifest=$$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"release-20261128-143214","profile":"production","port":8766,"minimum_bootstrap_version":"0.2.0","installation_layout":2,"full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/v0.3.0/release-20261128-143214-portable.zip","bytes":5,"sha256":"{{sha}}"},"components":[]}""";
 Case("manifest-valid",()=>{var value=OnlineManifest.Parse(manifest);if(value.ReleaseId!="release-20261128-143214"||value.FullPackage.Name!="release-20261128-143214-portable.zip")throw new Exception();});
 Case("manifest-custom-server-overrides-assets",()=>{var server=UpdateSource.Normalize("https://downloads.example.com/jev/");var value=OnlineManifest.Parse(manifest,server);if(value.FullPackage.Url.AbsoluteUri!="https://downloads.example.com/jev/release-20261128-143214-portable.zip")throw new Exception(value.FullPackage.Url.AbsoluteUri);});
 Case("manifest-reject-http",()=>OnlineManifest.Parse(manifest.Replace("https://","http://")),true);
@@ -51,12 +51,24 @@ Case("stopped-install-can-update",()=>{if(!BootstrapApplication.CanPrepareStoppe
 Case("drifted-stopped-install-can-offer-recovery",()=>{if(!BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="drifted",pid=(int?)null})))throw new Exception();});
 Case("drifted-live-install-never-updates",()=>{if(BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="drifted",pid=123})))throw new Exception();});
 Case("unmanaged-install-never-updates",()=>{if(BootstrapApplication.CanPrepareStopped(JsonSerializer.SerializeToElement(new{status="unmanaged",pid=(int?)null})))throw new Exception();});
+Case("arguments-explicit-update",()=>{if(!BootstrapOptions.Parse(["--update"]).UpdateRequested)throw new Exception();});
+Case("wait-requires-update",()=>BootstrapOptions.Parse(["--wait-for-pid","1"]),true);
+new BootstrapState("installed-r1",null,"production",entryLayout.ConfigFile,LayoutVersion:2).Save(entryLayout.StateFile);
+var launched=0;using(var offlineHttp=new HttpClient(new RejectNetworkHandler()))using(var sink=new NullProgress()){
+ await new BootstrapApplication(entryLayout,offlineHttp,sink,new Uri("https://invalid.example/"),(_,_)=>launched++).RunAsync(new BootstrapOptions(false,null));
+ Case("installed-startup-no-network-no-controller",()=>{if(launched!=1)throw new Exception();});
+ var failedUpdate=false;try{await new BootstrapApplication(entryLayout,offlineHttp,sink,new Uri("https://invalid.example/"),(_,_)=>launched++).RunAsync(new BootstrapOptions(false,null,UpdateRequested:true));}catch(InvalidOperationException){failedUpdate=true;}
+ Case("explicit-update-network-failure-visible",()=>{if(!failedUpdate||launched!=1)throw new Exception();});
+}
+Case("layout-state-persists-modern",()=>{if(!InstallLayout.ForExecutable(remoteEntry).Modern)throw new Exception();});
+new BootstrapState("legacy",null,"production",entryLayout.ConfigFile).Save(entryLayout.StateFile);
+Case("legacy-state-keeps-old-layout-until-commit",()=>{if(InstallLayout.ForExecutable(remoteEntry).Modern)throw new Exception();});
 Directory.Delete(root,true);Console.WriteLine($"{passed} bootstrap cases passed");
 
 static async Task Integration(string package)
 {
  var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-integration-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
- var layout=new InstallLayout(root,Path.Combine(root,"Jev.Launcher.exe"),Path.Combine(root,"store"),Path.Combine(root,"downloads"),Path.Combine(root,"staging"),Path.Combine(root,"launcher.settings.json"),Path.Combine(root,"bootstrap-state.json"));
+ var layout=InstallLayout.ForExecutable(Path.Combine(root,"Jev.Launcher.exe"));
  var port=FreePort();var handler=new ReleaseHandler(package);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
  try
  {
@@ -65,15 +77,15 @@ static async Task Integration(string package)
   handler.FailHealth=false;await app.RunAsync(new BootstrapOptions(false,null));var state=BootstrapState.Load(layout.StateFile)??throw new Exception("missing state");if(state.CurrentReleaseId!="integration-r1")throw new Exception("wrong first release");
   var controller=new ManagedController(layout,layout.Controller("integration-r1"));var status=controller.Status("production");if(status.GetProperty("status").GetString()!="running")throw new Exception("first install not running");var data=status.GetProperty("data_root").GetString()!;if(!File.Exists(Path.Combine(data,"sqlite.db"))||!File.Exists(Path.Combine(data,"cache.db")))throw new Exception("databases missing");
   var profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
-  handler.Manifest=handler.BuildManifest("integration-r2",port);handler.FailHealth=true;var failed=false;try{await app.RunAsync(new BootstrapOptions(false,null));}catch(InvalidOperationException){failed=true;}if(!failed)throw new Exception("failed health accepted");
+  handler.Manifest=handler.BuildManifest("integration-r2",port);handler.FailHealth=true;var failed=false;try{await app.RunAsync(new BootstrapOptions(false,null,UpdateRequested:true));}catch(InvalidOperationException){failed=true;}if(!failed)throw new Exception("failed health accepted");
   state=BootstrapState.Load(layout.StateFile)??throw new Exception("missing rollback state");if(state.CurrentReleaseId!="integration-r1")throw new Exception("rollback did not restore r1");
   controller=new ManagedController(layout,layout.Controller("integration-r1"));status=controller.Status("production");if(status.GetProperty("status").GetString()!="running")throw new Exception("rollback service not running");profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
   Console.WriteLine("PASS integration-first-install-health-rollback");
   var envFile=Path.Combine(data,"jev.env");File.AppendAllText(envFile,"\n# external change recovery check\n");var configHash=Hash(envFile);
-  handler.FailHealth=false;var rejected=false;try{await app.RunAsync(new BootstrapOptions(false,null));}catch(InvalidOperationException ex){rejected=ex.Message.Contains("配置尚未核对接纳");}
+  handler.FailHealth=false;var rejected=false;try{await app.RunAsync(new BootstrapOptions(false,null,UpdateRequested:true));}catch(InvalidOperationException ex){rejected=ex.Message.Contains("配置尚未核对接纳");}
   if(!rejected||BootstrapState.Load(layout.StateFile)?.CurrentReleaseId!="integration-r1"||Hash(envFile)!=configHash||controller.Status("production").GetProperty("status").GetString()!="drifted")throw new Exception("unconfirmed drift was not preserved and refused");
   var confirmations=0;var repairApp=new BootstrapApplication(layout,http,progress,new Uri("https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/latest/download/jev-release-manifest.json"),(_,_)=>{},TimeSpan.FromSeconds(3),confirmConfiguration:message=>{if(!message.Contains(envFile))throw new Exception("missing config path");confirmations++;return true;});
-  await repairApp.RunAsync(new BootstrapOptions(false,null));controller=new ManagedController(layout,layout.Controller("integration-r2"));status=controller.Status("production");
+  await repairApp.RunAsync(new BootstrapOptions(false,null,UpdateRequested:true));controller=new ManagedController(layout,layout.Controller("integration-r2"));status=controller.Status("production");
   if(confirmations!=1||BootstrapState.Load(layout.StateFile)?.CurrentReleaseId!="integration-r2"||Hash(envFile)!=configHash||status.GetProperty("status").GetString()!="running")throw new Exception("confirmed drift upgrade failed or rewrote settings");
   profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile","production"},{"revision",profile.Revision}},90);
   Console.WriteLine("PASS integration-drift-refusal-explicit-recovery-upgrade");
@@ -93,7 +105,7 @@ static int FreePort(){var listener=new System.Net.Sockets.TcpListener(IPAddress.
 
 static async Task AdjacentDatabaseIntegration(string package,string sourceDatabase,string sourceCacheDatabase)
 {
- var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-adopt-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=new InstallLayout(root,Path.Combine(root,"Jev.Launcher.exe"),Path.Combine(root,"store"),Path.Combine(root,"downloads"),Path.Combine(root,"staging"),Path.Combine(root,"launcher.settings.json"),Path.Combine(root,"bootstrap-state.json"));
+ var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-adopt-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=InstallLayout.ForExecutable(Path.Combine(root,"Jev.Launcher.exe"));
  var adjacentDatabase=Path.Combine(root,"sqlite.db");var adjacentCacheDatabase=Path.Combine(root,"cache.db");File.Copy(sourceDatabase,adjacentDatabase);File.Copy(sourceCacheDatabase,adjacentCacheDatabase);var databaseHash=Hash(adjacentDatabase);var cacheHash=Hash(adjacentCacheDatabase);
  var port=FreePort();var handler=new ReleaseHandler(package);handler.Manifest=handler.BuildManifest("integration-adopt",port);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
  try
@@ -119,7 +131,7 @@ static string Hash(string path){using var stream=File.OpenRead(path);return Conv
 
 static async Task ComponentIntegration(string manifestPath,string assets)
 {
- var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-components-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=new InstallLayout(root,Path.Combine(root,"Jev.Launcher.exe"),Path.Combine(root,"store"),Path.Combine(root,"downloads"),Path.Combine(root,"staging"),Path.Combine(root,"launcher.settings.json"),Path.Combine(root,"bootstrap-state.json"));
+ var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-components-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=InstallLayout.ForExecutable(Path.Combine(root,"Jev.Launcher.exe"));
  var port=FreePort();var manifest=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(manifestPath),"\\\"port\\\"\\s*:\\s*8766","\"port\": "+port);var handler=new DirectoryReleaseHandler(manifest,assets);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
  try
  {
@@ -154,7 +166,7 @@ sealed class ReleaseHandler(string package):HttpMessageHandler
  private readonly HttpMessageInvoker _inner=new(new HttpClientHandler(),true);public string Manifest{get;set;}="";public bool FailHealth{get;set;}
  public string BuildManifest(string release,int port)
  {
-  var bytes=new FileInfo(package).Length;using var stream=File.OpenRead(package);var sha=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();return $$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"{{release}}","profile":"production","port":{{port}},"minimum_bootstrap_version":"0.1.0","full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/test/release-20261128-143214-portable.zip","bytes":{{bytes}},"sha256":"{{sha}}"},"components":[]}""";
+  var bytes=new FileInfo(package).Length;using var stream=File.OpenRead(package);var sha=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();return $$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"{{release}}","profile":"production","port":{{port}},"minimum_bootstrap_version":"0.2.0","installation_layout":2,"full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/test/release-20261128-143214-portable.zip","bytes":{{bytes}},"sha256":"{{sha}}"},"components":[]}""";
  }
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
  {
@@ -177,3 +189,5 @@ sealed class DirectoryReleaseHandler(string manifest,string assets):HttpMessageH
  }
  protected override void Dispose(bool disposing){if(disposing)_inner.Dispose();base.Dispose(disposing);}
 }
+
+sealed class RejectNetworkHandler:HttpMessageHandler{protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>throw new HttpRequestException("offline fixture");}
