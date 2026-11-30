@@ -156,4 +156,5 @@ await ExitCase("exit-unconfirmed-drift-must-not-pretend-stopped",async()=>{
  try{await ExitLifecycle.RunAsync(gate,()=>Task.FromResult(new ServiceSnapshot("drifted",1,false,false)),_=>true,(_,_)=>Task.CompletedTask,()=>exited=true);}catch(InvalidOperationException){rejected=true;}
  if(!rejected||exited)throw new Exception("unsafe exit");
 });
+Case("exit-cancel-clears-waiting-message",()=>{if(!mainCode.Contains("var exited=await ExitLifecycle.RunAsync")||!mainCode.Contains("if(!exited)Notify(\"已取消退出，服务状态未更改。\")"))throw new Exception("cancel leaves misleading exit notice");});
 Console.WriteLine($"TOTAL INCLUDING EXIT: {passed} passed");

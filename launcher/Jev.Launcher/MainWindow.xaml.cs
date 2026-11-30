@@ -214,7 +214,7 @@ public partial class MainWindow : Window
   try{
    RestoreWindow();if(!ConfirmNavigationLoss(data:true,settings:true,discard:false))return;
    Notify("正在核对服务，完成后退出…");
-   await ExitLifecycle.RunAsync(_gate,ReadState,state=>{
+   var exited=await ExitLifecycle.RunAsync(_gate,ReadState,state=>{
     var prompt=update?"停止服务并检查更新？确认后退出当前控制台；只有你执行此操作才会访问更新服务器。":state.Status=="stopped"?"退出 JEV？":"退出 JEV 将先正常停止当前服务。正在进行的访问可能中断；服务未确认停止时主程序不会假装退出。";
     return MessageBox.Show(this,prompt,"退出 JEV",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;
    },async(action,revision)=>{Notify("正在停止服务，请稍候…");await _client.ControlAsync(action,revision);},()=>{
@@ -226,6 +226,7 @@ public partial class MainWindow : Window
     }
     _exit=true;_tray.Visible=false;_tray.Dispose();System.Windows.Application.Current.Shutdown();
    });
+   if(!exited)Notify("已取消退出，服务状态未更改。");
   }catch(Exception ex){Notify("未退出："+ex.Message,true);Record("退出未完成；保留控制台与服务状态。");}
   finally{if(!_exit){_busy=false;SettingsNav.IsEnabled=true;SettingsPanel.IsEnabled=true;DataPanel.IsEnabled=true;_timer.Start();UpdateButtons();}}
  }
