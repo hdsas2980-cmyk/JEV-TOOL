@@ -17,7 +17,7 @@ test('authentication gate disposes private views and preserves existing navigati
   assert.match(main,/gatewayMountSequence\+\+/); assert.match(main,/showAuthenticationGate\(false, message\)/);
   assert.match(main,/if \(!state.session.authenticated\) \{ openLogin\(\); return; \}/);
   assert.match(main,/await logout\(\); openLogin\(\)/);
-  assert.match(main,/if \(!state.session.authenticated\) return;/);
+  assert.match(main,/clearAuthentication\(\)/);
   assert.doesNotMatch(code('../src/auth-dialog.js'), /localStorage|sessionStorage|location.href/);
 });
 test('401 resets credentials once; 403 and invalid login do not cause expiry loops; stale 401 cannot clear fresh login', async () => {

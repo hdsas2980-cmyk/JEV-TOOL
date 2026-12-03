@@ -20,10 +20,18 @@ from .db_drivers import driver_status, sqlite_connect
 from .settings_api import read_config
 from .storage_portability import (
     inspect_source,
+    legacy_tables_present,
+    mark_current_profile,
     migration_preflight,
     portability_summary,
 )
-from .storage_schema import CREATE_ORDER, GENERATED_COLUMNS, PORTABLE_TABLES
+from .storage_schema import (
+    CREATE_ORDER,
+    CURRENT_CREATE_ORDER,
+    GENERATED_COLUMNS,
+    PORTABLE_TABLES,
+    contract_order,
+)
 
 
 class DataError(ValueError):
@@ -106,7 +114,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _backup(root, include_cache=True, reason="manual", *, only_files=None):
+def _backup(root, include_cache=True, reason="manual", *, only_files=None, collection_database=None):
+    if collection_database is not None:
+        from .collection_store import database_name
+        collection_database = database_name(collection_database)
+        if tuple(only_files or ()) != (collection_database + ".db",):
+            raise DataError("采集备份范围不匹配。")
     root = root.resolve()
     base = safe_path(root, "backups"); base.mkdir(exist_ok=True)
     name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
@@ -115,6 +128,8 @@ def _backup(root, include_cache=True, reason="manual", *, only_files=None):
         manifest = {"format": "jev-backup-v1", "created_at": datetime.now(UTC).isoformat(),
                     "reason": reason, "consistency": "per-database-online-snapshot", "includes_env_credentials": False, "contains_business_data": True,
                     "restore_scope": "same-installation-and-DPAPI-account", "files": []}
+        if collection_database is not None:
+            manifest["collection_target"] = {"database": collection_database}
         candidates = only_files if only_files is not None else (("sqlite.db", "cache.db", "JEV_SC.db") if unified(root) else FILES)
         for relative in candidates:
             if not include_cache and relative == "cache.db":
@@ -309,6 +324,15 @@ def verify_backup(root, backup_id):
     for row in manifest["files"]:
         name = row["path"]
         allowed = set(FILES) if format_name == "jev-backup-v1" else {"database.bak", "database.sql"}
+        if "collection_target" in manifest:
+            from .collection_store import database_name
+            scope = manifest["collection_target"]
+            if format_name != "jev-backup-v1" or not isinstance(scope, dict) or set(scope) != {"database"}:
+                raise DataError("采集备份范围无效。")
+            allowed = {database_name(scope["database"]) + ".db"}
+            if len(manifest["files"]) != 1:
+                raise DataError("采集备份仅包含所选数据库。")
+
         if name not in allowed or name in names:
             raise DataError("备份清单路径无效。")
         names.add(name)
@@ -372,8 +396,11 @@ def copy_table(source, target, table):
 
 def _upgrade_unified_sqlite(root: Path) -> bool:
     """Apply repository-owned SQLite schema upgrades before portability checks."""
-    if inspect_source(root, "unified")["contract_ok"]:
-        return False
+    initial = inspect_source(root, "unified")
+    if not initial['profile_marker_ok']:
+        raise DataError('当前存储合同标记与实际对象不一致，拒绝整理。')
+    if initial['contract_ok']:
+        return mark_current_profile(safe_path(root, 'sqlite.db')) if not initial['include_legacy'] else False
     core = safe_path(root, "sqlite.db")
     cache = safe_path(root, "cache.db")
     before = {
@@ -386,9 +413,13 @@ def _upgrade_unified_sqlite(root: Path) -> bool:
 
     GatewayStore(core)
     kingdee = KingdeeStore(core)
-    attendance = AttendanceStore(cache, job_path=core)
+    if legacy_tables_present(root):
+        AttendanceStore(cache, job_path=core).close()
+    else:
+        # An empty cache is intentional; retired attendance tables must not reappear.
+        with closing(sqlite_connect(cache)) as db:
+            db.execute('PRAGMA user_version=1')
     kingdee.close()
-    attendance.close()
     for path in (core, cache):
         with closing(sqlite_connect(path, timeout=2)) as database:
             busy, _, _ = database.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
@@ -396,7 +427,9 @@ def _upgrade_unified_sqlite(root: Path) -> bool:
                 raise DataError("统一SQLite升级后无法取得独占维护权限。")
     report = inspect_source(root, "unified")
     if not report["contract_ok"]:
-        raise DataError("统一SQLite升级后仍未通过14表合同核对，未继续迁移。")
+        raise DataError("统一SQLite升级后仍未通过存储合同核对，未继续迁移。")
+    if not report["include_legacy"]:
+        mark_current_profile(core)
     after = {"core": digest(core), "cache": digest(cache)}
     return before != after
 
@@ -481,7 +514,7 @@ def status(root):
             "external_switch_available": mode == "unified" and engine == "sqlite" and saved.get("JEV_STORAGE_TARGET") in {"mssql", "mysql"},
             "external_rollback_available": rollback_available,
             "switch_message": ("外部仓储适配已可迁移；必须停服并使用专用空目标库。" if engine == "sqlite" else
-                               "当前运行于外部数据库；回退会先备份外部库，无新增写入时核对后直切，有新增写入时反向迁移全部14表。"),
+                               "当前运行于外部数据库；回退会先备份外部库，无新增写入时核对后直切，有新增写入时反向迁移该安装合同内的全部表。"),
             "files": [{"role": role, "path": str(path), "bytes": path.stat().st_size if path.exists() else 0}
                       for role, path in active_paths.items()],
             "drivers": driver_status(), "backups": backup_history(root),
@@ -560,13 +593,13 @@ def _sqlite_table_snapshot(root: Path) -> dict[str, dict]:
     }
     try:
         result = {}
-        for table in CREATE_ORDER:
+        for table in (CREATE_ORDER if legacy_tables_present(root) else CURRENT_CREATE_ORDER):
             contract = PORTABLE_TABLES[table]
             columns = [column.name for column in contract.columns]
-            order = ",".join(quote(name) for name in contract.primary_key)
+            row_order = ",".join(quote(name) for name in contract.primary_key)
             rows = sources[contract.database].execute(
                 f"SELECT {','.join(quote(name) for name in columns)} "
-                f"FROM {quote(table)} ORDER BY {order}"
+                f"FROM {quote(table)} ORDER BY {row_order}"
             ).fetchall()
             result[table] = {
                 "rows": rows,
@@ -581,17 +614,22 @@ def _sqlite_table_snapshot(root: Path) -> dict[str, dict]:
 
 def _external_table_snapshot(connection, engine: str) -> dict:
     """Capture all business rows plus allocation high-water marks."""
+    from .storage_external import verify_target_schema
+    schema = verify_target_schema(connection, engine)
+    if not schema['contract_ok']:
+        raise DataError('外部核心库合同不完整，不能反向迁移。')
+    order = CREATE_ORDER if schema['business_tables'] == len(CREATE_ORDER) else CURRENT_CREATE_ORDER
     q = (lambda name: f"[{name}]") if engine == "mssql" else (lambda name: f"`{name}`")
     cursor = connection.cursor()
     try:
         tables = {}
-        for table in CREATE_ORDER:
+        for table in order:
             contract = PORTABLE_TABLES[table]
             columns = [column.name for column in contract.columns]
-            order = ",".join(q(name) for name in contract.primary_key)
+            row_order = ",".join(q(name) for name in contract.primary_key)
             cursor.execute(
                 f"SELECT {','.join(q(name) for name in columns)} "
-                f"FROM {q(table)} ORDER BY {order}"
+                f"FROM {q(table)} ORDER BY {row_order}"
             )
             rows = [tuple(row) for row in cursor.fetchall()]
             tables[table] = {
@@ -606,7 +644,7 @@ def _external_table_snapshot(connection, engine: str) -> dict:
         counters = {str(row[0]): int(row[1]) for row in cursor.fetchall()}
         identities = {}
         for (table, _column), strategy in GENERATED_COLUMNS.items():
-            if strategy != "identity":
+            if strategy != "identity" or table not in tables:
                 continue
             if engine == "mssql":
                 cursor.execute(f"SELECT CONVERT(bigint, IDENT_CURRENT(N'{table}'))")
@@ -644,11 +682,13 @@ def _build_sqlite_from_external(staging: Path, external: dict) -> dict[str, dict
     from .gateway.storage import GatewayStore
     from .storage_portability import inspect_source
 
+    order = contract_order(external["tables"])
     core_path = staging / "sqlite.db"
     cache_path = staging / "cache.db"
     KingdeeStore(core_path).close()
     GatewayStore(core_path)
-    AttendanceStore(cache_path, job_path=core_path).close()
+    if order == CREATE_ORDER:
+        AttendanceStore(cache_path, job_path=core_path).close()
     databases = {
         "core": sqlite_connect(core_path),
         "cache": sqlite_connect(cache_path),
@@ -656,12 +696,12 @@ def _build_sqlite_from_external(staging: Path, external: dict) -> dict[str, dict
     try:
         for database in databases.values():
             database.execute("PRAGMA foreign_keys=OFF")
-        for table in reversed(CREATE_ORDER):
+        for table in reversed(order):
             contract = PORTABLE_TABLES[table]
             databases[contract.database].execute(f"DELETE FROM {quote(table)}")
         core = databases["core"]
         core.execute("DELETE FROM _jev_sequence_counters")
-        for table in CREATE_ORDER:
+        for table in order:
             contract = PORTABLE_TABLES[table]
             columns = [column.name for column in contract.columns]
             rows = external["tables"][table]["rows"]
@@ -674,6 +714,8 @@ def _build_sqlite_from_external(staging: Path, external: dict) -> dict[str, dict
                 for start in range(0, len(normalized), 500):
                     databases[contract.database].executemany(sql, normalized[start:start + 500])
         for (table, column), strategy in GENERATED_COLUMNS.items():
+            if table not in order:
+                continue
             high = max(
                 [int(row[[item.name for item in PORTABLE_TABLES[table].columns].index(column)] or 0)
                  for row in external["tables"][table]["rows"]] or [0]
@@ -713,9 +755,9 @@ def _build_sqlite_from_external(staging: Path, external: dict) -> dict[str, dict
             database.close()
     report = inspect_source(staging, "unified")
     if not report["contract_ok"]:
-        raise DataError("外部数据反向整理后的14表合同核验失败。")
+        raise DataError("外部数据反向整理后的存储合同核验失败。")
     verification = _sqlite_table_snapshot(staging)
-    for table in CREATE_ORDER:
+    for table in order:
         expected = external["tables"][table]
         if (verification[table]["count"] != expected["count"]
                 or verification[table]["digest"] != expected["digest"]):
@@ -724,7 +766,7 @@ def _build_sqlite_from_external(staging: Path, external: dict) -> dict[str, dict
 
 
 def migrate_to_external(root: Path, *, held_service_guard: bool = False):
-    """Copy all fourteen tables to one empty external target, verify, then switch."""
+    """Copy the complete current or legacy profile without dropping preserved data."""
     from .runtime import service_guard
     from .storage_external import connect_external, create_target_schema, target_tables
 
@@ -744,6 +786,7 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                 raise DataError("请选择MSSQL或MySQL目标数据库。")
             if saved.get("JEV_STORAGE_ENGINE", "sqlite") != "sqlite":
                 raise DataError("当前运行数据库已不是SQLite，未重复迁移。")
+            order = CREATE_ORDER if legacy_tables_present(root) else CURRENT_CREATE_ORDER
             preflight = migration_preflight(root, saved, "unified")
             if not preflight["ready_for_external_migration"]:
                 raise DataError("外部迁移预检未通过，未连接或写入目标数据库。")
@@ -753,7 +796,7 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                 existing = target_tables(target, engine)
                 if existing:
                     raise DataError("目标数据库不是空库，未创建或覆盖业务表。")
-                schema = create_target_schema(target, engine)
+                schema = create_target_schema(target, engine, include_legacy=order == CREATE_ORDER)
                 source_paths = paths(root)
                 sources = {
                     "core": sqlite_connect(source_paths["core"]),
@@ -764,16 +807,16 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                     counts = {}
                     digests = {}
                     try:
-                        for table in CREATE_ORDER:
+                        for table in order:
                             contract = PORTABLE_TABLES[table]
                             source = sources[contract.database]
                             columns = [column.name for column in contract.columns]
                             quoted_source = '"' + table + '"'
-                            order = ",".join('"' + name + '"' for name in contract.primary_key)
+                            row_order = ",".join('"' + name + '"' for name in contract.primary_key)
                             selected_columns = ",".join('"' + name + '"' for name in columns)
                             rows = source.execute(
                                 f"SELECT {selected_columns} "
-                                f"FROM {quoted_source} ORDER BY {order}"
+                                f"FROM {quoted_source} ORDER BY {row_order}"
                             ).fetchall()
                             counts[table] = len(rows)
                             digests[table] = _row_digest(rows)
@@ -794,6 +837,8 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                             if engine == "mssql" and identity:
                                 cursor.execute(f"SET IDENTITY_INSERT {q(table)} OFF")
                         for (table, column), strategy in GENERATED_COLUMNS.items():
+                            if table not in order:
+                                continue
                             q = (lambda name: f"[{name}]") if engine == "mssql" else (lambda name: f"`{name}`")
                             high = sources[PORTABLE_TABLES[table].database].execute(
                                 f'SELECT COALESCE(MAX("{column}"),0) FROM "{table}"'
@@ -816,13 +861,13 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                     verification = {}
                     cursor = target.cursor()
                     try:
-                        for table in CREATE_ORDER:
+                        for table in order:
                             contract = PORTABLE_TABLES[table]
                             q = (lambda name: f"[{name}]") if engine == "mssql" else (lambda name: f"`{name}`")
                             columns = [column.name for column in contract.columns]
-                            order = ",".join(q(name) for name in contract.primary_key)
+                            row_order = ",".join(q(name) for name in contract.primary_key)
                             cursor.execute(
-                                f"SELECT {','.join(q(name) for name in columns)} FROM {q(table)} ORDER BY {order}"
+                                f"SELECT {','.join(q(name) for name in columns)} FROM {q(table)} ORDER BY {row_order}"
                             )
                             rows = cursor.fetchall()
                             verification[table] = {
@@ -837,10 +882,13 @@ def migrate_to_external(root: Path, *, held_service_guard: bool = False):
                 finally:
                     for source in sources.values():
                         source.close()
+                from .storage_external import core_identity
+                database_identity = core_identity(target, engine)
             finally:
                 target.close()
             manifest = {
                 "format": "jev-external-migration-v1",
+                "database_identity": database_identity,
                 "created_at": datetime.now(UTC).isoformat(),
                 "engine": engine,
                 "database": saved.get("JEV_STORAGE_DATABASE", ""),
@@ -878,6 +926,10 @@ def rollback_from_external(root: Path, *, held_service_guard: bool = False):
             engine = saved.get("JEV_STORAGE_ENGINE", "sqlite")
             if engine not in {"mssql", "mysql"} or saved.get("JEV_STORAGE_TARGET") != engine:
                 raise DataError("当前运行数据库不是可回退的MSSQL/MySQL配置。")
+            from .collection.storage_retirement_external import assert_ready
+            from .collection.storage_retirement_alignment import assert_local_ready
+            assert_ready(saved)
+            assert_local_ready(root)
             migration_path = safe_path(root, ".jev-external-migration.json")
             try:
                 migration = json.loads(migration_path.read_text("utf-8"))
@@ -886,31 +938,40 @@ def rollback_from_external(root: Path, *, held_service_guard: bool = False):
             if (migration.get("format") != "jev-external-migration-v1"
                     or migration.get("engine") != engine
                     or migration.get("database") != saved.get("JEV_STORAGE_DATABASE")
-                    or set(migration.get("tables", {})) != set(CREATE_ORDER)):
+                    or not isinstance(migration.get("tables"), dict)):
                 raise DataError("外部迁移清单与当前运行数据库不一致，禁止回退。")
 
+            try:
+                order = contract_order(migration['tables'])
+            except ValueError:
+                raise DataError('外部迁移清单范围不符合完整存储合同，禁止回退。') from None
             target = connect_external(saved)
             try:
                 external = _external_table_snapshot(target, engine)
             finally:
                 target.close()
+            if set(external['tables']) != set(order):
+                raise DataError('外部核心库范围已变化，请核对退役或迁移清单，禁止回退。')
             external_matches_migration = all(
                 external["tables"][table]["count"] == migration["tables"][table]["rows"]
                 and external["tables"][table]["digest"] == migration["tables"][table]["digest"]
-                for table in CREATE_ORDER
+                for table in order
             )
             local = None
             local_matches_migration = False
             if unified(root):
                 try:
                     local = _sqlite_table_snapshot(root)
+                except (OSError, ValueError):
+                    local = None
+                if local is not None:
+                    if set(local) != set(order):
+                        raise DataError("本地SQLite存储合同范围与迁移清单不一致，禁止回退或覆盖。")
                     local_matches_migration = all(
                         local[table]["count"] == migration["tables"][table]["rows"]
                         and local[table]["digest"] == migration["tables"][table]["digest"]
-                        for table in CREATE_ORDER
+                        for table in order
                     )
-                except (OSError, ValueError):
-                    local = None
 
             external_backup = _external_backup(root, saved, "before-external-rollback")
             mode = "direct" if external_matches_migration and local_matches_migration else "reverse-migration"
@@ -959,7 +1020,7 @@ def rollback_from_external(root: Path, *, held_service_guard: bool = False):
                             and verification[table]["digest"] == external["tables"][table]["digest"]
                         ),
                     }
-                    for table in CREATE_ORDER
+                    for table in order
                 },
             }
             if not all(row["matches_external"] for row in rollback_manifest["tables"].values()):
@@ -974,8 +1035,8 @@ def rollback_from_external(root: Path, *, held_service_guard: bool = False):
                 "engine": "sqlite",
                 "switched": True,
                 "mode": mode,
-                "tables": len(CREATE_ORDER),
-                "rows": sum(external["tables"][table]["count"] for table in CREATE_ORDER),
+                "tables": len(order),
+                "rows": sum(external["tables"][table]["count"] for table in order),
                 "external_backup": external_backup,
                 "local_backup": local_backup,
             }

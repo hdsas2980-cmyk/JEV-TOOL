@@ -164,8 +164,84 @@ foreach(var host in new[]{"127.0.0.1","127.0.0.2","::1","localhost"})Case("acces
 foreach(var host in new[]{"0.0.0.0","::","192.168.130.2"})Case("access-external-"+host,()=>{if(!ExternalAccessPolicy.IsExternal(host))throw new Exception();});
 Case("access-switch-single-config-owner",()=>{if(ExternalAccessPolicy.HostFor(true)!="0.0.0.0"||ExternalAccessPolicy.HostFor(false)!="127.0.0.1")throw new Exception();});
 Case("navigation-exactly-three-primary-pages",()=>{var doc=System.Xml.Linq.XDocument.Parse(xaml);System.Xml.Linq.XNamespace x="http://schemas.microsoft.com/winfx/2006/xaml";var nav=doc.Descendants().Single(n=>(string?)n.Attribute(x+"Name")=="SettingsNav");var labels=nav.Elements().Select(n=>(string?)n.Attribute("Content")).ToArray();if(!labels.SequenceEqual(new[]{"服务状态","系统设置","数据管理"}))throw new Exception(string.Join(",",labels));});
-Case("data-collection-is-secondary-tab",()=>{if(!xaml.Contains("DataSections")||!xaml.Contains("运行库与备份")||!xaml.Contains("采集存储")||!mainCode.Contains("DataSections.Visibility=_group==\"collection\""))throw new Exception();});
 Case("system-merges-account-and-deployment",()=>{if(!mainCode.Contains("_group==\"system\"&&itemGroup==\"security\"")||!mainCode.Contains("AppendNetworkControls();AppendAccountControls();"))throw new Exception();});
 var networkCode=File.ReadAllText(Path.Combine(launcherRoot,"Jev.Launcher","MainWindow.Network.cs"));
 Case("lan-switch-confirms-production-without-firewall-mutation",()=>{if(!networkCode.Contains("MessageBoxButton.OKCancel")||!networkCode.Contains("production")||networkCode.Contains("netsh")||networkCode.Contains("New-NetFirewallRule"))throw new Exception();});
 Console.WriteLine($"TOTAL INCLUDING EXIT: {passed} passed");
+
+Case("collection-gui-removed",()=>{if(xaml.Contains("CollectionDataTab")||mainCode.Contains("AppendCollectionControls")||mainCode.Contains("JEV_COLLECTION_"))throw new Exception("collection UI remains");});
+Case("navigation-latest-read-wins",()=>{var n=new NavigationEpoch();var a=n.Enter("settings");var b=n.Enter("data");var c=n.Enter("settings");if(n.IsCurrent(a,"settings")||n.IsCurrent(b,"data")||!n.IsCurrent(c,"settings"))throw new Exception();});
+Case("navigation-service-invalidates-reads",()=>{var n=new NavigationEpoch();var a=n.Enter("data");n.Enter("service");if(n.IsCurrent(a,"data"))throw new Exception();});
+
+
+Case("host-identity-rejects-pid-reuse",()=>{
+ var p=new HostProcess(123,@"C:\JEV\Jev.Launcher.exe",42,true,"launcher");
+ if(!HostInstancePolicy.SameIdentity(p,p)||HostInstancePolicy.SameIdentity(p,p with{Created=43})||HostInstancePolicy.SameIdentity(p,p with{Pid=124})||HostInstancePolicy.SameIdentity(p,p with{Image=@"C:\other.exe"})||HostInstancePolicy.SameIdentity(p,p with{Verified=false}))throw new Exception();
+});
+Case("host-bootstrap-is-not-installed-launcher",()=>{if(HostInstancePolicy.IsProgramLayout(@"C:\Downloads\Jev.Launcher.exe","launcher",_=>false))throw new Exception();});
+Case("host-installed-layout-requires-gui-and-identity",()=>{
+ var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase){@"C:\JEV\BUILD-IDENTITY.json",@"C:\JEV\frontend\index.html",@"C:\JEV\GUI\Jev.Launcher.dll"};
+ if(!HostInstancePolicy.IsProgramLayout(@"C:\JEV\Jev.Launcher.exe","launcher",files.Contains)||!HostInstancePolicy.IsProgramLayout(@"C:\JEV\Runtime\jev-runtime.exe","runtime",files.Contains))throw new Exception();
+ files.Remove(@"C:\JEV\BUILD-IDENTITY.json");if(HostInstancePolicy.IsProgramLayout(@"C:\JEV\Runtime\jev-runtime.exe","runtime",files.Contains))throw new Exception();
+});
+Case("host-global-lock-independent-of-root-port",()=>{if(HostInstancePolicy.MutexName!="Global\\JEV.Launcher.SingleHost.v1")throw new Exception();});
+Case("host-port-occupied-no-termination",()=>{
+ var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();
+ try{var port=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;bool rejected=false;try{HostInstancePolicy.CheckPort(port);}catch(InvalidOperationException){rejected=true;}if(!rejected||!listener.Server.IsBound)throw new Exception();}finally{listener.Stop();}
+});
+await ExitCase("host-unverified-force-rejected",async()=>{bool rejected=false;try{await HostInstancePolicy.ForceExactAsync(new(Environment.ProcessId,"unknown",0,false,"runtime"));}catch(InvalidOperationException){rejected=true;}if(!rejected)throw new Exception();});
+await ExitCase("host-changed-identity-force-rejected",async()=>{
+ using var self=System.Diagnostics.Process.GetCurrentProcess();bool rejected=false;
+ try{await HostInstancePolicy.ForceExactAsync(new(self.Id,self.MainModule!.FileName,self.StartTime.ToUniversalTime().Ticks+1,true,"runtime"));}catch(InvalidOperationException){rejected=true;}if(!rejected)throw new Exception();
+});
+Case("host-unregistered-process-is-not-helper",()=>{if(LauncherClient.IsControlHelper(Environment.ProcessId,0))throw new Exception();});
+Case("navigation-same-page-new-read-invalidates-old",()=>{var n=new NavigationEpoch();var a=n.Enter("data");var b=n.Enter("data");if(n.IsCurrent(a,"data")||!n.IsCurrent(b,"data"))throw new Exception();});
+Case("navigation-read-errors-cannot-save-stale-config",()=>{if(!mainCode.Contains("_configuration=null;ClearSecretEditors()")||!mainCode.Contains("SaveSettingsButton.IsEnabled=_configuration!=null"))throw new Exception();});
+
+await ExitCase("navigation-cache-coalesces-cold-reads",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));int reads=0;var ready=new TaskCompletionSource<int>();
+ Task<int> Read(){reads++;return ready.Task;}
+ var first=cache.ReadAsync(Read);var second=cache.ReadAsync(Read);if(first!=second||reads!=1)throw new Exception();
+ ready.SetResult(7);if(await first!=7||await second!=7||!cache.TryGet(out var v)||v!=7)throw new Exception();
+});
+await ExitCase("navigation-cache-thirty-switches-one-read",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));int reads=0;
+ for(int i=0;i<30;i++)if(await cache.ReadAsync(()=>Task.FromResult(++reads))!=1)throw new Exception();
+ if(reads!=1)throw new Exception();
+});
+await ExitCase("navigation-cache-expiry-and-explicit-refresh",async()=>{
+ var now=DateTimeOffset.UtcNow;var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(10),()=>now);int reads=0;
+ Task<int> Read()=>Task.FromResult(++reads);
+ await cache.ReadAsync(Read);now+=TimeSpan.FromSeconds(11);
+ if(!cache.TryGet(out var old)||old!=1||await cache.ReadAsync(Read)!=2||await cache.ReadAsync(Read,true)!=3)throw new Exception();
+});
+await ExitCase("navigation-cache-failure-preserves-snapshot-and-retries",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));await cache.ReadAsync(()=>Task.FromResult(1));bool failed=false;
+ try{await cache.ReadAsync(()=>Task.FromException<int>(new Exception("offline")),true);}catch{failed=true;}
+ if(!failed||!cache.TryGet(out var old)||old!=1||await cache.ReadAsync(()=>Task.FromResult(2),true)!=2)throw new Exception();
+});
+await ExitCase("navigation-cache-mutation-does-not-revive-old-read",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));var old=new TaskCompletionSource<int>();var first=cache.ReadAsync(()=>old.Task);
+ cache.Invalidate();if(cache.TryGet(out _))throw new Exception();
+ if(await cache.ReadAsync(()=>Task.FromResult(2))!=2)throw new Exception();
+ old.SetResult(1);await first;
+ if(!cache.TryGet(out var value)||value!=2)throw new Exception();
+});
+await ExitCase("navigation-cache-old-failure-does-not-clear-new-read",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));var old=new TaskCompletionSource<int>();var first=cache.ReadAsync(()=>old.Task);
+ cache.Invalidate();var next=new TaskCompletionSource<int>();var second=cache.ReadAsync(()=>next.Task);
+ old.SetException(new Exception("old"));try{await first;}catch{}
+ if(cache.ReadAsync(()=>Task.FromResult(3))!=second)throw new Exception();next.SetResult(2);await second;
+});
+await ExitCase("navigation-cache-synchronous-failure-can-retry",async()=>{
+ var cache=new NavigationReadCache<int>(TimeSpan.FromSeconds(30));bool failed=false;
+ try{await cache.ReadAsync(()=>throw new Exception("sync"));}catch{failed=true;}
+ if(!failed||await cache.ReadAsync(()=>Task.FromResult(4))!=4)throw new Exception();
+});
+Case("navigation-background-refresh-preserves-user-edits",()=>{
+ if(!mainCode.Contains("cached&&HasPendingSettings()")||!dataCode.Contains("cached&&HasPendingData()"))throw new Exception();
+});
+Case("navigation-data-read-is-concurrent-and-not-dimmed",()=>{
+ if(!dataCode.Contains("Task.WhenAll(settingsRead,dataRead)")||dataCode.Contains("DataPanel.Opacity=.45"))throw new Exception();
+});
+Console.WriteLine($"TOTAL FINAL: {passed} passed");

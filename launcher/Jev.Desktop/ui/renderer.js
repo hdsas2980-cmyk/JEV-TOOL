@@ -1,0 +1,123 @@
+const api=window.jevDesktop;
+const content=document.querySelector('#content'),names={status:'服务状态',settings:'系统设置',data:'数据管理'};
+const state={page:'status',epoch:0,snapshots:{},dirty:false,busy:false,queued:null,secretTimers:[],importPreview:null,legacyPreview:null,legacyRestore:null,legacyAlignment:null};
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eye='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const button=(text,action,style='secondary',extra='')=>`<button class="button ${style}" data-action="${action}" ${extra}>${text}</button>`;
+const card=(title,body,extra='')=>`<article class="card"><div class="card-heading"><h2>${title}</h2>${extra}</div>${body}</article>`;
+let toastTimer;
+function toast(message,error=false){const box=document.querySelector('#toast');box.textContent=message;box.dataset.error=String(error);box.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.hidden=true,error?7000:3500);}
+function ask(title,text,label='确认'){
+ const dialog=document.querySelector('#confirm-dialog');if(dialog.open||dialog.dataset.pending)return Promise.resolve(false);
+ dialog.dataset.pending='true';dialog.querySelector('h2').textContent=title;dialog.querySelector('p').textContent=text;dialog.querySelector('[data-dialog=accept]').textContent=label;
+ return new Promise(resolve=>{let accepted=false;dialog.onclick=event=>{const action=event.target.closest('[data-dialog]')?.dataset.dialog;if(action){accepted=action==='accept';dialog.close();}};dialog.onclose=()=>{dialog.onclick=null;dialog.onclose=null;delete dialog.dataset.pending;resolve(accepted);};dialog.showModal();});
+}
+function hideSecrets(){for(const input of content.querySelectorAll('input[data-secret]'))input.type='password';for(const timer of state.secretTimers)clearTimeout(timer);state.secretTimers=[];}
+window.addEventListener('blur',hideSecrets);
+function read(page){if(page==='status')return Promise.all([api.status(),api.hostInfo()]).then(([service,host])=>({service,host}));if(page==='settings')return api.settings().then(settings=>({settings}));return Promise.all([api.settings(),api.dataStatus()]).then(([settings,data])=>({settings,data}));}
+async function navigate(page,{refresh=false}={}){
+ if(!Object.hasOwn(names,page))return;
+ if(state.busy){state.queued=page;return;}
+ if(state.dirty&&!await ask('放弃未保存的修改？','已保存的配置不变；当前输入尚未写入。','放弃修改'))return;
+ hideSecrets();state.dirty=false;state.page=page;const epoch=++state.epoch;
+ document.querySelector('#page-title').textContent=names[page];for(const tab of document.querySelectorAll('[data-page]'))tab.classList.toggle('active',tab.dataset.page===page);
+ if(state.snapshots[page]&&!refresh)render(state.snapshots[page]);else content.innerHTML='<div class="skeleton" aria-label="读取中"></div>';
+ try{if(refresh)await api.refresh();const data=await read(page);if(epoch!==state.epoch||state.dirty||state.busy)return;state.snapshots[page]=data;render(data);}catch(error){if(epoch===state.epoch&&(state.dirty||state.busy)){toast('后台读取失败；当前输入已保留，请保存或放弃后再刷新。',true);}else if(epoch===state.epoch){content.innerHTML=`<div class="inline-error">${esc(error.message)}</div>${button('重试','reload')}`;}}
+}
+function settingField(item){
+ const value=item.secret?'':item.value??'',id='field-'+item.key;
+ if(item.kind==='boolean')return `<div class="check-row"><input id="${id}" type="checkbox" data-key="${item.key}" ${value==='true'?'checked':''}><label for="${id}">${esc(item.label)}</label></div>`;
+ let input;
+ if(item.kind==='choice')input=`<select id="${id}" data-key="${item.key}">${Object.entries(item.options).map(([key,title])=>`<option value="${esc(key)}" ${key===value?'selected':''}>${esc(title)}</option>`).join('')}</select>`;
+ else input=`<input id="${id}" data-key="${item.key}" type="${item.secret?'password':item.kind==='integer'?'number':'text'}" value="${esc(value)}" ${item.secret?'data-secret autocomplete="new-password"':''} ${item.minimum!==undefined?`min="${item.minimum}" max="${item.maximum}"`:''} placeholder="${item.secret&&item.configured?'已配置；留空保持不变':''}">`;
+ if(item.secret)input=`<div class="secret-wrap">${input}<button type="button" class="eye" data-action="eye" data-input="${id}" aria-label="显示或隐藏${esc(item.label)}">${eye}</button></div>`;
+ return `<div class="field"><label for="${id}">${esc(item.label)}</label>${input}${item.help?`<div class="help">${esc(item.help)}</div>`:''}</div>`;
+}
+function resetField(id,label,type='password',value=''){return `<div class="field"><label for="${id}">${label}</label><div class="secret-wrap"><input id="${id}" type="${type}" value="${esc(value)}" ${type==='password'?'data-secret autocomplete="new-password"':''}>${type==='password'?`<button type="button" class="eye" data-action="eye" data-input="${id}" aria-label="显示或隐藏${label}">${eye}</button>`:''}</div></div>`;}
+let lastStatusMarkup='';
+function render({service,host,settings,data}){
+ // A polling tick must not replace unchanged buttons/focus/accessibility nodes.
+ if(state.page==='status'){const signature=JSON.stringify({service,host});if(signature===lastStatusMarkup&&content.querySelector('[data-action="start"]'))return;lastStatusMarkup=signature;}else lastStatusMarkup='';
+ state.importPreview=null;state.legacyPreview=null;state.legacyRestore=null;
+ if(state.page==='status'){
+  const labels={stopped:'服务已停止',running:'服务运行中',starting:'服务正在启动',stopping:'服务正在停止',unmanaged:'服务状态待核对',drifted:'配置待核对'};
+  document.querySelector('#rail-status').textContent=labels[service.status]||'状态待核对';document.querySelector('#rail-dot').classList.toggle('running',service.status==='running');
+  content.innerHTML=`<article class="card hero"><div class="service-summary"><div class="service-symbol">◉</div><div><h2>${labels[service.status]||'状态待核对'}</h2><p>${esc(service.message||'')}</p></div></div><div class="actions">${button('启动服务','start','primary',service.status!=='stopped'?'disabled':'')}${button('停止服务','stop','secondary',!service.pid?'disabled':'')}${button('重启','restart','secondary',!service.pid?'disabled':'')}</div></article>`+
+  (service.can_accept_configuration?card('配置需要核对',`<p>本机配置文件在外部发生变化。确认修改来源后，可按当前文件重新校验；不会自动接纳。</p>${button('核对当前配置','accept-config','secondary',!service.stopped_confirmed?'disabled':'')}`):'')+
+  `<div class="tiles"><div class="tile"><small>访问地址</small><strong>${esc(service.url||'—')}</strong></div><div class="tile"><small>进程 PID</small><strong>${esc(service.pid||'—')}</strong></div><div class="tile"><small>运行模式</small><strong>${service.profile?.test_only?'开发模式':'生产模式'}</strong></div></div>`+
+  card('本机安装',`<dl class="detail-grid"><dt>版本</dt><dd>${esc(service.profile?.release_id||'本机安装')}</dd><dt>数据目录</dt><dd>${esc(host.root)}</dd></dl><div class="actions">${button('打开工作台','open-workspace','primary',service.status!=='running'?'disabled':'')}${button('查看日志目录','open-logs')}</div>`)+
+  card('启动与退出',`<div class="check-row"><input id="startup" type="checkbox" ${host.startupEnabled?'checked':''} ${!host.startupAllowed?'disabled':''}><label for="startup">登录 Windows 后自动启动 JEV 和服务</label></div><p class="caption">关闭窗口收起到托盘；选择“退出 JEV”会先停止服务。${!host.startupAllowed?' 当前为开发验证，不修改系统自启项。':''}</p>`);
+ }else if(state.page==='settings'){
+  const items=settings.items.filter(item=>item.group!=='data');
+  content.innerHTML=card('服务与部署',`<div class="check-row"><input id="lan-access" type="checkbox" ${items.find(i=>i.key==='JEV_HOST')?.value==='0.0.0.0'?'checked':''}><label for="lan-access">允许局域网访问</label><span class="caption">保存并重启生效；不自动修改防火墙</span></div><div class="form-grid">${items.map(settingField).join('')}</div><div class="form-footer"><span class="caption" data-dirty>配置由 Python 统一校验与保存</span>${button('保存设置','save-settings','primary')}</div>`)+
+  card('账户与密码重置',`<div class="form-grid">${resetField('account-name','登录用户名','text',settings.account?.username||'admin')}${resetField('account-password','新密码')}${resetField('account-confirm','确认新密码')}</div><div class="form-footer"><span class="caption">至少8位，包含大写、小写、数字和符号；重置后旧令牌失效</span>${button('重置密码','reset-password','secondary')}</div>`);
+ }else{
+  const items=settings.items.filter(item=>item.group==='data'),backup=items.filter(item=>item.key.startsWith('JEV_BACKUP_')),connection=items.filter(item=>!item.key.startsWith('JEV_BACKUP_'));
+  content.innerHTML=card('核心数据库',`<div class="notice">当前运行库：${esc(data.engine)}。保存连接不会自动迁移数据；切换前请停止服务并核对备份。</div><div class="form-grid">${connection.map(settingField).join('')}</div><div class="form-footer"><span class="caption" data-dirty>不管理采集来源或目标库</span><div class="actions">${button('测试连接','test-database')}${button('保存连接','save-settings','primary')}</div></div><div class="actions maintenance">${button('迁移前检查','preflight')}${button('整理旧存储','migrate-local','secondary',data.layout!=='legacy'?'disabled':'')}${button('迁移到目标数据库','migrate-storage','secondary',!data.external_switch_available?'disabled':'')}${button('回退到 SQLite','rollback-storage','secondary',!data.external_rollback_available?'disabled':'')}</div>`)+
+  card('备份',`<div class="form-grid">${backup.map(settingField).join('')}</div><div class="form-footer"><span class="caption">${esc(data.backup_consistency||'')}</span><div class="actions">${button('保存备份策略','save-settings')}${button('立即备份','backup','primary')}</div></div><p class="caption">${esc(data.backup_directory||'')}</p>`)+
+  card('备份记录',`<div class="table-wrap"><table><thead><tr><th>备份</th><th>时间</th><th>操作</th></tr></thead><tbody>${(data.backups||[]).map(item=>`<tr><td>${esc(item.id)}</td><td>${esc(item.created_at||item.time||'—')}</td><td><button class="text-button" data-action="verify-backup" data-id="${esc(item.id)}">校验</button></td></tr>`).join('')||'<tr><td colspan="3" class="empty">尚无备份记录</td></tr>'}</tbody></table></div>`)+
+  card('导入核心数据库',`<p class="caption">先选择其他安装或备份中的 sqlite.db，预览差异后确认。需要停服；导入前自动备份当前库，不覆盖缓存。</p><div class="actions">${button('选择并预览','choose-import','secondary',!data.core_import_available?'disabled':'')}</div><div id="import-preview"></div>`)+
+  card('旧考勤存储维护',`<p class="caption">停服后核对当前核心库的旧表。清理前自动归档；只恢复旧表，不覆盖后续业务数据，不恢复旧考勤功能。JEV_SC及采集目标不在维护范围。</p><div class="actions">${button('核对旧表与恢复记录','legacy-preview')}</div><div id="legacy-storage-preview"></div>`)+
+  card('存储文件',`<div class="table-wrap"><table><thead><tr><th>用途</th><th>文件</th><th>大小</th></tr></thead><tbody>${(data.files||[]).map(file=>`<tr><td>${esc(file.role)}</td><td class="file-path">${esc(file.path)}</td><td>${Math.round(file.bytes/1024)} KB</td></tr>`).join('')}</tbody></table></div>`);
+ }
+}
+function legacyTables(files){const rows=Object.entries(files||{}).flatMap(([file,item])=>Object.entries(item.tables||{}).map(([table,record])=>`<tr><td>${esc(file)}</td><td>${esc(table)}</td><td>${esc(record.rows)}</td></tr>`));return `<div class="table-wrap"><table><thead><tr><th>数据库 / 文件</th><th>旧表</th><th>记录数</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="3" class="empty">没有待清理的旧表</td></tr>'}</tbody></table></div>`;}
+function showLegacyPreview(preview){
+ state.legacyPreview=preview;state.legacyRestore=null;state.legacyAlignment=null;const panel=content.querySelector('#legacy-storage-preview');if(!panel)return;
+ const labels={retiring:'清理待完成',retired:'已清理',restoring:'恢复待完成',restored:'已恢复'},alignmentLabels={aligning:'副本对齐待完成',aligned:'本机副本已对齐',unaligning:'撤销对齐待完成',undone:'本机副本已还原'};
+ const history=(preview.history||[]).map(item=>{const pending=preview.pending?.id===item.id,extra=`data-id="${esc(item.id)}"`,alignmentPending=['aligning','unaligning'].includes(item.alignment),controls=[];
+  if(pending)controls.push(button('继续完成','legacy-resume','secondary',extra));
+  if(!alignmentPending&&(!item.alignment||item.alignment==='undone')&&['retiring','retired','restoring'].includes(item.status))controls.push(button('预览恢复旧表','legacy-restore-preview','secondary',extra));
+  if(!preview.pending&&preview.engine!=='sqlite'&&item.status==='retired'&&!item.alignment)controls.push(button('预览对齐副本','legacy-align-preview','secondary',extra));
+  if(!preview.pending&&item.alignment==='aligned')controls.push(button('预览撤销对齐','legacy-unalign-preview','secondary',extra));
+  return `<tr><td>${esc(item.id)}</td><td>${esc(item.created_at)}</td><td>${esc(labels[item.status]||'需核对')}${item.alignment?`<br>${esc(alignmentLabels[item.alignment]||'副本状态需核对')}`:''}</td><td><div class="actions">${controls.join('')||'—'}</div></td></tr>`;}).join('');
+ panel.innerHTML=(preview.pending?`<div class="notice">上次维护尚未完成，服务启动已阻断。请核对记录并继续完成。</div>`:'')+(preview.pending?'':legacyTables(preview.files))+(preview.has_legacy_tables&&!preview.pending?button('归档并清理预览旧表','legacy-retire','danger'):'')+`<h3>恢复记录</h3><div class="table-wrap"><table><thead><tr><th>归档编号</th><th>时间</th><th>状态</th><th>操作</th></tr></thead><tbody>${history||'<tr><td colspan="4" class="empty">没有旧表维护记录</td></tr>'}</tbody></table></div><div id="legacy-restore-preview"></div>`;
+}
+function configurationInput(input){return input.matches('[data-key],#lan-access,#account-name,#account-password,#account-confirm');}
+function accountDirty(){return state.page==='settings'&&(document.querySelector('#account-password')?.value||document.querySelector('#account-confirm')?.value||document.querySelector('#account-name')?.value!==(state.snapshots.settings?.settings.account?.username||'admin'));}
+function values(){const result={};for(const input of content.querySelectorAll('[data-key]')){const item=state.snapshots[state.page].settings.items.find(item=>item.key===input.dataset.key);const value=input.type==='checkbox'?String(input.checked):input.value;if(item.secret){if(input.dataset.edited==='true'&&value)result[item.key]=value;}else if(String(item.value??'')!==value)result[item.key]=value;}return {expected_revision:state.snapshots[state.page].settings.revision,values:result};}
+async function operation(work,success='操作完成',refresh=true){if(state.busy)return;state.busy=true;++state.epoch;const controls=[...content.querySelectorAll('button,input,select')].map(element=>[element,element.disabled]);for(const [element] of controls)element.disabled=true;
+ try{const result=await work();if(result?.blocked===true)throw Error(result.message||'维护条件未满足');if(result?.connected===false||result?.verified===false||result?.contract_ok===false||result?.ready_for_external_migration===false)throw Error([result.message,...(result.blockers||[]).map(item=>item.message)].filter(Boolean).join('；')||'未通过核验');toast(result?.message||success);if(refresh){state.dirty=false;state.snapshots={};}}catch(error){toast(error.message,true);return false;}finally{state.busy=false;for(const [element,disabled] of controls)if(element.isConnected)element.disabled=disabled;const page=state.queued;state.queued=null;if(page)await navigate(page);}
+ if(refresh)await navigate(state.page,{refresh:true});return true;
+}
+content.addEventListener('input',event=>{if(state.page!=='status'&&configurationInput(event.target)){state.dirty=true;if(event.target.dataset.secret!==undefined)event.target.dataset.edited='true';const label=content.querySelector('[data-dirty]');if(label)label.textContent='有未保存的修改';}});
+content.addEventListener('change',async event=>{if(state.page!=='status'&&configurationInput(event.target)){state.dirty=true;const label=content.querySelector('[data-dirty]');if(label)label.textContent='有未保存的修改';}if(event.target.id==='lan-access'){const input=content.querySelector('[data-key=JEV_HOST]');input.value=event.target.checked?'0.0.0.0':'127.0.0.1';state.dirty=true;}if(event.target.id==='startup'){const checked=event.target.checked;if(!await ask(checked?'启用开机启动？':'关闭开机启动？',checked?'当前用户登录 Windows 后将启动 JEV，并启动当前安装的服务。':'不影响当前正在运行的服务。')){event.target.checked=!checked;return;}const saved=await operation(()=>api.setStartup(checked),'开机启动设置已更新');if(!saved&&event.target.isConnected)event.target.checked=!checked;}});
+content.addEventListener('click',async event=>{
+ const element=event.target.closest('[data-action]');if(!element||element.disabled)return;const action=element.dataset.action;
+ if(action==='reload')return navigate(state.page,{refresh:true});
+ if(action==='eye'){const input=document.getElementById(element.dataset.input);if(input.type==='text'){input.type='password';return;}try{if(input.dataset.key&&!input.value){const result=await api.revealSecret({key:input.dataset.key,expected_revision:state.snapshots[state.page].settings.revision});input.value=result.value??'';}input.type='text';state.secretTimers.push(setTimeout(()=>input.type='password',30000));}catch(error){toast(error.message,true);}return;}
+ if(action==='open-workspace'||action==='open-logs')return operation(()=>action==='open-workspace'?api.openWorkspace():api.openLogs(),'已打开',false);
+ if(action==='save-settings'){if(accountDirty()){toast('账户信息尚未提交，请先完成密码重置或清除该区修改；服务参数未保存。',true);return;}return operation(()=>api.saveSettings(values()),'设置已保存，重启服务后生效');}
+ if(action==='test-database')return operation(()=>api.testDatabase(values()),'连接测试通过',false);
+ if(action==='reset-password'){
+  if(Object.keys(values().values).length){toast('请先保存服务与部署参数，再重置密码。',true);return;}
+  const payload={username:document.querySelector('#account-name').value,password:document.querySelector('#account-password').value,confirmation:document.querySelector('#account-confirm').value,revision:state.snapshots.settings.settings.account.revision};
+  if(payload.password!==payload.confirmation||payload.password.length<8||!/[A-Z]/.test(payload.password)||!/[a-z]/.test(payload.password)||!/[0-9]/.test(payload.password)||!/[\W_]/.test(payload.password)){toast('两次密码须一致，至少8位且包含大小写、数字和符号。',true);return;}
+  if(await ask('重置登录密码？','旧登录令牌将失效，需要重新登录。','重置密码'))return operation(()=>api.resetPassword(payload),'密码已重置');return;
+ }
+ if(!['verify-backup'].includes(action)&&state.dirty){toast('请先保存或放弃当前修改，再执行维护操作。',true);return;}
+ if(action==='accept-config'){const settings=await api.settings();if(await ask('接纳当前本机配置？',`配置文件：${settings.config_file}\n请确认这些外部修改是预期的。仅在服务停止且Python安全校验通过后接纳，不重置数据库或凭据。`,'校验并接纳'))await operation(()=>api.acceptSettings({expected_revision:settings.revision}),'配置已核验');return;}
+ if(action==='legacy-preview'){await operation(async()=>{const preview=await api.previewLegacyStorage();if(preview.blocked)return preview;showLegacyPreview(preview);return {message:preview.pending?'已读取待完成维护记录；请核对后继续或恢复':preview.has_legacy_tables?'已核对旧表，尚未清理':'已核对恢复记录'};},'已核对',false);return;}
+ if(action==='legacy-align-preview'||action==='legacy-unalign-preview'){const undo=action==='legacy-unalign-preview';await operation(async()=>{const preview=await (undo?api.previewLegacyUnalignment:api.previewLegacyAlignment)({id:element.dataset.id});if(preview.blocked)return preview;state.legacyRestore=null;state.legacyAlignment={...preview,undo};const panel=content.querySelector('#legacy-restore-preview');if(panel)panel.innerHTML=`<h3>${undo?'撤销本机副本对齐':'对齐本机迁移副本'}</h3><p class="caption">${esc(preview.message)}</p><p>本机迁移表范围：${esc(preview.before_tables)} → ${esc(preview.after_tables)}。活动外库业务不变。</p>${legacyTables(preview.files)}<div class="actions">${button('取消','legacy-align-cancel')}${button(undo?'确认撤销对齐':'备份并对齐','legacy-align-confirm','danger')}</div>`;return {message:'已核对本机文件与迁移清单，尚未修改'};},'已预览',false);return;}
+ if(action==='legacy-align-cancel'){state.legacyAlignment=null;content.querySelector('#legacy-restore-preview').innerHTML='';return;}
+ if(action==='legacy-align-confirm'){const preview=state.legacyAlignment;if(!preview)return;const undo=preview.undo;if(await ask(undo?'撤销本机副本对齐？':'备份并对齐本机副本？',undo?'只恢复本机旧表与原迁移清单。活动外库不变；若需旧合同回退，请随后独立恢复外部旧表。':'先备份本机文件，再清理绑定副本的旧表并更新迁移清单。不覆盖活动外库业务；中断后须继续完成。',undo?'撤销对齐':'备份并对齐'))await operation(()=>undo?api.unalignLegacyStorage({id:preview.id,confirm:true}):api.alignLegacyStorage({id:preview.id,fingerprint:preview.fingerprint,confirm:true}),'本机副本维护完成；请重新核对记录');return;}
+ if(action==='legacy-resume'){if(await ask('继续完成上次维护？','重新核对数据库身份、归档及剩余对象，只完成这条维护记录。发生漂移会拒绝，不重新备份或盲目重复操作。','核对并继续'))await operation(()=>api.resumeLegacyStorage({id:element.dataset.id,confirm:true}),'上次维护已完成；请重新核对记录');return;}
+ if(action==='legacy-retire'){const preview=state.legacyPreview;if(!preview?.has_legacy_tables)return;if(await ask('归档并清理这些旧表？','仅处理表格中列出的旧考勤记录。将核对迁入状态、停止状态与内容指纹，验证归档后清理。JEV_SC与其他业务不变。','归档并清理'))await operation(()=>api.retireLegacyStorage({fingerprint:preview.fingerprint,confirm:true}),'旧表已归档清理；可重新核对恢复记录');return;}
+ if(action==='legacy-restore-preview'){await operation(async()=>{const preview=await api.previewLegacyRestore({id:element.dataset.id});if(preview.blocked)return preview;state.legacyAlignment=null;state.legacyRestore=preview;const panel=content.querySelector('#legacy-restore-preview');if(panel)panel.innerHTML=`<h3>待恢复的旧表</h3><p class="caption">当前业务配置与记录保留；不启用旧考勤功能。</p>${legacyTables(preview.files)}<div class="actions">${button('取消恢复','legacy-restore-cancel')}${button('确认恢复旧表','legacy-restore','danger')}</div>`;return {message:'归档核验通过，尚未恢复'};},'已预览',false);return;}
+ if(action==='legacy-restore-cancel'){state.legacyRestore=null;content.querySelector('#legacy-restore-preview').innerHTML='';return;}
+ if(action==='legacy-restore'){const preview=state.legacyRestore;if(!preview)return;if(await ask('仅恢复归档旧表？','原文件身份和归档须一致，目标旧表须不存在。不覆盖清理后的业务数据，不启用旧考勤执行器。','恢复旧表'))await operation(()=>api.restoreLegacyStorage({id:preview.id,confirm:true}),'旧表已恢复；其他业务数据保留');return;}
+ if(action==='choose-import'){
+  await operation(async()=>{const selected=await api.selectImportSource();if(!selected.path)return {};const preview=await api.previewImport({path:selected.path});state.importPreview=preview;const counts=value=>value?.available===false?'无法读取':`来源 ${value?.sources??0} / 目标 ${value?.targets??0} / 任务 ${value?.tasks??0}`;document.querySelector('#import-preview').innerHTML=`<dl class="detail-grid"><dt>来源文件</dt><dd>${esc(preview.path)}</dd><dt>待导入配置</dt><dd>${esc(counts(preview.incoming))}</dd><dt>当前配置</dt><dd>${esc(counts(preview.current))}</dd></dl>${button('确认导入','confirm-import','danger')}`;return {message:'已完成只读预览，尚未导入'};},'已预览',false);return;
+ }
+ if(action==='confirm-import'){const preview=state.importPreview;if(!preview)return;if(await ask('用预览的核心库替换当前库？','请确认来源与任务数量。当前服务必须已停止；保存备份后才替换，来源文件与缓存保持不变。','备份并导入'))await operation(()=>api.importDatabase(preview),'核心数据库已导入');return;}
+ const operations={start:[api.start,'启动服务？','将启动当前安装的 Python 服务。'],stop:[api.stop,'停止服务？','等待当前后台任务结束，不强制终止未知进程。'],restart:[api.restart,'重启服务？','先确认服务停止，再按已保存配置启动。'],backup:[api.backup,'立即备份？','备份核心存储；在线备份不保证多库同一时间点。'],preflight:[api.storagePreflight,'检查迁移条件？','只核对存储状态，不切换数据库。'],'migrate-local':[api.migrateLocal,'整理旧存储？','请先停止服务。将先备份并校验旧存储后执行迁移。'],'migrate-storage':[api.migrateStorage,'迁移到目标数据库？','请先停止服务；仅允许专用空目标库，迁移成功后切换。'],'rollback-storage':[api.rollbackStorage,'回退到 SQLite？','请先停止服务；先备份外部库并校验数据，不能直接使用陈旧副本。']};
+ if(action==='verify-backup')return operation(()=>api.verifyBackup({id:element.dataset.id}),'备份校验通过',false);
+ const entry=operations[action];if(entry&&await ask(entry[1],entry[2]))await operation(()=>entry[0]());
+});
+document.querySelectorAll('[data-page]').forEach(button=>button.onclick=()=>navigate(button.dataset.page));
+document.querySelector('#refresh').onclick=()=>navigate(state.page,{refresh:true});
+async function exit(){if(state.dirty&&!await ask('放弃未保存的修改并退出？','服务将由主程序确认停止后退出。','继续退出'))return;await operation(()=>api.requestExit(),'退出处理中',false);}
+document.querySelector('#exit').onclick=exit;
+api.onHostEvent(event=>{if(event==='exitRequested')exit();else if(event==='refresh')navigate(state.page,{refresh:true});else toast(event==='startupFailed'?'服务未能启动，请检查服务状态。':'主机控制连接中断，请核对服务状态。',true);});
+setInterval(()=>{if(state.page==='status'&&!state.dirty&&!state.busy)navigate('status');},5000);
+navigate('status');

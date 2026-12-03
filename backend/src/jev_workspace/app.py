@@ -10,17 +10,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from jev_workspace.core.api.integration_trigger import trigger_router
-from jev_workspace.core.api.integrations import integration_router
-from jev_workspace.core.api.nx_recognition import nx_recognition_router
 from jev_workspace.core.domain.errors import RecognitionError
 
+from .collection.activity import CollectionBusy
+from .collection.api import router as collection_router
 from .config import Settings
 from .dashboard import CallMetrics, business_module
 from .dashboard import router as dashboard_router
 from .jwt_api import router as auth_router
 from .management import ActivityLog
 from .management import router as management_router
+from .public_contracts import LEGACY_BUSINESS_PATHS
 from .public_errors import public_error
 from .runtime import lifespan
 from .settings_api import router as settings_router
@@ -69,6 +69,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": "请求字段或格式不正确，请按接口说明检查。",
             "fields": [".".join(map(str, item["loc"])) for item in error.errors()]})
 
+    @app.exception_handler(CollectionBusy)
+    async def collection_busy(request, error):
+        return JSONResponse(status_code=409, content={"detail": str(error)})
+
     @app.exception_handler(ValueError)
     async def invalid_value(request, error):
         # Domain errors are not all safe for disclosure (SQL drivers can include secrets).
@@ -96,23 +100,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard_router)
     app.include_router(management_router)
     app.include_router(settings_router)
-    # Keep the installed NX contracts; no old UI/review or raw Kingdee write routes.
-    for router in (auth_router, nx_recognition_router, integration_router, trigger_router):
-        app.include_router(router)
+    app.include_router(collection_router)
+    app.include_router(auth_router)
+    # Installed external URLs are gateway aliases, never direct bypass routers.
 
     # Optional gateway imports/registration must never prevent core app startup.
     try:
         from .gateway.api import install as install_gateway
         install_gateway(app, settings)
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional module failure must not stop core startup
         logger.warning("Gateway module could not load; core application remains available")
-        @app.api_route("/v1/gateway/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
-        @app.api_route("/g/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
-        async def gateway_unavailable(path: str):
+        @app.api_route("/v1/gateway/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
+        @app.api_route("/g/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False)
+        async def gateway_unavailable(path: str = ""):
             return JSONResponse(status_code=503, content={"detail": "网关模块加载失败；其他模块仍可使用。", "code": "gateway_unavailable"})
 
+        for path in LEGACY_BUSINESS_PATHS.values():
+            app.add_api_route(path, gateway_unavailable,
+                methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], include_in_schema=False)
+
     # Explicit API miss prevents an HTML fallback disguising an absent backend route.
-    @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], include_in_schema=False)
     def missing_api(path: str):
         raise HTTPException(404, "接口不存在。")
 

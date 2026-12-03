@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -19,13 +18,15 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .errors import DingTalkApiError, numeric_code, response_error
+
 
 class DingTalkConfigurationError(RuntimeError):
     """The official basic application is not configured."""
 
 
-class DingTalkApiError(RuntimeError):
-    """DingTalk returned an HTTP or API-level error."""
+class DingTalkCancelled(Exception):
+    """The caller cancelled this client; not an API failure or retry signal."""
 
 
 class DingTalkBasicClient:
@@ -47,6 +48,7 @@ class DingTalkBasicClient:
         backoff_base_seconds: float = 2.0,
         backoff_max_seconds: float = 60.0,
         transport: Callable[[str, str, dict[str, Any] | None, float], dict[str, Any]] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         self.app_key = app_key.strip()
         self.app_secret = app_secret.strip()
@@ -66,6 +68,8 @@ class DingTalkBasicClient:
         self._request_lock = threading.Lock()
         self._last_request_at = 0.0
         self._transport = transport or self._request_json
+        # Per-run only: legacy clients without an event retain their behavior.
+        self._cancel_event = cancel_event
 
     @classmethod
     def from_environment(cls) -> DingTalkBasicClient:
@@ -93,6 +97,7 @@ class DingTalkBasicClient:
         return bool(self._configured_access_token or (self.app_key and self.app_secret))
 
     def fetch_people(self) -> list[dict[str, Any]]:
+        self._check_cancelled()
         self._require_configured()
         departments = self._fetch_department_tree(self.root_department_id)
         department_ids = {str(item["dept_id"]) for item in departments}
@@ -118,8 +123,10 @@ class DingTalkBasicClient:
         return list(by_userid.values())
 
     def _fetch_department_tree(self, root_id: str) -> list[dict[str, Any]]:
-        root_response = self._call("POST", "/topapi/v2/department/get", {"dept_id": root_id})
-        root_result = root_response.get("result") or {}
+        root_response = self._call_with_backoff("POST", "/topapi/v2/department/get", {"dept_id": root_id})
+        root_result = root_response.get("result")
+        if not isinstance(root_result, dict):
+            raise DingTalkApiError(kind="protocol")
         root = {
             "dept_id": str(root_id),
             "name": root_result.get("name") or root_result.get("dept_name") or "根部门",
@@ -130,12 +137,17 @@ class DingTalkBasicClient:
         queue = [str(root_id)]
         while queue:
             department = queue.pop(0)
-            response = self._call("POST", "/topapi/v2/department/listsub", {"dept_id": department})
-            for item in response.get("result") or []:
+            response = self._call_with_backoff("POST", "/topapi/v2/department/listsub", {"dept_id": department})
+            children = response.get("result")
+            if not isinstance(children, list):
+                raise DingTalkApiError(kind="protocol")
+            for item in children:
                 if not isinstance(item, dict):
-                    continue
+                    raise DingTalkApiError(kind="protocol")
                 department_id = str(item.get("dept_id") or item.get("id") or "").strip()
-                if not department_id or department_id in seen:
+                if not department_id:
+                    raise DingTalkApiError(kind="protocol")
+                if department_id in seen:
                     continue
                 seen.add(department_id)
                 departments.append(
@@ -154,17 +166,19 @@ class DingTalkBasicClient:
         cursor = 0
         for _ in range(self.max_pages):
             if cursor in seen_cursors:
-                raise DingTalkApiError(f"钉钉人员分页游标重复：dept_id={department_id} cursor={cursor}")
+                raise DingTalkApiError(kind="pagination")
             seen_cursors.add(cursor)
-            response = self._call(
+            response = self._call_with_backoff(
                 "POST",
                 "/topapi/v2/user/list",
                 {"dept_id": department_id, "cursor": cursor, "size": min(self.page_size, 100), "order_field": "modify_desc"},
             )
-            result = response.get("result") or {}
-            for user in result.get("list") or []:
-                if not isinstance(user, dict):
-                    continue
+            result = response.get("result")
+            if not isinstance(result, dict) or not isinstance(result.get("list"), list) or type(result.get("has_more", False)) is not bool:
+                raise DingTalkApiError(kind="protocol")
+            for user in result["list"]:
+                if not isinstance(user, dict) or not isinstance(user.get("userid"), str) or not user["userid"].strip():
+                    raise DingTalkApiError(kind="protocol")
                 user_department_ids = user.get("dept_id_list")
                 if not isinstance(user_department_ids, list):
                     user_department_ids = [department_id]
@@ -184,12 +198,14 @@ class DingTalkBasicClient:
                 )
             if not result.get("has_more"):
                 break
-            cursor = result.get("next_cursor")
-            if cursor is None:
-                break
-            cursor = int(cursor)
+            next_cursor = result.get("next_cursor")
+            if isinstance(next_cursor, str) and next_cursor.isascii() and next_cursor.isdecimal() and len(next_cursor) <= 20:
+                next_cursor = int(next_cursor)
+            if type(next_cursor) is not int or next_cursor < 0 or not result["list"]:
+                raise DingTalkApiError(kind="pagination")
+            cursor = next_cursor
         else:
-            raise DingTalkApiError("钉钉人员分页超过安全上限，任务已停止。")
+            raise DingTalkApiError(kind="pagination")
         return users
 
     def fetch_attendance(
@@ -198,6 +214,7 @@ class DingTalkBasicClient:
         work_date_to: date,
         userids: Iterable[str],
     ) -> list[dict[str, Any]]:
+        self._check_cancelled()
         self._require_configured()
         if work_date_to < work_date_from:
             raise ValueError("work_date_to 不能早于 work_date_from。")
@@ -222,38 +239,53 @@ class DingTalkBasicClient:
                         "limit": 50,
                     },
                 )
-                page = response.get("recordresult") or response.get("recordResult") or []
-                if not isinstance(page, list):
-                    raise DingTalkApiError("钉钉考勤返回的 recordresult 不是数组。")
-                records.extend(_normalize_attendance_record(item) for item in page if isinstance(item, dict))
-                if not response.get("hasMore"):
+                page = response.get("recordresult", response.get("recordResult"))
+                more = response.get("hasMore", False)
+                if not isinstance(page, list) or type(more) is not bool or any(not isinstance(item, dict) for item in page):
+                    raise DingTalkApiError(kind="protocol")
+                if more and not page:
+                    raise DingTalkApiError(kind="pagination")
+                records.extend(_normalize_attendance_record(item) for item in page)
+                if not more:
                     break
                 page_offset += 50
             else:
-                raise DingTalkApiError("钉钉考勤分页超过安全上限，任务已停止。")
+                raise DingTalkApiError(kind="pagination")
         return records
 
-    def _call(self, method: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        token = self._get_access_token()
-        query = {"access_token": token}
-        response = self._request_transport(method, path, {**payload, "__query__": query})
-        if not isinstance(response, dict):
-            raise DingTalkApiError("钉钉接口返回不是 JSON 对象。")
-        error_code = response.get("errcode", response.get("errorCode", 0))
-        if str(error_code) not in {"0", "None", ""}:
-            message = response.get("errmsg") or response.get("message") or "钉钉接口返回错误。"
-            raise DingTalkApiError(f"钉钉接口错误 {error_code}: {message}")
-        return response
+    def _call(self, method: str, path: str, payload: dict[str, Any], *, refresh_invalid_token=True) -> dict[str, Any]:
+        # These POSTs are reads. Never replay an arbitrary future write endpoint.
+        read_paths = {"/attendance/list", "/topapi/v2/department/get",
+                      "/topapi/v2/department/listsub", "/topapi/v2/user/list"}
+        for attempt in range(2):
+            token = self._get_access_token()
+            response = self._request_transport(method, path, {**payload, "__query__": {"access_token": token}})
+            error = response_error(response)
+            if error is None:
+                return response
+            if (attempt == 0 and refresh_invalid_token and error.kind == "token"
+                    and path in read_paths and not self._configured_access_token
+                    and self.app_key and self.app_secret):
+                self._check_cancelled()
+                with self._access_token_lock:
+                    # A concurrent request may already have refreshed this token.
+                    if self._access_token_value == token:
+                        self._access_token_value = ""
+                        self._access_token_expires_at = 0
+                continue
+            raise error
+        raise AssertionError("unreachable")
 
     def _call_with_backoff(self, method: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         for attempt in range(self.max_retry + 1):
             try:
                 return self._call(method, path, payload)
             except DingTalkApiError as error:
-                if attempt >= self.max_retry or not _is_rate_limited(str(error)):
+                retries = min(self.max_retry, 3) if error.kind == "busy" else self.max_retry
+                if attempt >= retries or not error.retryable:
                     raise
                 wait = min(self.backoff_base_seconds * (2**attempt), self.backoff_max_seconds)
-                time.sleep(wait)
+                self._wait(wait)
         raise AssertionError("unreachable")
 
     def _get_access_token(self) -> str:
@@ -265,11 +297,16 @@ class DingTalkBasicClient:
             response = self._request_transport(
                 "GET", "/gettoken", {"appkey": self.app_key, "appsecret": self.app_secret}
             )
-            token = str(response.get("access_token") or "").strip()
-            if not token:
-                raise DingTalkApiError("钉钉 gettoken 未返回 access_token。")
+            error = response_error(response, token_endpoint=True)
+            if error:
+                raise error
+            token = response.get("access_token")
+            expires = numeric_code(response.get("expires_in", 7200))
+            if not isinstance(token, str) or not token.strip() or expires is None or expires <= 0:
+                raise DingTalkApiError(kind="protocol")
+            token = token.strip()
             self._access_token_value = token
-            self._access_token_expires_at = time.time() + int(response.get("expires_in", 7200))
+            self._access_token_expires_at = time.time() + int(expires)
             return token
 
     def _require_configured(self) -> None:
@@ -303,21 +340,42 @@ class DingTalkBasicClient:
             with urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
-            raise DingTalkApiError(f"钉钉接口 HTTP {error.code}。") from None
-        except (URLError, TimeoutError, json.JSONDecodeError) as error:
-            raise DingTalkApiError(f"钉钉接口请求失败：{type(error).__name__}。") from None
+            raise DingTalkApiError(kind="rate_limit" if error.code == 429 else "http") from None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise DingTalkApiError(kind="protocol") from None
+        except (URLError, TimeoutError):
+            raise DingTalkApiError(kind="network") from None
 
     def _request_transport(
         self, method: str, path: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
         """Serialize all DingTalk calls and enforce the configured minimum interval."""
+        self._check_cancelled()
         with self._request_lock:
+            self._check_cancelled()
             wait = self.qps_interval_seconds - (time.monotonic() - self._last_request_at)
             if wait > 0:
-                time.sleep(wait)
-            response = self._transport(method, path, payload, self.timeout_seconds)
+                self._wait(wait)
+            self._check_cancelled()
+            try:
+                response = self._transport(method, path, payload, self.timeout_seconds)
+            except Exception:
+                self._check_cancelled()
+                raise
             self._last_request_at = time.monotonic()
+            # Finish the in-flight request, but never fetch another page after stop.
+            self._check_cancelled()
             return response
+
+    def _check_cancelled(self) -> None:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise DingTalkCancelled()
+
+    def _wait(self, seconds: float) -> None:
+        if self._cancel_event is None:
+            time.sleep(seconds)
+        elif self._cancel_event.wait(seconds):
+            raise DingTalkCancelled()
 
 
 def _dingtalk_datetime(value: date) -> str:
@@ -359,13 +417,6 @@ def _normalize_work_date(value: Any) -> str | None:
             (timestamp + 8 * 3600 * 1000) / 1000, tz=UTC
         ).date().isoformat()
     return str(value)[:10]
-
-
-def _is_rate_limited(message: str) -> bool:
-    lowered = message.lower()
-    return any(code in message for code in ("90018", "-1")) or re.search(r"(?<!\d)88(?!\d)", message) is not None or any(
-        token in lowered for token in ("errcode=88", "limit", "频繁", "频率", "繁忙", "busy", "flow")
-    )
 
 
 def _first_environment_value(*names: str) -> str:

@@ -29,13 +29,21 @@ export function notifyFeedback(message, error = false) {
 
 // Replace browser-native validation bubbles; notify once for each submit attempt.
 let validationNoticePending = false;
+let validationNotice = null, validationInput = null;
+const dismissValidationNotice = () => { validationNotice?.close?.(); validationNotice = null; validationInput = null; };
+const reconcileValidationNotice = () => { if (validationInput?.validity?.valid || validationInput?.isConnected === false) dismissValidationNotice(); };
+document.addEventListener('input', reconcileValidationNotice);
+document.addEventListener('change', reconcileValidationNotice);
+document.addEventListener('close', event => { if (event.target.contains?.(validationInput)) dismissValidationNotice(); }, true);
 document.addEventListener('invalid', event => {
   event.preventDefault();
   if (validationNoticePending) return;
   validationNoticePending = true;
   const input = event.target;
   const label = input.labels?.[0]?.textContent?.trim() || input.getAttribute('aria-label') || '当前字段';
-  notify(label + '：' + (input.validationMessage || '请检查必填项与输入格式。'), 'error');
+  dismissValidationNotice();
+  validationInput = input;
+  validationNotice = notify(label + '：' + (input.validationMessage || '请检查必填项与输入格式。'), 'error');
   input.focus();
   queueMicrotask(() => { validationNoticePending = false; });
 }, true);

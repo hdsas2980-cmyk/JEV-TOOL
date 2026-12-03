@@ -66,11 +66,11 @@ def test_overview_is_readonly_and_poll_not_counted(admin,monkeypatch):
 
 def test_module_failure_is_isolated_and_sanitized(admin,monkeypatch):
     def fail(): raise RuntimeError('secret-password-do-not-return')
-    monkeypatch.setattr(admin.app.state.attendance_service.store,'stats',fail)
+    monkeypatch.setattr(admin.app.state.collection_service.resources,'read',fail)
     response=admin.get('/v1/workspace/dashboard')
     result=response.json()
     assert response.status_code==200 and 'secret-password' not in response.text
-    assert next(x for x in result['modules'] if x['key']=='attendance')['state']=='error'
+    assert next(x for x in result['modules'] if x['key']=='collection')['state']=='error'
     assert next(x for x in result['modules'] if x['key']=='system')['state']=='ready'
 
 

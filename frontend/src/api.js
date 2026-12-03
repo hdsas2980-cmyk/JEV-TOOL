@@ -149,27 +149,17 @@ export const api = {
     executionEvidence: (task_id = '', limit = 100) => request(`/v1/integration/execution/evidence?limit=${encodeURIComponent(limit)}${task_id ? `&task_id=${encodeURIComponent(task_id)}` : ''}`),
     addExecutionEvidence: (id, payload) => request(`/v1/integration/execution/tasks/${encodeURIComponent(id)}/evidence`, {method: 'POST', body: JSON.stringify(payload)})
   },
-  attendance: {
-    overview: () => request('/v1/attendance/overview'),
-    collectionStatus: () => request('/v1/attendance/collection-status'),
-    people: (params = '') => request(`/v1/attendance/people${params ? `?${params}` : ''}`),
-    records: (params = '') => request(`/v1/attendance/records${params ? `?${params}` : ''}`),
-    syncPeople: () => request('/v1/attendance/sync/people', {method: 'POST'}),
-    syncRecords: (payload) => request('/v1/attendance/sync/records', {method: 'POST', body: JSON.stringify(payload)}),
-    job: (jobId) => request(`/v1/attendance/jobs/${encodeURIComponent(jobId)}`),
-    logs: (limit = 100) => request(`/v1/attendance/logs?limit=${encodeURIComponent(limit)}`)
-  },
   ocr: {
-    status: () => request('/v1/ocr/status'),
-    logs: (limit = 100) => request(`/v1/ocr/logs?limit=${encodeURIComponent(limit)}`),
-    templateLogs: (limit = 100) => request(`/v1/ocr/template-logs?limit=${encodeURIComponent(limit)}`),
-    templates: (include_examples = false) => request(`/v1/ocr/templates?include_examples=${include_examples ? 'true' : 'false'}`),
-    testTemplateSamples: (id, files) => { const body = new FormData(); body.append('template_id', id); for (const file of files) body.append('samples', file); return request('/v1/ocr/template-samples/test', {method:'POST', body}); },
-    resetTemplateParameters: (id) => request('/v1/ocr/template-parameters/reset', {method:'POST', body: JSON.stringify({template_id: id})}),
-    createTemplate: (payload) => request('/v1/ocr/templates', {method:'POST', body: JSON.stringify(payload)}),
+    status: () => request('/v1/workspace/ocr/status'),
+    logs: (limit = 100) => request(`/v1/workspace/ocr/logs?limit=${encodeURIComponent(limit)}`),
+    templateLogs: (limit = 100) => request(`/v1/workspace/ocr/template-logs?limit=${encodeURIComponent(limit)}`),
+    templates: (include_examples = false) => request(`/v1/workspace/ocr/templates?include_examples=${include_examples ? 'true' : 'false'}`),
+    testTemplateSamples: (id, files) => { const body = new FormData(); body.append('template_id', id); for (const file of files) body.append('samples', file); return request('/v1/workspace/ocr/template-samples/test', {method:'POST', body}); },
+    resetTemplateParameters: (id) => request('/v1/workspace/ocr/template-parameters/reset', {method:'POST', body: JSON.stringify({template_id: id})}),
+    createTemplate: (payload) => request('/v1/workspace/ocr/templates', {method:'POST', body: JSON.stringify(payload)}),
     recognize: (template_id, file, requested_side = 'auto', reveal_sensitive = false) => {
       const body = new FormData(); body.append('template_id', template_id); body.append('image', file); body.append('requested_side', requested_side); body.append('reveal_sensitive', String(reveal_sensitive));
-      return request('/v1/ocr/recognitions', {method: 'POST', body});
+      return request('/v1/workspace/ocr/recognitions', {method: 'POST', body});
     }
   }
 };

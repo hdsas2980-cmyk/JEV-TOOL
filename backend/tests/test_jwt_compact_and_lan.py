@@ -52,11 +52,15 @@ def test_v1_and_v2_coexist_and_revoke_across_restart_and_reset(tmp_path):
 
 @pytest.mark.parametrize("patch", [{"v": 3}, {"v": True}, {"av": 999}, {"role": "admin"},
                                   {"type": "access"}, {"csrf": "fake"}, {"app_id": "fake"},
-                                  {"iat": int(time.time()) + 300}, {"nbf": int(time.time()) + 300}])
+                                  {"iat": "future"}, {"nbf": "future"}])
 def test_compact_cannot_inject_legacy_scope_or_future_claims(tmp_path, patch):
     auth = JwtAuth(IdentityStore(tmp_path)); token, _ = auth.login("admin", PASSWORD, "local")
     claims = jwt.decode(token, options={"verify_signature": False})
-    forged = jwt.encode(claims | patch, _protect(auth.store.read()["signing_key"], True), algorithm="HS256")
+    # Resolve relative time at execution, not collection: the full suite may
+    # take longer than five minutes before this security assertion runs.
+    effective_patch = {key: int(time.time()) + 300 if value == "future" else value
+                       for key, value in patch.items()}
+    forged = jwt.encode(claims | effective_patch, _protect(auth.store.read()["signing_key"], True), algorithm="HS256")
     assert auth.get(forged) is None
 
 
@@ -106,7 +110,7 @@ def test_gateway_password_change_enforces_policy_and_revokes_compact_scope(tmp_p
         assert result.status_code == 200, result.text
         app = result.json()
         login = client.post("/v1/auth/login", json={"username": app["username"], "password": "Abcdef1!"}).json()
-        for route in ("/v1/workspace/settings", "/v1/ocr/status", "/v1/integration/sources"):
+        for route in ("/v1/workspace/settings", "/v1/workspace/ocr/status", "/v1/integration/sources"):
             assert client.get(route, headers={"Authorization": "Bearer " + login["access_token"]}).status_code in (401,403)
         path = "/v1/gateway/apps/" + app["id"] + "/rotate"
         assert client.post(path, headers=headers, json={"version": app["version"], "password": "weakpassword", "confirmation": "weakpassword"}).status_code == 422

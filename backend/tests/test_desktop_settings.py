@@ -13,13 +13,13 @@ from jev_workspace.config import Settings
 def test_web_and_gui_have_disjoint_owners(tmp_path):
     from jev_workspace.core.kingdee.storage import KingdeeStore
     from jev_workspace.module_settings import migrate_modules, module_view
-    from jev_workspace.settings_api import HOST_SPECS, MODULE_SPECS
+    from jev_workspace.settings_api import HOST_SPECS, MODULE_SPECS, EDITABLE_MODULE_SPECS
     env=tmp_path/'jev.env';env.write_text('JEV_PORT=8890\nJEV_API_KEY=test-secret-not-exported\nJEV_GATEWAY_ENABLED=true\n',encoding='utf-8')
     store=KingdeeStore(tmp_path/'sqlite.db')
     try:
         migrate_modules(store, env)
         web=module_view(store);gui=dispatch(tmp_path,'settings')
-        assert {x['key'] for x in web['items']} == set(MODULE_SPECS)
+        assert {x['key'] for x in web['items']} == set(EDITABLE_MODULE_SPECS)
         assert {x['key'] for x in gui['items']} == set(HOST_SPECS)
         assert not (set(MODULE_SPECS) & set(HOST_SPECS))
         assert 'test-secret-not-exported' not in json.dumps(web) + json.dumps(gui)
@@ -83,7 +83,11 @@ def test_local_stop_does_not_use_cross_release_discovery(tmp_path,monkeypatch):
 
 def test_gui_files_packaged_and_no_console_entry():
     root=Path(__file__).resolve().parents[2]
-    package=(root/'launcher/package.ps1').read_text(encoding='utf-8')
+    entry=(root/'launcher/package.ps1').read_text(encoding='utf-8-sig')
+    assert 'package-electron.ps1' in entry and 'Jev.Launcher.csproj' not in entry
+    # Historical layouts remain verifiable, but are not the current release path.
+    package=(root/'launcher/package-wpf-legacy.ps1').read_text(encoding='utf-8-sig')
+    assert 'if (-not $HistoricalRollback)' in package
     assert '--self-contained true' in package and 'JevRootLauncherPath' in package
     assert "Join-Path $Bundle 'Jev.Launcher.exe'" in package
     assert "Join-Path $Output 'Jev.Launcher.exe'" in package

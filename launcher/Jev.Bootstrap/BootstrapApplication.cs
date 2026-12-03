@@ -10,7 +10,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
 {
  public async Task RunAsync(BootstrapOptions options,CancellationToken token=default)
  {
-  Directory.CreateDirectory(layout.Root);var state=BootstrapState.Load(layout.StateFile);OnlineManifest? manifest=null;
+  Directory.CreateDirectory(layout.Root);var state=BootstrapState.Load(layout.StateFile);OnlineManifest? manifest=null;var startOwnedDesktop=false;
   // Normal installed startup never queries the release channel or invokes a controller.
   if(state!=null&&!options.UpdateRequested){
    if(options.UpdateServerExplicit){state=state with {UpdateServer=options.UpdateServer};state.Save(layout.StateFile);}
@@ -21,7 +21,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
   catch(Exception error) when(state!=null){throw new InvalidOperationException("无法检查更新；当前安装未改动，可正常重新启动。",error);}
   if(manifest==null)throw new InvalidOperationException("无法读取在线发布清单，且本机尚无可启动版本。");
   if(state!=null&&options.UpdateServerExplicit&&!string.Equals(state.UpdateServer,options.UpdateServer,StringComparison.OrdinalIgnoreCase)){state=state with {UpdateServer=options.UpdateServer};state.Save(layout.StateFile);}
-  if(Version.Parse(manifest.MinimumBootstrapVersion)>Version.Parse("0.2.0"))throw new InvalidOperationException("在线版本需要更新的JEV引导程序。");
+  if(Version.Parse(manifest.MinimumBootstrapVersion)>Version.Parse(DesktopLifecycle.MinimumBootstrapVersion))throw new InvalidOperationException("在线版本需要更新的JEV引导程序。");
   if(manifest.LayoutVersion!=2)throw new InvalidOperationException("稳定渠道尚未提供新版安装布局，请使用配套发布版本；当前安装未改动。");
   if(state!=null&&IsRunning(state))throw new InvalidOperationException("服务仍在运行或状态未确认，未更新。请在控制台停止服务后重试。");
   if(state==null||state.CurrentReleaseId!=manifest.ReleaseId||!layout.Modern)
@@ -29,7 +29,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
    var previous=state?.CurrentReleaseId;ManagedProfile? selected=null;var originalLayout=layout;var originalConfig=File.Exists(layout.ConfigFile)?File.ReadAllBytes(layout.ConfigFile):null;var migrated=false;var committed=false;string? migrationRuntime=null;
    try
    {
-    var bundle=await AcquireBundle(manifest,token);var controllerPath=Path.Combine(bundle,"Runtime","jev-runtime.exe");var controller=new ManagedController(layout,controllerPath);
+    var bundle=await AcquireBundle(manifest,token);var sourceOwnsRuntime=DesktopLifecycle.OwnsRuntime(bundle);var controllerPath=Path.Combine(bundle,"Runtime","jev-runtime.exe");var controller=new ManagedController(layout,controllerPath);
     if(state!=null&&!layout.Modern){
      var old=PrepareProfile(controller,state.Profile);
      controller.Call(new JsonObject{{"action","migrate-installation"},{"profile",state.Profile},{"revision",old.Revision}},600);
@@ -37,6 +37,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
     }
     progress.Report("正在登记不可变程序版本…",82);
     try{controller.Call(new JsonObject{{"action","register"},{"bundle",bundle},{"release_id",manifest.ReleaseId},{"label","JEV "+manifest.Version}},600);}catch(InvalidOperationException ex)when(ex.Message.Contains("已存在")){controller.Call(new JsonObject{{"action","verify"},{"release_id",manifest.ReleaseId}},600);}
+    DesktopLifecycle.RequireSame(sourceOwnsRuntime,layout.ReleasePayload(manifest.ReleaseId));
     controller=new ManagedController(layout,layout.Controller(manifest.ReleaseId));
     if(state==null)
     {
@@ -58,8 +59,19 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
      selected=ManagedProfile.Parse(result.GetProperty("profile")) with {DataRoot=layout.DataRoot(state.Profile)};
     }
     controller.WriteLauncherConfig(selected);progress.Report("正在启动并执行健康检查…",90);
-    controller.Call(new JsonObject{{"action","start"},{"profile",selected.Name},{"revision",selected.Revision}},180);
-    await WaitHealthy(selected.Host,selected.Port,token);
+    if(DesktopLifecycle.OwnsRuntime(layout.ReleasePayload(selected.ReleaseId))){
+     // Probe and final GUI must each create their own Runtime. Never transfer an
+     // existing process between owners or leave a detached installer service.
+     using(var probe=DesktopProbe.Open(layout.Controller(selected.ReleaseId),selected.DataRoot)){
+      var running=probe.Call("start");
+      if(running.GetProperty("status").GetString()!="running")throw new InvalidOperationException("安装探测服务未就绪。");
+      await WaitHealthy(selected.Host,selected.Port,token);probe.StopAndClose();
+     }
+     startOwnedDesktop=true;
+    }else{
+     controller.Call(new JsonObject{{"action","start"},{"profile",selected.Name},{"revision",selected.Revision}},180);
+     await WaitHealthy(selected.Host,selected.Port,token);
+    }
     var healthy=controller.ProfileFromStatus(selected.Name);controller.WriteLauncherConfig(healthy);
     new BootstrapState(healthy.ReleaseId,healthy.PreviousReleaseId,healthy.Name,layout.ConfigFile,options.UpdateServer,layout.Modern?2:1).Save(layout.StateFile);committed=true;
     var keep=new JsonArray((JsonNode?)JsonValue.Create(healthy.ReleaseId));if(healthy.PreviousReleaseId!=null)keep.Add((JsonNode?)JsonValue.Create(healthy.PreviousReleaseId));
@@ -68,9 +80,10 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
     catch(Exception cleanup){progress.Report("更新已完成；旧程序清理待重试："+cleanup.Message,98);}
     progress.Report("JEV 已就绪，正在打开主界面…",100);CleanupStaging();
    }
-   catch
+   catch(Exception failure)
    {
-    if(!committed){
+    if(failure is DesktopProbeCleanupException)throw;
+    try{if(!committed){
      if(migrated){
       // The legacy data/program were never changed. Keep failed new data as recovery evidence.
       var recovery=new ManagedController(layout,migrationRuntime!);var p=recovery.ProfileFromStatus(state!.Profile);
@@ -78,11 +91,11 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
       recovery.Call(new JsonObject{{"action","abandon-installation"}},300);
       layout=originalLayout;if(originalConfig!=null)File.WriteAllBytes(layout.ConfigFile,originalConfig);
      }else if(previous!=null&&selected!=null)TryRollback(previous,selected.Name,options.UpdateServer);else if(selected!=null)TryStopFailed(selected);
-    }
+    }}catch(Exception recovery){throw new InvalidOperationException("安装未完成，自动恢复也未完成；未宣称回退成功，请保留现场核对。",new AggregateException(failure,recovery));}
     throw;
    }
   }
-  state=BootstrapState.Load(layout.StateFile)??throw new InvalidOperationException("安装状态未写入。");LaunchGui(state.CurrentReleaseId,options);
+  state=BootstrapState.Load(layout.StateFile)??throw new InvalidOperationException("安装状态未写入。");LaunchGui(state.CurrentReleaseId,options with {StartService=options.StartService||startOwnedDesktop});
  }
  private bool IsRunning(BootstrapState state)
  {
@@ -124,19 +137,24 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
   try
   {
    var controller=new ManagedController(layout,layout.Controller(previous));var current=controller.ProfileFromStatus(profile);
-   try{if(controller.Status(profile).GetProperty("status").GetString()!="stopped")controller.Call(new JsonObject{{"action","stop"},{"profile",profile},{"revision",current.Revision}},90);}catch{}
+   if(!DesktopProbe.Stopped(controller.Status(profile)))controller.Call(new JsonObject{{"action","stop"},{"profile",profile},{"revision",current.Revision}},90);
+   if(!DesktopProbe.Stopped(controller.Status(profile)))throw new InvalidOperationException("未确认失败版本停止，未执行回退。");
    current=controller.ProfileFromStatus(profile);var rolled=controller.Call(new JsonObject{{"action","rollback"},{"profile",profile},{"revision",current.Revision}},300);var selected=ManagedProfile.Parse(rolled.GetProperty("profile")) with {DataRoot=layout.DataRoot(profile)};
-   controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));controller.WriteLauncherConfig(selected);controller.Call(new JsonObject{{"action","start"},{"profile",profile},{"revision",selected.Revision}},180);new BootstrapState(selected.ReleaseId,selected.PreviousReleaseId,profile,layout.ConfigFile,updateServer,layout.Modern?2:1).Save(layout.StateFile);
-  }catch{}
+   controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));controller.WriteLauncherConfig(selected);
+   var owned=DesktopLifecycle.OwnsRuntime(layout.ReleasePayload(selected.ReleaseId));
+   if(!owned)controller.Call(new JsonObject{{"action","start"},{"profile",profile},{"revision",selected.Revision}},180);
+   new BootstrapState(selected.ReleaseId,selected.PreviousReleaseId,profile,layout.ConfigFile,updateServer,layout.Modern?2:1).Save(layout.StateFile);
+   LaunchGui(selected.ReleaseId,new BootstrapOptions(false,layout.ConfigFile,StartService:owned));
+  }catch(Exception error){throw new InvalidOperationException("自动回退未完成。",error);}
  }
  private void TryStopFailed(ManagedProfile selected)
  {
-  try{var controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));var current=controller.ProfileFromStatus(selected.Name);if(controller.Status(selected.Name).GetProperty("status").GetString()!="stopped")controller.Call(new JsonObject{{"action","stop"},{"profile",selected.Name},{"revision",current.Revision}},90);}catch{}
+  try{var controller=new ManagedController(layout,layout.Controller(selected.ReleaseId));var current=controller.ProfileFromStatus(selected.Name);if(!DesktopProbe.Stopped(controller.Status(selected.Name)))controller.Call(new JsonObject{{"action","stop"},{"profile",selected.Name},{"revision",current.Revision}},90);if(!DesktopProbe.Stopped(controller.Status(selected.Name)))throw new InvalidOperationException("失败安装未确认停止。");}catch(Exception error){throw new InvalidOperationException("失败安装停服核对未完成。",error);}
  }
  private void LaunchGui(string releaseId,BootstrapOptions options)
  {
   if(launch!=null){launch(releaseId,options);return;}
-  var gui=layout.Gui(releaseId);if(!File.Exists(gui))throw new InvalidOperationException("已安装JEV主界面缺失。");var info=new ProcessStartInfo(gui){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(gui)!};if(options.Startup)info.ArgumentList.Add("--startup");info.ArgumentList.Add("--config");info.ArgumentList.Add(layout.ConfigFile);Process.Start(info);
+  var gui=layout.Gui(releaseId);if(!File.Exists(gui))throw new InvalidOperationException("已安装JEV主界面缺失。");var info=new ProcessStartInfo(gui){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(gui)!};if(options.Startup)info.ArgumentList.Add("--startup");else if(options.StartService)info.ArgumentList.Add("--start-service");info.ArgumentList.Add("--config");info.ArgumentList.Add(layout.ConfigFile);Process.Start(info);
  }
  private void CleanupStaging(){foreach(var path in new[]{layout.Staging,layout.Downloads})try{if(Directory.Exists(path)&&Path.GetFullPath(path).StartsWith(Path.GetFullPath(layout.Root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!Directory.EnumerateFileSystemEntries(path,"*",SearchOption.AllDirectories).Any(p=>(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)==0)Directory.Delete(path,true);}catch{}}
 }

@@ -89,7 +89,7 @@ test('连接编辑器必填和数字范围检查在调用接口前完成',async(
 test('表单原生校验转换为组件通知，同一轮提交只显示一次',()=>{
   const source=component.slice(component.indexOf('let validationNoticePending'),component.indexOf('export async function confirmAction'));
   let handler,scheduled,focused=0,prevented=0;const notices=[];
-  const context={document:{addEventListener:(name,callback)=>{assert.equal(name,'invalid');handler=callback;}},notify:(...args)=>notices.push(args),queueMicrotask:callback=>{scheduled=callback;}};
+  const context={document:{addEventListener:(name,callback)=>{if(name==='invalid')handler=callback;}},notify:(...args)=>notices.push(args),queueMicrotask:callback=>{scheduled=callback;}};
   runInNewContext(source,context);
   const event={preventDefault(){prevented++;},target:{labels:[{textContent:'字段名'}],validationMessage:'必填',focus(){focused++;}}};
   handler(event);handler(event);assert.equal(notices.length,1);assert.equal(prevented,2);assert.equal(focused,1);
@@ -113,4 +113,18 @@ test('删除冲突显示错误，不假报成功或移除列表',async()=>{
   assert.equal(h.state.executionTask,'task-test');assert.equal(h.button.disabled,false);
   assert.ok(h.calls.some(call=>call[0]==='notify'&&call[1]==='版本已改变'&&call[2]==='error'));
   assert.ok(!h.calls.some(call=>call[0]==='reload'));
+});
+
+
+test('字段修正、条件必填解除或关闭表单后仅清理对应校验通知',()=>{
+ const source=component.slice(component.indexOf('let validationNoticePending'),component.indexOf('export async function confirmAction'));
+ const handlers={};let closed=0;let scheduled;
+ runInNewContext(source,{document:{addEventListener:(name,fn)=>handlers[name]=fn},notify:()=>({close:()=>closed++}),queueMicrotask:fn=>{scheduled=fn;}});
+ const input={labels:[],getAttribute:()=>'',validationMessage:'必填',validity:{valid:false},isConnected:true,focus(){}};
+ const event={target:input,preventDefault(){}};
+ handlers.invalid(event);scheduled();handlers.input();assert.equal(closed,0);
+ input.validity.valid=true;handlers.change();assert.equal(closed,1);
+ input.validity.valid=false;handlers.invalid(event);scheduled();
+ handlers.close({target:{contains:node=>node===input}});assert.equal(closed,2);
+ handlers.invalid(event);scheduled();input.isConnected=false;handlers.input();assert.equal(closed,3);
 });

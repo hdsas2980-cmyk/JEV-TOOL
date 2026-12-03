@@ -28,6 +28,16 @@ try {
  $Reader=[IO.StreamReader]::new($IdentityEntry.Open())
  try {$BuildIdentity=$Reader.ReadToEnd()|ConvertFrom-Json} finally {$Reader.Dispose()}
  if($BuildIdentity.release_id -ne $ReleaseId){throw 'Portable bundle release_id does not match ReleaseId'}
+ $DesktopFiles=@();$MinimumBootstrap='0.2.0'
+ $DesktopEntry=$Archive.GetEntry('jev-workspace/JEV-DESKTOP.json')
+ if($DesktopEntry){
+  $DesktopReader=[IO.StreamReader]::new($DesktopEntry.Open())
+  try {$Desktop=$DesktopReader.ReadToEnd()|ConvertFrom-Json} finally {$DesktopReader.Dispose()}
+  if($Desktop.format -ne 'jev-desktop-v1' -or $Desktop.host_protocol -ne 1 -or $Desktop.runtime_lifecycle -ne 'owned-runtime'){throw 'Invalid desktop lifecycle contract'}
+  $MinimumBootstrap='0.3.0';$DesktopFiles=@($Desktop.files)
+  foreach($File in $DesktopFiles){if($File.StartsWith('/') -or $File.Contains('..') -or $File.Contains('\') -or -not $Archive.GetEntry('jev-workspace/'+$File)){throw 'Desktop component inventory invalid'}}
+  foreach($Required in @('Jev.Launcher.exe','resources/app.asar','JEV-DESKTOP.json')){if($Required -notin $DesktopFiles){throw 'Desktop inventory missing required component'}}
+ } elseif($BuildIdentity.PSObject.Properties.Name -contains 'launcher_layout' -and $BuildIdentity.launcher_layout -eq 'electron-owned-runtime-v1'){throw 'Electron bundle missing lifecycle contract'}
 } finally {$Archive.Dispose()}
 New-Item -ItemType Directory -Path $OutputDirectory|Out-Null;$OutputDirectory=(Resolve-Path $OutputDirectory).Path
 function Asset([string]$Path,[string]$Name,[string]$Component=''){
@@ -35,7 +45,7 @@ function Asset([string]$Path,[string]$Name,[string]$Component=''){
 }
 function Component([string]$relative){
  $p=$relative -replace '^jev-workspace/',''
- if($p -eq 'Jev.Launcher.exe' -or $p.StartsWith('GUI/')){return 'gui'}
+ if($p -in $DesktopFiles -or $p -eq 'Jev.Launcher.exe' -or $p.StartsWith('GUI/')){return 'gui'}
  if($p.StartsWith('frontend/')){return 'frontend'}
  if(-not $p.StartsWith('Runtime/')){return 'core'}
  $db=@('Runtime/_internal/pymssql','Runtime/_internal/pymysql');if($db|Where-Object{$p.StartsWith($_)}){return 'runtime-database'}
@@ -50,7 +60,7 @@ try{
 }finally{foreach($writer in $Writers.Values){$writer.Dispose()};$Input.Dispose()}
 $Components=@();foreach($component in @('core','frontend','gui','runtime-core','runtime-database','runtime-vision')){if(-not $Files.ContainsKey($component)){throw "缺少组件：$component"};$item=$Files[$component];$Components+=Asset $item.Path $item.Name $component}
 $BootstrapName='Jev.Launcher.exe';$Bootstrap=Join-Path $OutputDirectory $BootstrapName;Copy-Item -LiteralPath $BootstrapExe -Destination $Bootstrap
-$Manifest=[ordered]@{format='jev-online-channel-v1';channel='stable';version=$Version;release_id=$ReleaseId;profile='production';port=8766;minimum_bootstrap_version='0.2.0';installation_layout=2;bootstrap=Asset $Bootstrap $BootstrapName;full_package=Asset $Full $FullName;components=$Components}
+$Manifest=[ordered]@{format='jev-online-channel-v1';channel='stable';version=$Version;release_id=$ReleaseId;profile='production';port=8766;minimum_bootstrap_version=$MinimumBootstrap;installation_layout=2;bootstrap=Asset $Bootstrap $BootstrapName;full_package=Asset $Full $FullName;components=$Components}
 $ManifestPath=Join-Path $OutputDirectory 'jev-release-manifest.json';$Manifest|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $ManifestPath -Encoding utf8
 $ManifestHash=(Get-FileHash $ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant();Set-Content -LiteralPath ($ManifestPath+'.sha256') -Value "$ManifestHash  jev-release-manifest.json" -Encoding ascii
 $FullHash=(Get-FileHash $Full -Algorithm SHA256).Hash.ToLowerInvariant();Set-Content -LiteralPath (Join-Path $OutputDirectory ($FullName+'.sha256')) -Value "$FullHash  $FullName" -Encoding ascii

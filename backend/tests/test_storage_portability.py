@@ -74,8 +74,8 @@ def test_contract_covers_all_fourteen_tables_and_current_sqlite_layout(tmp_path)
     unified_fixture(tmp_path)
     report = inspect_source(tmp_path, "unified")
     assert len(TABLES) == 14
-    assert portability_summary()["core_tables"] == 12
-    assert portability_summary()["cache_tables"] == 2
+    assert portability_summary()["core_tables"] == 11
+    assert portability_summary()["cache_tables"] == 0
     assert report["contract_ok"] is True
     assert report["found_tables"] == report["expected_tables"] == 14
 
@@ -101,10 +101,10 @@ def test_preflight_reports_runtime_adapters_and_keeps_migration_explicit(tmp_pat
     assert portability_summary()["explicit_order_blockers"] == []
     assert portability_summary()["runtime_route"]["selected_engine"] == "mssql"
     assert portability_summary()["sqlite_repository_adapters"] == [
-        "attendance", "gateway", "kingdee"
+        "gateway", "kingdee"
     ]
     assert set(portability_summary()["repository_plans_available"]) == {
-        "attendance", "gateway", "kingdee"
+        "gateway", "kingdee"
     }
     assert report["schema_plan"]["engine"] == "mysql"
     assert report["schema_plan"]["table_count"] == 14
@@ -268,7 +268,7 @@ def test_desktop_preflight_returns_machine_readable_open_migration_gate(tmp_path
     status = dispatch(tmp_path, "data-status")
     assert report["source"]["contract_ok"] is True
     assert report["external_switch_available"] is True
-    assert status["portability"]["expected_tables"] == 14
+    assert status["portability"]["expected_tables"] == 11
     assert status["external_switch_available"] is True
 
 

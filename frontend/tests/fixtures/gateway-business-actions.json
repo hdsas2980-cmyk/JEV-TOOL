@@ -1,0 +1,217 @@
+[
+  {
+    "id": "collection.run",
+    "module": "collection",
+    "method": "POST",
+    "path": "/g/modules/collection/tasks/{task_id}/runs",
+    "title": "触发已发布采集任务",
+    "authorization": "管理员或采集账户JWT；任务执行及来源/目标权限",
+    "formats": [
+      "application/json"
+    ],
+    "example": {
+      "json": {
+        "version": 1,
+        "request_id": "caller-unique-request-0001"
+      }
+    },
+    "retry": "同次重试保持request_id及版本不变，查询原运行记录；中断后先核对目标",
+    "body": {
+      "version": "已发布版本号",
+      "request_id": "16至80位唯一请求编号；重试必须保持相同编号"
+    }
+  },
+  {
+    "id": "collection.run_status",
+    "module": "collection",
+    "method": "GET",
+    "path": "/g/modules/collection/runs/{run_id}",
+    "title": "查询采集运行状态",
+    "authorization": "管理员或采集账户JWT；非管理员仅查自己发起且有任务读取权限的回执",
+    "formats": [
+      "query"
+    ],
+    "example": {}
+  },
+  {
+    "id": "ocr.status",
+    "module": "ocr",
+    "method": "GET",
+    "path": "/g/modules/ocr/status",
+    "title": "读取OCR状态",
+    "authorization": "管理员 JWT",
+    "formats": [
+      "query"
+    ],
+    "example": {},
+    "legacy_path": "/v1/ocr/status"
+  },
+  {
+    "id": "ocr.templates",
+    "module": "ocr",
+    "method": "GET",
+    "path": "/g/modules/ocr/templates",
+    "title": "读取识别模板",
+    "authorization": "管理员 JWT",
+    "formats": [
+      "query"
+    ],
+    "example": {},
+    "legacy_path": "/v1/ocr/templates"
+  },
+  {
+    "id": "ocr.template_recognize",
+    "module": "ocr",
+    "method": "POST",
+    "path": "/g/modules/ocr/recognitions",
+    "title": "按模板识别图片",
+    "authorization": "管理员 JWT；不开放样本校正或模板修改",
+    "formats": [
+      "multipart/form-data",
+      "application/x-www-form-urlencoded"
+    ],
+    "example": {
+      "files": {
+        "image": "sample.jpg"
+      },
+      "form": {
+        "template_id": "template-id-from-list",
+        "requested_side": "auto",
+        "reveal_sensitive": "false"
+      }
+    },
+    "body": {
+      "image": "图片文件或纯Base64",
+      "template_id": "先读取识别模板获取",
+      "requested_side": "auto/front/back",
+      "reveal_sensitive": "默认false",
+      "return_image": "可选规范图片",
+      "print_mode": "可选打印模式",
+      "corners": "可选四角JSON"
+    },
+    "retry": "仅识别，不写入外部业务系统；12MB原图限制及模板规则保持不变",
+    "legacy_path": "/v1/ocr/recognitions"
+  },
+  {
+    "id": "ocr.normalize",
+    "module": "ocr",
+    "method": "POST",
+    "path": "/g/modules/ocr/images/normalize",
+    "title": "规范裁剪图片",
+    "authorization": "管理员 JWT；不运行OCR、不保存图片",
+    "formats": [
+      "multipart/form-data",
+      "application/x-www-form-urlencoded"
+    ],
+    "example": {
+      "files": {
+        "image": "sample.jpg"
+      },
+      "form": {
+        "template_id": "template-id-from-list",
+        "output_type": "base64"
+      }
+    },
+    "body": {
+      "image": "图片文件或纯Base64",
+      "template_id": "身份证或银行卡模板",
+      "corners": "可选四角JSON",
+      "print_mode": "可选打印模式",
+      "output_type": "base64返回JSON；binary返回image/jpeg"
+    },
+    "retry": "只裁剪图片，无业务投递；二进制响应不套JSON外壳",
+    "legacy_path": "/v1/ocr/images/normalize"
+  },
+  {
+    "id": "integration.execute",
+    "module": "integration",
+    "method": "POST",
+    "path": "/g/modules/integration/executions",
+    "title": "执行已发布集成任务",
+    "authorization": "管理员 JWT；保留任务发布与目标状态保护",
+    "body": {
+      "task_id": "已发布任务标识",
+      "record_id": "来源记录标识"
+    },
+    "formats": [
+      "application/json",
+      "query"
+    ],
+    "example": {
+      "json": {
+        "task_id": "published-task",
+        "record_id": "source-record"
+      }
+    },
+    "retry": "未知状态先查询原命令及金蝶，不得自动重投",
+    "legacy_path": "/v1/nx/integration/external-executions"
+  },
+  {
+    "id": "integration.command",
+    "module": "integration",
+    "method": "GET",
+    "path": "/g/modules/integration/commands",
+    "title": "查询投递命令或目标状态",
+    "authorization": "管理员 JWT",
+    "formats": [
+      "query"
+    ],
+    "example": {
+      "query": {
+        "command_id": "original-command-id"
+      }
+    },
+    "query": {
+      "command_id": "模式一：仅传原命令标识",
+      "task_id": "模式二/三/四：与下列一个标识组合",
+      "record_id": "模式二：来源记录键，查询命令历史",
+      "target_id": "模式三：金蝶内码，独立读取目标",
+      "target_number": "模式四：金蝶编码/单号，歧义返回409"
+    },
+    "retry": "四种查询条件互斥；历史投递结果不是实时目标状态，not_found不等于未执行过",
+    "legacy_path": "/v1/nx/integration/commands"
+  },
+  {
+    "id": "integration.run",
+    "module": "integration",
+    "method": "GET",
+    "path": "/g/modules/integration/runs/{run_id}",
+    "title": "查询集成运行记录",
+    "authorization": "管理员 JWT",
+    "formats": [
+      "query"
+    ],
+    "example": {},
+    "path_parameters": {
+      "run_id": "原运行记录标识"
+    },
+    "retry": "只读已保存的运行摘要，不触发采集或投递；不存在返回404",
+    "legacy_path": "/v1/integrations/runs/{run_id}"
+  },
+  {
+    "id": "ocr.recognize",
+    "module": "ocr",
+    "method": "POST",
+    "path": "/g/modules/ocr/id-cards/recognitions",
+    "title": "身份证识别",
+    "authorization": "管理员 JWT；网关SQL账户不能调用",
+    "formats": [
+      "multipart/form-data",
+      "application/x-www-form-urlencoded"
+    ],
+    "example": {
+      "files": {
+        "image": "idcard.png"
+      },
+      "form": {
+        "id_card_side": "back"
+      }
+    },
+    "body": {
+      "image": "图片文件或Base64",
+      "id_card_side": "front / back"
+    },
+    "retry": "只识别不投递；图片上限沿用OCR的12MB合同",
+    "legacy_path": "/v1/nx/id-cards/recognitions"
+  }
+]

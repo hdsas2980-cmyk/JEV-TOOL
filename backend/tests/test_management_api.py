@@ -206,48 +206,23 @@ def test_connections_mask_and_retain_passwords(admin, app):
     assert "password_encrypted" not in admin.get("/v1/integration/targets/target").text
 
 
-def test_query_cached_attendance_without_collection(admin, app):
-    service = app.state.attendance_service
-    service.store.upsert_people([{"ding_userid": "cache-u1", "name": "Cache only", "active": True}])
-    people = admin.get("/v1/attendance/people?limit=1").json()
-    assert people["items"][0]["ding_userid"] == "cache-u1"
-    assert admin.get("/v1/attendance/records").json() == {"items": [], "next_cursor": None}
-    assert admin.get("/v1/attendance/overview").json()["stats"]["people"] == 1
-    assert service.store.stats()["jobs"] == 0
-    assert admin.get("/v1/attendance/jobs/missing").status_code == 404
-
-
-def test_async_collection_reports_real_missing_credentials(admin):
-    accepted = admin.post("/v1/attendance/sync/people")
-    assert accepted.status_code == 202
-    job = accepted.json()
-    assert job["job_id"] and job["kind"] == "people"
-    for _ in range(100):
-        polled = admin.get("/v1/attendance/jobs/" + job["job_id"]).json()
-        if polled["status"] in {"completed", "failed"}:
-            break
-        time.sleep(0.01)
-    assert polled["status"] == "failed"
-    assert polled["error_code"] == "DingTalkConfigurationError"
-    assert polled["error_message"]
-    assert not polled["result"]
-
-
-def test_sync_dates_and_get_dates_are_checked(admin):
-    for payload in ({"work_date_from": "2026-11-03", "work_date_to": "2026-11-02"},
-                    {"work_date_from": "2026-01-01", "work_date_to": "2026-11-03"}):
-        assert admin.post("/v1/attendance/sync/records", json=payload).status_code == 422
-    assert admin.get("/v1/attendance/records?work_date_from=2026-11-03&work_date_to=2026-11-02").status_code == 422
+def test_legacy_attendance_routes_and_runtime_are_retired(admin, app):
+    assert not hasattr(app.state, "attendance_service")
+    assert app.state.legacy_attendance_retired
+    for path in ("overview", "collection-status", "people", "records", "jobs/missing", "logs"):
+        assert admin.get("/v1/attendance/" + path).status_code == 404
+    for path in ("sync/people", "sync/records"):
+        assert admin.post("/v1/attendance/" + path, json={}).status_code == 404
 
 
 def test_ocr_keeps_privacy_and_rejects_non_image(admin, tmp_path):
-    status = admin.get("/v1/ocr/status").json()
+    status = admin.get("/v1/workspace/ocr/status").json()
     assert status["persist_uploads"] is False and status["model_status"] == "lazy_load"
-    template_id = admin.get("/v1/ocr/templates").json()["items"][0]["id"]
-    r = admin.post("/v1/ocr/recognitions", data={"template_id": template_id}, files={"image": ("bad.txt", b"not an image", "text/plain")})
+    template_id = admin.get("/v1/workspace/ocr/templates").json()["items"][0]["id"]
+    r = admin.post("/v1/workspace/ocr/recognitions", data={"template_id": template_id}, files={"image": ("bad.txt", b"not an image", "text/plain")})
     assert r.status_code == 415 and r.json()["error"] == "unsupported_image"
     assert not list(tmp_path.glob("**/bad.txt"))
-    assert admin.post("/v1/ocr/recognitions", data={"template_id": template_id}, json={"image": "bad"}).status_code == 422
+    assert admin.post("/v1/workspace/ocr/recognitions", data={"template_id": template_id}, json={"image": "bad"}).status_code == 422
 
 
 def test_static_and_api_boundaries(tmp_path):
@@ -333,30 +308,16 @@ def test_single_instance_across_processes(tmp_path):
     again.release()
 
 
-def test_settings_no_secret_export_and_restart_semantics(admin, app):
-    from jev_workspace.module_settings import RECORD, _decode
-    result = admin.get("/v1/workspace/settings")
-    assert result.status_code == 200
-    payload = result.json()
-    assert "JEV_API_KEY" not in result.text
-    assert "JEV_ADMIN_PASSWORD_HASH" not in result.text
-    assert payload["storage"] == "core_database"
+def test_settings_no_legacy_edit_owner_and_restart_semantics(admin, app):
+    payload = admin.get("/v1/workspace/settings").json()
+    assert not any(i["key"].startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_")) for i in payload["items"])
     before = app.state.settings.config_file.read_bytes()
     first = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"],
-        "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "1200", "JEV_DINGTALK_APP_SECRET": "test-secret-only-local"}})
-    assert first.status_code == 200, first.text
-    assert first.json()["restart_required"] is True
-    assert "test-secret-only-local" not in first.text
-    assert app.state.auth.lifetime == 1800
-    assert app.state.settings.config_file.read_bytes() == before
-    stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"], "values": {"JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS": "900"}})
+        "values": {"JEV_OCR_THREADS": "3"}})
+    assert first.status_code == 200 and first.json()["restart_required"]
+    stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"],
+        "values": {"JEV_OCR_THREADS": "4"}})
     assert stale.status_code == 409
-    revision = first.json()["revision"]
-    retained = admin.put("/v1/workspace/settings", json={"expected_revision": revision, "values": {"JEV_DINGTALK_APP_SECRET": ""}})
-    assert retained.status_code == 200
-    values, errors = _decode(app.state.kingdee_service.store.setting(RECORD))
-    assert not errors and values["JEV_DINGTALK_APP_SECRET"] == "test-secret-only-local"
-    assert values["JEV_ATTENDANCE_RECORD_INTERVAL_SECONDS"] == "1200"
     assert app.state.settings.config_file.read_bytes() == before
 
 

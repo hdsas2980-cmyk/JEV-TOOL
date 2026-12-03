@@ -1,2 +1,3 @@
 @echo off
-start "" "%~dp0dist\Jev.Launcher\Jev.Launcher.exe"
+echo This legacy shortcut is retired. Open Jev.Launcher.exe in the complete package root.
+exit /b 1

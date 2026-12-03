@@ -1402,125 +1402,7 @@ def _read_ocr_samples(samples: list[UploadFile], kind: str, request: Request) ->
     return summary
 
 
-@router.get("/v1/attendance/overview")
-def attendance_overview(request: Request):
-    attendance = request.app.state.attendance_service
-    jobs = [attendance.store.latest_job(kind) for kind in ("people", "records")]
-    latest = max((x for x in jobs if x), key=lambda x: x["updated_at"], default=None)
-    return {
-        "status": "running" if attendance.scheduler_status().get("running") else "idle",
-        "last_sync": latest.get("finished_at") if latest else None,
-        "pending_count": sum(
-            x is not None and x.get("status") in {"queued", "running"} for x in jobs
-        ),
-        "stats": attendance.store.stats(),
-        "scheduler": attendance.scheduler_status(),
-        "latest_jobs": [x for x in jobs if x],
-    }
-
-
-@router.get("/v1/attendance/collection-status")
-def attendance_collection_status(request: Request):
-    overview = attendance_overview(request)
-    stats = overview.get("stats", {})
-    return {"status": overview.get("status"), "scheduler": overview.get("scheduler"),
-            "last_sync": overview.get("last_sync"), "pending_count": overview.get("pending_count", 0),
-            "stats": stats, "collection_modes": {"manual": True, "scheduled": True, "realtime_polling": False},
-            "record_storage": {"engine": request.app.state.attendance_service.record_sink.engine,
-                               "target": request.app.state.attendance_service.record_sink.target,
-                               "durable": True} if request.app.state.attendance_service.record_sink else None}
-
-
-@router.get("/v1/attendance/people")
-def attendance_people(
-    request: Request,
-    limit: int = Query(default=100, ge=1, le=500),
-    cursor: str | None = Query(default=None, max_length=512),
-    include_inactive: bool = False,
-    updated_since: str | None = Query(default=None, max_length=64),
-):
-    items, cursor = request.app.state.attendance_service.store.list_people(
-        limit=limit,
-        cursor=cursor,
-        include_inactive=include_inactive,
-        updated_since=updated_since,
-    )
-    return {"items": items, "next_cursor": cursor}
-
-
-@router.get("/v1/attendance/records")
-def attendance_records(
-    request: Request,
-    work_date_from: date | None = None,
-    work_date_to: date | None = None,
-    ding_userid: str | None = Query(default=None, max_length=128),
-    limit: int = Query(default=100, ge=1, le=500),
-    cursor: str | None = Query(default=None, max_length=512),
-):
-    if work_date_from and work_date_to and work_date_from > work_date_to:
-        raise HTTPException(422, "查询开始日期不能晚于结束日期。")
-    items, next_cursor = request.app.state.attendance_service.store.list_records(
-        work_date_from=work_date_from.isoformat() if work_date_from else None,
-        work_date_to=work_date_to.isoformat() if work_date_to else None,
-        ding_userid=ding_userid,
-        limit=limit,
-        cursor=cursor,
-    )
-    return {"items": items, "next_cursor": next_cursor}
-
-
-@router.post("/v1/attendance/sync/people", status_code=202)
-def sync_people(request: Request):
-    result = request.app.state.attendance_service.start_people_sync()
-    log_activity(
-        request, "attendance", "同步人员", "accepted", object_id=result.get("job_id")
-    )
-    return result
-
-
-@router.post("/v1/attendance/sync/records", status_code=202)
-def sync_records(request: Request, payload: RecordsSyncRequest):
-    result = request.app.state.attendance_service.start_records_sync(
-        **payload.model_dump()
-    )
-    log_activity(
-        request,
-        "attendance",
-        "同步考勤记录",
-        "accepted",
-        object_id=result.get("job_id"),
-    )
-    return result
-
-
-@router.get("/v1/attendance/jobs/{job_id}")
-def attendance_job(request: Request, job_id: str):
-    result = request.app.state.attendance_service.store.get_job(job_id)
-    if not result:
-        raise HTTPException(404, "采集任务不存在。")
-    return result
-
-
-@router.get("/v1/attendance/logs")
-def attendance_logs(request: Request, limit: int = Query(default=100, ge=1, le=500)):
-    store = request.app.state.attendance_service.store
-    items = store.recent_jobs(limit)
-    activity = getattr(request.app.state, "activity_log", None)
-    if activity is not None:
-        items.extend(activity.list("attendance", limit))
-    items.sort(
-        key=lambda item: (
-            item.get("updated_at")
-            or item.get("timestamp")
-            or item.get("created_at")
-            or ""
-        ),
-        reverse=True,
-    )
-    return {"items": items[:limit], "limit": limit}
-
-
-@router.get("/v1/ocr/templates")
+@router.get("/v1/workspace/ocr/templates")
 def ocr_templates(request: Request, include_examples: bool = Query(default=False)):
     # The directory is seeded from the original recognition logic, never from
     # an uploaded sample.  ``include_examples`` remains accepted for client
@@ -1529,7 +1411,7 @@ def ocr_templates(request: Request, include_examples: bool = Query(default=False
     return {"items": items, "total": len(items)}
 
 
-@router.post("/v1/ocr/templates", status_code=201)
+@router.post("/v1/workspace/ocr/templates", status_code=201)
 def create_ocr_template(request: Request, payload: OcrTemplateRequest):
     _validate_ocr_rules(payload.rules)
     store = request.app.state.kingdee_service.store
@@ -1543,7 +1425,7 @@ def create_ocr_template(request: Request, payload: OcrTemplateRequest):
     return item
 
 
-@router.post("/v1/ocr/template-samples/test")
+@router.post("/v1/workspace/ocr/template-samples/test")
 async def test_ocr_template_samples(
     request: Request,
     template_id: str = Form(...),
@@ -1598,7 +1480,7 @@ async def test_ocr_template_samples(
     raise HTTPException(404, "识别模板不存在。")
 
 
-@router.post("/v1/ocr/template-parameters/reset")
+@router.post("/v1/workspace/ocr/template-parameters/reset")
 def reset_ocr_template_parameters(request: Request, payload: OcrTemplateIdRequest):
     template_id = payload.template_id
     store = request.app.state.kingdee_service.store
@@ -1616,20 +1498,20 @@ def reset_ocr_template_parameters(request: Request, payload: OcrTemplateIdReques
     raise HTTPException(404, "识别模板不存在。")
 
 
-@router.get("/v1/ocr/logs")
+@router.get("/v1/workspace/ocr/logs")
 def ocr_logs(request: Request, limit: int = Query(default=100, ge=1, le=500)):
     activity = getattr(request.app.state, "activity_log", None)
     return {"items": activity.list("ocr", limit) if activity else [], "limit": limit}
 
 
-@router.get("/v1/ocr/template-logs")
+@router.get("/v1/workspace/ocr/template-logs")
 def ocr_template_logs(request: Request, limit: int = Query(default=100, ge=1, le=500)):
     activity = getattr(request.app.state, "activity_log", None)
     items = activity.list("ocr-template", limit) if activity else []
     return {"items": items, "limit": limit}
 
 
-@router.get("/v1/ocr/status")
+@router.get("/v1/workspace/ocr/status")
 def ocr_status(request: Request):
     warmed = request.app.state.ocr_warmed_up
     return {
@@ -1637,12 +1519,12 @@ def ocr_status(request: Request):
         "engine": "RapidOCR / ONNX Runtime",
         "model_status": "warmed_up" if warmed else "lazy_load",
         "persist_uploads": False,
-        "image_normalization": {"endpoint":"POST /v1/ocr/images/normalize", "inputs":["file", "base64"], "outputs":["base64", "binary"], "size":[1011,638], "manual_corners":True},
-        "call_flow": ["GET /v1/ocr/status", "GET /v1/ocr/templates", "POST /v1/ocr/recognitions with template_id"],
+        "image_normalization": {"endpoint":"POST /g/modules/ocr/images/normalize", "inputs":["file", "base64"], "outputs":["base64", "binary"], "size":[1011,638], "manual_corners":True},
+        "call_flow": ["GET /g/modules/ocr/status", "GET /g/modules/ocr/templates", "POST /g/modules/ocr/recognitions with template_id"],
     }
 
 
-@router.post("/v1/ocr/recognitions")
+@router.post("/v1/workspace/ocr/recognitions")
 async def ocr_recognitions(request: Request):
     """Select a template, accept NX file/base64 input, and preserve the OCR response contract."""
     content, values = await read_image_form(request, {"image", "template_id", "requested_side", "reveal_sensitive", "return_image", "print_mode", "corners"})
@@ -1683,7 +1565,7 @@ async def ocr_recognitions(request: Request):
         raise
 
 
-@router.post("/v1/ocr/images/normalize")
+@router.post("/v1/workspace/ocr/images/normalize")
 async def ocr_normalize_image(request: Request):
     """Fast crop-only path: no OCR, no sample training and no image persistence."""
     content, values = await read_image_form(request, {"image", "template_id", "corners", "print_mode", "output_type"})

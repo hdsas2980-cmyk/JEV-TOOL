@@ -1,0 +1,427 @@
+"""Real ASGI admission/decoding with synthetic business services, never Kingdee writes."""
+# ruff: noqa: F811 - imported pytest fixture is injected by parameter name
+import asyncio
+import base64
+import json
+
+import pytest
+from test_gateway import credential, gateway  # noqa: F401
+
+from jev_workspace.core.domain.errors import OcrBusyError
+from jev_workspace.core.domain.models import (
+    CardSide,
+    ImageQuality,
+    RecognitionResult,
+    RecognitionStatus,
+)
+from jev_workspace.core.services.kingdee import KingdeeRequestError
+from jev_workspace.core.vision.image_io import MAX_UPLOAD_BYTES
+from jev_workspace.gateway.sql import GatewayError
+from jev_workspace.security import Session
+
+EXECUTE = "/g/modules/integration/executions"
+COMMAND = "/g/modules/integration/commands"
+OCR = "/g/modules/ocr/id-cards/recognitions"
+
+
+@pytest.fixture
+def business(gateway, monkeypatch):
+    calls = []
+    def trigger(task, *, selector):
+        calls.append(("integration", task, selector))
+        return {"status": "saved", "command_id": "original-command", "source_record_id": selector["record_id"],
+                "trigger_task_id": task, "kingdee_status_verified": False}
+    def query(command):
+        calls.append(("query", command))
+        return {"status": "unknown", "command_id": command}
+    def recognize(payload, *, requested_side, recognition_kind=None):
+        calls.append(("ocr", len(payload), requested_side))
+        return RecognitionResult("synthetic-request", RecognitionStatus.NEEDS_REVIEW, CardSide(requested_side),
+            {}, ImageQuality(0.5, 10, 10))
+    monkeypatch.setattr(gateway.app.state.kingdee_service, "trigger_task", trigger)
+    monkeypatch.setattr(gateway.app.state.kingdee_service, "query_command", query)
+    monkeypatch.setattr(gateway.app.state.recognition_service, "recognize", recognize)
+    return gateway, calls
+
+
+def test_static_routes_reuse_business_callable_and_schema(gateway):
+    from fastapi import APIRouter
+
+    from jev_workspace.core.api.integration_trigger import (
+        execute_external_task_fixed,
+        get_command,
+    )
+    from jev_workspace.core.api.nx_recognition import recognize_for_nx
+    from jev_workspace.gateway.business import register
+    router = APIRouter(prefix="/g")
+    register(router)
+    routes = {route.path: route for route in router.routes}
+    for path, endpoint in [(EXECUTE, execute_external_task_fixed), (COMMAND, get_command), (OCR, recognize_for_nx)]:
+        assert routes[path].endpoint is endpoint
+    paths = gateway.app.openapi()["paths"]
+    assert paths[OCR]["post"]["requestBody"] == paths["/v1/nx/id-cards/recognitions"]["post"]["requestBody"]
+    assert set(paths[EXECUTE]) == {"post"}
+    assert set(paths[COMMAND]) == {"get"}
+    catalog = gateway.get("/v1/gateway/actions").json()["items"]
+    assert {item["module"] for item in catalog} == {"collection", "integration", "ocr"}
+
+
+@pytest.mark.parametrize("transport", ["json", "query"])
+def test_integration_alias_preserves_legacy_response_and_business_identity(business, transport):
+    client, calls = business
+    payload = {"task_id": "published-task", "record_id": "business-id"}
+    kwargs = {"json" if transport == "json" else "params": payload}
+    old = client.post("/v1/nx/integration/external-executions", **kwargs)
+    new = client.post(EXECUTE, **kwargs)
+    assert old.status_code == new.status_code == 200
+    assert old.json() == new.json()
+    assert json.loads(new.json()["responseJson"])["command_id"] == "original-command"
+    assert calls == [("integration", "published-task", {"record_id": "business-id"})] * 2
+    assert new.headers["X-JEV-Trace"] and new.headers["Cache-Control"] == "no-store"
+    log = client.app.state.gateway_host.service().store.logs()[0]
+    assert log["endpoint"] == EXECUTE.removeprefix("/g/") and log["caller"] == "admin"
+    assert log["status"] == 200 and "business-id" not in json.dumps(log)
+
+
+def test_unknown_command_requires_review_and_does_not_use_collection_retry(business, monkeypatch):
+    client, calls = business
+    def reject(*args, **kwargs):
+        raise KingdeeRequestError("原命令目标状态无法确认，请核对金蝶。", code="unknown_manual_review")
+    monkeypatch.setattr(client.app.state.kingdee_service, "trigger_task", reject)
+    response = client.post(EXECUTE, json={"task_id": "t", "record_id": "r"})
+    assert response.status_code == 409 and response.json()["error"] == "unknown_manual_review"
+    assert response.json()["details"]["manual_review_required"] is True
+    assert response.json()["details"]["new_dispatch_started"] is False
+    queried = client.get(COMMAND, params={"command_id": "original-command"})
+    assert queried.status_code == 200 and queried.json()["delivery_status"] == "unknown"
+    assert queried.json()["kingdee_status_verified"] is False
+    assert calls == [("query", "original-command")]
+
+
+@pytest.mark.parametrize("request_options", [
+    {"json": {"task_id": "t", "record_id": "r", "ignore_lock": True}},
+    {"json": {"task_id": "t", "record_id": "r"}, "params": {"task_id": "other"}},
+    {"params": [("task_id", "t"), ("task_id", "other"), ("record_id", "r")]},
+    {"content": '{"task_id":"t","task_id":"other","record_id":"r"}', "headers": {"Content-Type": "application/json"}},
+    {"json": ["t", "r"]},
+])
+def test_integration_invalid_or_ambiguous_values_never_dispatch(business, request_options):
+    client, calls = business
+    assert client.post(EXECUTE, **request_options).status_code == 422
+    assert not calls
+
+
+@pytest.mark.parametrize("transport", ["multipart", "base64"])
+def test_ocr_above_sql_body_limit_preserves_original_image_contract(business, transport):
+    client, calls = business
+    payload = b"synthetic-image" * 45000  # 630KB; do not run a real OCR engine.
+    kwargs = {"files": {"image": ("test.png", payload, "image/png")}, "data": {"id_card_side": "back"}} if transport == "multipart" else {"data": {"image": base64.b64encode(payload).decode(), "id_card_side": "back"}}
+    response = client.post(OCR, **kwargs)
+    assert response.status_code == 200, response.text
+    assert response.json()["request_id"] == "synthetic-request" and response.json()["side"] == "back"
+    assert response.json()["raw_ocr_lines"] == []
+    assert calls == [("ocr", len(payload), "back")]
+    assert response.headers["X-JEV-Trace"]
+    assert response.headers["Cache-Control"] == "no-store"
+    log = client.app.state.gateway_host.service().store.logs()[0]
+    assert "synthetic-image" not in json.dumps(log)
+
+
+def test_ocr_original_12mb_limit_and_module_error_are_preserved(business, monkeypatch):
+    client, calls = business
+    response = client.post(OCR, files={"image": ("x.png", b"x" * (MAX_UPLOAD_BYTES + 1), "image/png")}, data={"id_card_side": "front"})
+    assert response.status_code == 413 and response.json()["error"] == "image_limit_exceeded"
+    assert response.headers["X-JEV-Trace"] and not calls
+    def busy(*args, **kwargs):
+        raise OcrBusyError("OCR执行名额已满。")
+    monkeypatch.setattr(client.app.state.recognition_service, "recognize", busy)
+    response = client.post(OCR, files={"image": ("x.png", b"x", "image/png")}, data={"id_card_side": "front"})
+    assert response.status_code == 429 and response.json()["error"] == "ocr_busy"
+    assert response.headers["X-JEV-Trace"]
+
+
+@pytest.mark.parametrize("path", [EXECUTE, OCR])
+def test_missing_invalid_query_cookie_or_sql_identity_never_grants_business_access(business, path):
+    client, calls = business
+    token = client.headers["Authorization"]
+    sql = credential(client)
+    for headers, params, expected in [({"Authorization": ""}, {}, 401),
+        ({"Authorization": "Bearer invalid"}, {}, 401),
+        ({"Authorization": token}, {"access_token": "forbidden"}, 401),
+        ({"Authorization": "Bearer " + sql["credential"]}, {}, 403)]:
+        response = client.post(path, json={}, headers=headers, params=params)
+        assert response.status_code == expected, response.text
+        assert response.headers["X-JEV-Trace"]
+    assert not calls
+
+
+def test_collection_role_cannot_invoke_other_modules_and_catalog_is_filtered(business, monkeypatch):
+    client, calls = business
+    monkeypatch.setattr(client.app.state.auth, "get", lambda token: Session("", 9999999999, "operator", "collection"))
+    for path in (EXECUTE, OCR):
+        assert client.post(path, json={}).status_code == 403
+    assert {item["module"] for item in client.get("/v1/gateway/actions").json()["items"]} == {"collection"}
+    assert not calls
+
+
+def test_ip_disabled_collision_rate_and_capacity_are_shared(business):
+    client, calls = business
+    host = client.app.state.gateway_host
+    service = host.service()
+    service._access_policy = {"enabled": True, "version": 1, "allow_cidrs": ["127.0.0.1/32"], "deny_cidrs": []}
+    assert client.get(COMMAND, params={"command_id": "c"}, headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
+    service._access_policy["enabled"] = False
+    host._closed = True
+    try:
+        assert client.get(COMMAND, params={"command_id": "c"}).status_code == 503
+    finally:
+        host._closed = False
+    for _ in range(4):
+        assert host._slots.acquire(blocking=False)
+    try:
+        assert client.get(COMMAND, params={"command_id": "c"}).status_code == 429
+    finally:
+        for _ in range(4):
+            host._slots.release()
+    service.store.save("endpoints", {"name": "old", "path": EXECUTE.removeprefix("/g/"), "method": "POST", "enabled": True, "source_id": "old", "sql": "SELECT 1"})
+    assert client.post(EXECUTE, json={"task_id": "t", "record_id": "r"}).status_code == 409
+    assert not calls
+    service.access.clock = lambda: 1.0
+    for _ in range(10):
+        assert client.get(COMMAND, params={"command_id": "c"}).status_code == 200
+    assert client.get(COMMAND, params={"command_id": "c"}).status_code == 429
+    assert len(calls) == 10
+
+
+def test_wrong_method_and_unsupported_format_fail_before_business(business):
+    client, calls = business
+    assert client.get(EXECUTE).status_code == 405
+    assert client.put(OCR, json={}).status_code == 405
+    assert client.post(OCR, json={}).status_code == 415
+    assert client.post(EXECUTE, data={"task_id": "t", "record_id": "r"}).status_code == 415
+    assert client.post(EXECUTE, content=b"x" * 512001, headers={"Content-Type": "application/json"}).status_code == 413
+    assert not calls
+
+
+def test_business_slot_survives_http_waiter_cancellation(gateway):
+    async def scenario():
+        host = gateway.app.state.gateway_host
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def action():
+            entered.set()
+            await release.wait()
+            return "finished"
+        waiter = asyncio.create_task(host.run_business(action))
+        await entered.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        held = []
+        try:
+            for _ in range(3):
+                assert host._slots.acquire(blocking=False)
+                held.append(True)
+            with pytest.raises(GatewayError) as denied:
+                await host.run_business(action)
+            assert denied.value.status == 429
+            release.set()
+            for _ in range(10):
+                await asyncio.sleep(0)
+            assert host._slots.acquire(blocking=False)
+            held.append(True)
+        finally:
+            release.set()
+            for _ in held:
+                host._slots.release()
+    asyncio.run(scenario())
+
+
+
+def test_template_ocr_and_normalization_share_original_handlers_and_response_formats(business):
+    from test_ocr_images import CORNERS, photo
+    client, calls = business
+    templates = client.get("/g/modules/ocr/templates")
+    assert templates.status_code == 200
+    template = next(row["id"] for row in templates.json()["items"] if row["kind"] == "identity")
+    state = client.get("/g/modules/ocr/status")
+    assert state.status_code == 200 and "/g/modules/ocr/recognitions" in state.json()["call_flow"][2]
+    form = {"template_id": template, "requested_side": "front", "reveal_sensitive": "false"}
+    synthetic = b"synthetic" * 70000
+    for path in ("/v1/ocr/recognitions", "/g/modules/ocr/recognitions"):
+        response = client.post(path, data=form, files={"image": ("sample.png", synthetic, "image/png")})
+        assert response.status_code == 200, response.text
+        assert response.json()["processing"]["template_kind"] == "identity"
+        assert response.json()["sensitive_data_revealed"] is False
+    assert calls == [("ocr", len(synthetic), "front")] * 2
+    image = photo() + b"\0" * 600000  # Valid JPEG with padding, above SQL's cap.
+    form = {"template_id": template, "corners": CORNERS, "output_type": "binary"}
+    old = client.post("/v1/ocr/images/normalize", data=form, files={"image": ("sample.jpg", image, "image/jpeg")})
+    new = client.post("/g/modules/ocr/images/normalize", data=form, files={"image": ("sample.jpg", image, "image/jpeg")})
+    assert old.status_code == new.status_code == 200
+    assert old.content == new.content
+    assert new.headers["content-type"] == "image/jpeg" and new.headers["X-JEV-Trace"]
+    assert new.headers["cache-control"] == "no-store"
+    assert len(calls) == 2  # crop-only never invokes OCR
+
+
+@pytest.mark.parametrize("path,method", [("/g/modules/ocr/status", "GET"), ("/g/modules/ocr/templates", "GET"),
+    ("/g/modules/ocr/recognitions", "POST"), ("/g/modules/ocr/images/normalize", "POST")])
+def test_template_gateway_preserves_admin_only_authority(business, path, method):
+    client, calls = business
+    app = credential(client)
+    response = client.request(method, path, headers={"Authorization": "Bearer " + app["credential"]})
+    assert response.status_code == 403 and response.headers["X-JEV-Trace"]
+    assert not calls
+
+
+def test_statistics_attribute_gateway_business_calls_to_the_business_not_sql():
+    from jev_workspace.dashboard import business_module
+    assert business_module(OCR, "POST") == "ocr"
+    assert business_module(EXECUTE, "POST") == "execution"
+    assert business_module("/g/modules/collection/tasks/t/runs", "POST") == "collection"
+    assert business_module("/g/customer-query", "GET") == "gateway"
+
+
+def test_stream_admission_auth_limit_disconnect_and_no_payload_audit(business):
+    from starlette.requests import Request
+
+    from jev_workspace.core.api.integration_trigger import execute_external_task_fixed
+    from jev_workspace.gateway.api import IsolatedRoute
+    client, calls = business
+    route = IsolatedRoute(EXECUTE, execute_external_task_fixed, methods=["POST"], name="module_integration_execute")
+    async def invoke(messages, token):
+        consumed = []
+        scope = {"type": "http", "http_version": "1.1", "method": "POST", "scheme": "http", "path": EXECUTE,
+                 "raw_path": EXECUTE.encode(), "query_string": b"", "headers": [(b"authorization", token.encode()), (b"content-type", b"application/json")],
+                 "server": ("testserver", 80), "client": ("127.0.0.1", 1234), "app": client.app}
+        async def receive():
+            consumed.append(True)
+            return messages.pop(0) if messages else {"type": "http.disconnect"}
+        result = await route.get_route_handler()(Request(scope, receive))
+        return result, len(consumed)
+    response, consumed = asyncio.run(invoke([], "Bearer invalid"))
+    assert response.status_code == 401 and consumed == 0
+    response, _ = asyncio.run(invoke([{"type": "http.request", "body": b"x" * 300000, "more_body": True},
+                                     {"type": "http.request", "body": b"x" * 300000, "more_body": False}], client.headers["Authorization"]))
+    assert response.status_code == 413
+    response, _ = asyncio.run(invoke([{"type": "http.disconnect"}], client.headers["Authorization"]))
+    assert response.status_code == 400 and json.loads(response.body)["code"] == "request_disconnected"
+    assert not calls
+
+
+def test_legacy_business_routes_fail_closed_but_management_survives_gateway_disabled(business):
+    client, calls = business
+    host = client.app.state.gateway_host
+    host._closed = True
+    try:
+        assert client.post(EXECUTE, json={"task_id": "t", "record_id": "r"}).status_code == 503
+        assert client.post("/v1/nx/integration/external-executions", json={"task_id": "t", "record_id": "r"}).status_code == 503
+        assert client.get("/v1/ocr/status").status_code == 503
+        assert client.get("/v1/workspace/ocr/status").status_code == 200
+    finally:
+        host._closed = False
+    assert not calls
+
+
+def test_business_upload_capacity_is_reserved_before_buffering_body(business):
+    from starlette.requests import Request
+
+    from jev_workspace.core.api.integration_trigger import execute_external_task_fixed
+    from jev_workspace.gateway.api import IsolatedRoute
+    client, calls = business
+    route = IsolatedRoute(EXECUTE, execute_external_task_fixed, methods=["POST"], name="module_integration_execute")
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        reads = 0
+        async def receive():
+            nonlocal reads
+            reads += 1
+            entered.set()
+            await release.wait()
+            return {"type": "http.request", "body": b'{"task_id":"t","record_id":"r"}', "more_body": False}
+        def request():
+            return Request({"type": "http", "http_version": "1.1", "method": "POST", "scheme": "http", "path": EXECUTE,
+                "raw_path": EXECUTE.encode(), "query_string": b"", "headers": [(b"authorization", client.headers["Authorization"].encode()), (b"content-type", b"application/json")],
+                "server": ("testserver", 80), "client": ("127.0.0.1", 1234), "app": client.app}, receive)
+        host = client.app.state.gateway_host
+        from contextlib import AsyncExitStack
+        async def call_route():
+            current = request()
+            async with AsyncExitStack() as stack:
+                for key in ("fastapi_middleware_astack", "fastapi_inner_astack", "fastapi_function_astack"):
+                    current.scope[key] = stack
+                return await route.get_route_handler()(current)
+        task = asyncio.create_task(call_route())
+        await entered.wait()
+        held = 0
+        try:
+            for _ in range(3):
+                assert host._slots.acquire(blocking=False)
+                held += 1
+            denied = await route.get_route_handler()(request())
+            assert denied.status_code == 429 and reads == 1
+            assert len(host._business_tasks) == 1 and not calls
+        finally:
+            for _ in range(held):
+                host._slots.release()
+            release.set()
+            response = await task
+            assert response.status_code == 200
+        await asyncio.sleep(0)
+        assert not host._business_tasks
+    asyncio.run(scenario())
+    assert calls == [("integration", "t", {"record_id": "r"})]
+
+
+def test_cancelled_incomplete_body_is_not_preserved_as_business_work(gateway):
+    async def scenario():
+        host = gateway.app.state.gateway_host
+        entered, cancelled = asyncio.Event(), asyncio.Event()
+        async def incomplete_body():
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        waiter = asyncio.create_task(host.run_business(incomplete_body, preserve_on_cancel=lambda: False))
+        await entered.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        await asyncio.wait_for(cancelled.wait(), 5)
+        await asyncio.sleep(0)
+        assert not host._business_tasks
+    asyncio.run(scenario())
+
+
+def test_shutdown_drains_started_business_before_closing_host(gateway):
+    async def scenario():
+        host = gateway.app.state.gateway_host
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def business_work():
+            entered.set()
+            await release.wait()
+            return "committed"
+        waiter = asyncio.create_task(host.run_business(business_work))
+        await entered.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        shutdown = asyncio.create_task(host.aclose())
+        await asyncio.sleep(0)
+        assert host._closed and not shutdown.done()
+        with pytest.raises(GatewayError) as refused:
+            await host.run_business(business_work)
+        assert refused.value.code == "gateway_disabled"
+        release.set()
+        await asyncio.wait_for(shutdown, 5)
+        assert not host._business_tasks
+    asyncio.run(scenario())
+
+
+def test_visual_fixture_uses_current_authoritative_action_catalog():
+    from pathlib import Path
+
+    from jev_workspace.gateway.actions import CATALOG
+    fixture = Path(__file__).parents[2] / "frontend/tests/fixtures/gateway-business-actions.json"
+    assert json.loads(fixture.read_text(encoding="utf-8")) == list(CATALOG)

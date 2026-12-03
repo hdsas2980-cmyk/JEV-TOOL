@@ -50,20 +50,4 @@ public partial class MainWindow
   try{await _client.DataAsync("auth-reset",new{username=_accountUsername.Text.Trim(),password=_newPassword.Password,confirmation=_confirmPassword.Password,revision=_accountRevision});ClearAccountEditors();_configuration=await _client.ReadSettingsAsync();RenderSettings();Notify("密码已重置，旧令牌已撤销。请重新登录工作台和调用方。");Record("重置登录密码");}
   catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;SettingsPanel.IsEnabled=true;}
  }
- private string CollectionEngine(){if(_editors.TryGetValue("JEV_COLLECTION_ENGINE",out var field)&&field is ComboBox box&&box.SelectedItem is ComboBoxItem choice)return (string)choice.Tag;return _configuration?.GetProperty("items").EnumerateArray().Where(item=>Text(item,"key")=="JEV_COLLECTION_ENGINE").Select(item=>Text(item,"value","sqlite")).FirstOrDefault()??"sqlite";}
- private void AppendCollectionControls(){
-  var engine=CollectionEngine();var panel=new StackPanel();panel.Children.Add(new TextBlock{Text=engine=="sqlite"?"JEV_SC.db · DingDingAttendanceRecordTable":engine=="mssql"?"JEV_SC.dbo.DingDingAttendanceRecordTable":"JEV_SC.DingDingAttendanceRecordTable",FontFamily=new FontFamily("Consolas"),FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
-  var actions=new WrapPanel();foreach(var item in new[]{("测试连接","collection-test"),("初始化库和表","collection-initialize"),("查看存储状态","collection-status"),("迁入历史缓存","collection-migrate")}){var button=new Button{Content=item.Item1,Margin=new Thickness(0,0,8,6)};var action=item.Item2;button.Click+=async(_,_)=>await CollectionActionAsync(action);actions.Children.Add(button);}panel.Children.Add(actions);
-  panel.Children.Add(new TextBlock{Text="连接测试 → 停止服务 → 初始化 → 保存参数 → 启动服务。初始化不覆盖已有表；保存前校验结构。NX只读此表。",FontSize=11,Foreground=(Brush)FindResource("Muted"),TextWrapping=TextWrapping.Wrap});SettingFields.Children.Add(SettingCard(panel));
- }
- private async Task CollectionActionAsync(string action){
-  if(_settingsBusy||_configuration==null)return;
-  var confirmed=action is "collection-initialize" or "collection-migrate";
-  if(confirmed&&MessageBox.Show(this,action=="collection-migrate"?"将历史采集缓存幂等写入已保存的采集目标，保留原缓存。请确认服务已停止。":"在当前填写的服务器初始化JEV_SC库及采集表？不删除、不覆盖已有表，不切换运行配置。请确认服务已停止。","采集存储",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
-  _settingsBusy=true;SettingsPanel.IsEnabled=false;Notify("正在执行采集存储操作…");
-  try{var values=ReadSettingEditors().Where(x=>x.Key.StartsWith("JEV_COLLECTION_",StringComparison.Ordinal)).ToDictionary(x=>x.Key,x=>x.Value);object? payload=action=="collection-status"?null:new{expected_revision=Text(_configuration.Value,"revision"),values,confirm=confirmed};var result=await _client.DataAsync(action,payload);
-   var ready=result.TryGetProperty("ready",out var r)?r.GetBoolean():result.TryGetProperty("connected",out var c)&&c.GetBoolean();var count=result.TryGetProperty("rows",out var n)?$" · {n.GetInt64()} 条记录":"";
-   Notify((ready?"成功 · ":"未就绪 · ")+Text(result,"target","")+count+" · "+Text(result,"message",action=="collection-initialize"?"初始化完成，尚未保存切换。":""),!ready);Record("采集存储 · "+action);
-  }catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;SettingsPanel.IsEnabled=true;}
- }
 }

@@ -64,7 +64,7 @@ export function openApiReference(entry, {toast, makeDialogWindow}) {
     const token = dlg.querySelector('[data-example-token]')?.value;
     try {
       if (load) {
-        const data = await executeTokenExample('/v1/ocr/templates', {method:'GET',signal:controller.signal}, token, fetch, window.location.origin, transport);
+        const data = await executeTokenExample('/g/modules/ocr/templates', {method:'GET',signal:controller.signal}, token, fetch, window.location.origin, transport);
         if (!dlg.isConnected) return;
         const select = dlg.querySelector('[data-example-template]');select.innerHTML='<option value="">请选择模板</option>';
         for (const item of data.items || []) {if (!['identity','card'].includes(item.kind)) continue;const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);}

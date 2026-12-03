@@ -103,8 +103,19 @@ test('Escape respects busy, dirty and nested modal ownership',()=>{assert.equal(
 
 test('rapid Back then another menu queues the newer intent until history settles',async()=>{
   const win=browser();const immediate=win.history.back.bind(win.history);let release;win.history.back=()=>{release=immediate;};
-  const nav=createNavigation({window:win});nav.navigate({module:'attendance',context:'overview'});nav.navigate({module:'attendance',context:'logs'});
-  nav.back();nav.navigate({module:'integration',context:'tasks'});assert.equal(nav.route.context,'logs');release();await Promise.resolve();assert.equal(nav.route.module,'integration');assert.equal(nav.route.context,'tasks');
+  const nav=createNavigation({window:win});nav.navigate({module:'collection',context:'tasks'});nav.navigate({module:'collection',context:'runs'});
+  nav.back();nav.navigate({module:'integration',context:'tasks'});assert.equal(nav.route.context,'runs');release();await Promise.resolve();assert.equal(nav.route.module,'integration');assert.equal(nav.route.context,'tasks');
 });
 
 test('long lists remain scrollable below the persistent return strip',()=>{const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');assert.match(css,/\.content-area \{ flex:1 1 auto; min-height:0; height:auto; overflow:auto;/);});
+
+ test('collection keeps five menus and an accessible admin child route',()=>{
+ assert.deepEqual(modules.collection.nav.map(([key])=>key),['apis','sources','targets','tasks','runs']);
+ assert.deepEqual(parseRoute('#collection/principals'),{module:'collection',context:'principals'});
+ assert.equal(routeLabel({module:'collection',context:'principals'}),'采集账户');
+ assert.deepEqual(parentRoute({module:'collection',context:'principals'}),{module:'collection',context:'sources'});
+ for(const alias of ['applications','databases'])assert.equal(parseRoute('#collection/'+alias).context,'sources');
+ const win=browser('#collection/sources');const nav=createNavigation({window:win});
+ nav.navigate({module:'collection',context:'principals'});assert.equal(nav.route.context,'principals');
+ nav.back();assert.equal(nav.route.context,'sources');
+ });

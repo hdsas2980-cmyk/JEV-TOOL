@@ -1,7 +1,6 @@
-import {attendanceStatusLabel, attendanceResultMetrics} from '../src/attendance-model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,existsSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {connectionIdentityChanged,connectionUsageText} from '../src/connection-model.js';
 import {apiDocs,apiAudience,executeTokenExample} from '../src/api-docs.js';
@@ -39,27 +38,15 @@ test('delete conflict does not fake success or refresh; view is distinct from ed
  assert.match(editor,/confirm_rebind:rebind/);
  assert.match(editor,/expected_revision:original.connection_revision/);
 });
-test('attendance scope is collection and logs, not an API export product',()=>{
- assert.deepEqual(modules.attendance.nav,[['overview','采集任务'],['status','采集状态'],['logs','采集日志']]);
- assert.ok(apiDocs.attendance.entries.every(e=>apiAudience('attendance',e)==='management'));
- assert.ok(apiDocs.attendance.entries.every(e=>!e.path.startsWith('/v1/nx/')));
- assert.match(main,/renderAttendanceSync\(\) \+ renderAttendanceStatus\(data\)/);
- assert.doesNotMatch(main,/return renderApiDocs\('attendance'\)/);
+test('retired attendance has no menu, API documentation or executable form',()=>{
+ assert.equal(modules.attendance,undefined);
+ assert.equal(apiDocs.attendance,undefined);
+ assert.doesNotMatch(main,/renderAttendanceSync|renderAttendanceStatus|api\.attendance/);
 });
 
-test('attendance result uses collection whitelist and readable status',()=>{
- assert.equal(attendanceStatusLabel('completed'),'已完成');
- assert.equal(attendanceStatusLabel('accepted'),'已受理');
- assert.equal(attendanceStatusLabel('success'),'成功');
- assert.equal(attendanceStatusLabel('failed'),'失败');
- assert.equal(attendanceStatusLabel('__proto__'),'未知');
- assert.deepEqual(attendanceResultMetrics(null),[]);
- assert.equal(attendanceStatusLabel('<script>'),'未知');
- assert.deepEqual(attendanceResultMetrics({collected:2,cached:1,skipped:0,nx_response:'legacy',secret:'hidden'}),[{label:'采集',value:2},{label:'已缓存',value:1},{label:'跳过',value:0}]);
- assert.deepEqual(attendanceResultMetrics({cached:'<script>'}),[]);
- assert.match(main,/<span>开始日期<\/span>/);
- assert.match(main,/<span>结束日期<\/span>/);
- assert.doesNotMatch(main,/轮询真实 job|实时轮询：/);
+test('retired attendance renderer helpers are absent from shipped sources',()=>{
+ assert.equal(existsSync(new URL('../src/attendance-model.js',import.meta.url)),false);
+ assert.doesNotMatch(main,/attendance-model|轮询真实 job|实时轮询：/);
 });
 
 test('retired attendance routes cannot be invoked by the token debugger',async()=>{

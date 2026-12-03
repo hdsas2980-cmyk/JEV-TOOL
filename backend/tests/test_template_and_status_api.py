@@ -4,7 +4,7 @@ from jev_workspace.management import _apply_ocr_template_rules
 
 
 def test_ocr_template_lifecycle_and_split_logs(admin):
-    listed = admin.get("/v1/ocr/templates")
+    listed = admin.get("/v1/workspace/ocr/templates")
     assert listed.status_code == 200
     assert {item["kind"] for item in listed.json()["items"]} == {"identity", "card"}
     item = next(row for row in listed.json()["items"] if row["kind"] == "identity")
@@ -13,19 +13,19 @@ def test_ocr_template_lifecycle_and_split_logs(admin):
     # Rule editing is intentionally not exposed: templates evolve through
     # explicit sample batches, while the initial recognition contract remains
     # locked and resettable.
-    rejected_manual_update = admin.put("/v1/ocr/templates", json={"template_id": item["id"], "name": item["name"], "kind": item["kind"], "sample_count": max(1, item["sample_count"]), "rules": {"fields": {"id_number": {"pattern": "^[0-9Xx]{18}$", "confidence_threshold": 0.9}}}, "model": item["model"]})
+    rejected_manual_update = admin.put("/v1/workspace/ocr/templates", json={"template_id": item["id"], "name": item["name"], "kind": item["kind"], "sample_count": max(1, item["sample_count"]), "rules": {"fields": {"id_number": {"pattern": "^[0-9Xx]{18}$", "confidence_threshold": 0.9}}}, "model": item["model"]})
     assert rejected_manual_update.status_code == 404
-    assert "items" in admin.get("/v1/ocr/template-logs").json()
+    assert "items" in admin.get("/v1/workspace/ocr/template-logs").json()
 
 
 def test_ocr_templates_are_not_created_from_samples_and_existing_template_can_be_calibrated(admin):
-    examples = admin.get("/v1/ocr/templates?include_examples=true")
+    examples = admin.get("/v1/workspace/ocr/templates?include_examples=true")
     assert examples.status_code == 200
     item = next(row for row in examples.json()["items"] if row["kind"] == "card")
-    rejected = admin.post("/v1/ocr/templates/auto-create", data={"name": "卡片样本", "kind": "card"}, files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))])
+    rejected = admin.post("/v1/workspace/ocr/templates/auto-create", data={"name": "卡片样本", "kind": "card"}, files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))])
     assert rejected.status_code == 404
-    assert admin.post(f"/v1/ocr/templates/{item['id']}/samples/test", files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))]).status_code == 404
-    calibrated = admin.post("/v1/ocr/template-samples/test", data={"template_id": item["id"]}, files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))])
+    assert admin.post(f"/v1/workspace/ocr/templates/{item['id']}/samples/test", files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))]).status_code == 404
+    calibrated = admin.post("/v1/workspace/ocr/template-samples/test", data={"template_id": item["id"]}, files=[("samples", ("C-01.jpg", b"fake-image", "image/jpeg"))])
     assert calibrated.status_code == 200
     body = calibrated.json()
     assert body["sample_summary"]["processed"] == 1
@@ -35,17 +35,13 @@ def test_ocr_templates_are_not_created_from_samples_and_existing_template_can_be
     assert body["parameters"]["calibration_mode"] == "sample_profile_only"
     assert body["parameters"]["model_training"] is False
     assert body["last_sample_summary"]["processed"] == 1
-    reset = admin.post("/v1/ocr/template-parameters/reset", json={"template_id": item["id"]})
+    reset = admin.post("/v1/workspace/ocr/template-parameters/reset", json={"template_id": item["id"]})
     assert reset.status_code == 200
     assert reset.json()["parameters"]["confidence_threshold"] >= 0.90
 
 
-def test_attendance_collection_status_exposes_modes_and_stats(admin):
-    response = admin.get("/v1/attendance/collection-status")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["collection_modes"] == {"manual": True, "scheduled": True, "realtime_polling": False}
-    assert "stats" in body
+def test_retired_attendance_status_is_not_exposed(admin):
+    assert admin.get("/v1/attendance/collection-status").status_code == 404
 
 
 def test_printing_is_owned_by_an_external_program(client, admin):
@@ -61,13 +57,13 @@ def test_printing_is_owned_by_an_external_program(client, admin):
 def test_ocr_runtime_flow_uses_short_token_and_template_id(client):
     token = client.post("/v1/auth/login", json={"username":"admin","password":"IsolatedWorkspacePassword!"}).json()["access_token"]
     headers = {"Authorization": "Bearer "+token}
-    status = client.get("/v1/ocr/status", headers=headers)
+    status = client.get("/v1/workspace/ocr/status", headers=headers)
     assert status.status_code == 200
     assert status.json()["call_flow"][2].endswith("template_id")
-    templates = client.get("/v1/ocr/templates", headers=headers)
+    templates = client.get("/v1/workspace/ocr/templates", headers=headers)
     assert templates.status_code == 200
     template_id = next(item["id"] for item in templates.json()["items"] if item["kind"] == "identity")
-    bad = client.post("/v1/ocr/recognitions", headers=headers, data={"template_id": template_id}, files={"image": ("bad.txt", b"no", "text/plain")})
+    bad = client.post("/v1/workspace/ocr/recognitions", headers=headers, data={"template_id": template_id}, files={"image": ("bad.txt", b"no", "text/plain")})
     assert bad.status_code == 415 and bad.json()["error"] == "unsupported_image"
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,13 +24,27 @@ class CollectionError(ValueError):
     pass
 
 
+def database_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value) or value.casefold() in {"sqlite", "cache", "master", "model", "msdb", "tempdb", "mysql", "sys", "information_schema", "performance_schema"}:
+        raise CollectionError("采集库名须为1～64位英文字母、数字或下划线，以字母开头，不能使用系统库或核心配置/缓存库名。")
+    return value
+
+
+def quote_database(value, engine):
+    value = database_name(value)
+    return f"[{value}]" if engine == "mssql" else f"`{value}`" if engine == "mysql" else f'"{value}"'
+
+
 def configuration(saved):
     engine = saved.get("JEV_COLLECTION_ENGINE", "sqlite")
     if engine not in {"sqlite", "mssql", "mysql"}:
         raise CollectionError("采集数据库类型无效。")
-    result = {"JEV_STORAGE_TARGET": engine, "JEV_STORAGE_DATABASE": DATABASE}
+    result = {"JEV_STORAGE_TARGET": engine, "JEV_STORAGE_DATABASE": database_name(saved.get("JEV_COLLECTION_DATABASE", DATABASE))}
     for name in ("HOST", "PORT", "USERNAME", "PASSWORD", "TLS_CA"):
         result["JEV_STORAGE_" + name] = saved.get("JEV_COLLECTION_" + name, "0" if name == "PORT" else "")
+    if engine == "mssql" and "JEV_COLLECTION_TLS_MODE" in saved:
+        result["JEV_STORAGE_TLS_MODE"] = saved["JEV_COLLECTION_TLS_MODE"]
+        result["JEV_STORAGE_TLS_SERVER_NAME"] = saved.get("JEV_COLLECTION_TLS_SERVER_NAME", "")
     return result
 
 
@@ -67,7 +82,9 @@ class CollectionStore:
         self.saved = dict(saved if saved is not None else os.environ)
         self.config = configuration(self.saved)
         self.engine = self.config["JEV_STORAGE_TARGET"]
-        self.path = self.root / "JEV_SC.db"
+        from .data_management import safe_path
+        self.database = self.config["JEV_STORAGE_DATABASE"]
+        self.path = safe_path(self.root, self.database + ".db")
 
     def connect(self, *, server=False, autocommit=False):
         if self.engine == "sqlite":
@@ -89,13 +106,13 @@ class CollectionStore:
             if self.engine == "mssql":
                 cursor.execute("SELECT c.COLUMN_NAME,c.DATA_TYPE,c.IS_NULLABLE,c.CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA='dbo' AND c.TABLE_NAME=%s", (TABLE,))
             else:
-                cursor.execute("SELECT COLUMN_NAME,DATA_TYPE,IS_NULLABLE,CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s", (DATABASE, TABLE))
+                cursor.execute("SELECT COLUMN_NAME,DATA_TYPE,IS_NULLABLE,CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s", (self.database, TABLE))
             rows = cursor.fetchall()
             result = {r[0]: {"type": r[1].lower(), "primary": False, "nullable": r[2] == "YES", "length": r[3]} for r in rows}
             if self.engine == "mssql":
                 cursor.execute("SELECT k.COLUMN_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k ON t.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND t.TABLE_SCHEMA=k.TABLE_SCHEMA WHERE t.CONSTRAINT_TYPE='PRIMARY KEY' AND t.TABLE_SCHEMA='dbo' AND t.TABLE_NAME=%s", (TABLE,))
             else:
-                cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND CONSTRAINT_NAME='PRIMARY'", (DATABASE, TABLE))
+                cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND CONSTRAINT_NAME='PRIMARY'", (self.database, TABLE))
             primary = [r[0] for r in cursor.fetchall()]
             if primary == ["recordKey"] and "recordKey" in result:
                 result["recordKey"]["primary"] = True
@@ -129,13 +146,13 @@ class CollectionStore:
             if self.engine != "sqlite":
                 with closing(self.connect(server=True, autocommit=True)) as server, closing(server.cursor()) as cursor:
                     if self.engine == "mssql":
-                        cursor.execute("SELECT DB_ID(%s)", (DATABASE,))
+                        cursor.execute("SELECT DB_ID(%s)", (self.database,))
                         exists = cursor.fetchone()[0] is not None
                     else:
-                        cursor.execute("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=%s", (DATABASE,))
+                        cursor.execute("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=%s", (self.database,))
                         exists = cursor.fetchone() is not None
                     if not exists:
-                        cursor.execute("CREATE DATABASE " + quote(DATABASE, self.engine) + (" CHARACTER SET utf8mb4" if self.engine == "mysql" else ""))
+                        cursor.execute("CREATE DATABASE " + quote_database(self.database, self.engine) + (" CHARACTER SET utf8mb4" if self.engine == "mysql" else ""))
             with closing(self.connect()) as db:
                 if not self.table_columns(db):
                     with closing(db.cursor()) as cursor:
@@ -162,7 +179,7 @@ class CollectionStore:
 
     @property
     def target(self):
-        return str(self.path) + " · " + TABLE if self.engine == "sqlite" else DATABASE + (".dbo." if self.engine == "mssql" else ".") + TABLE
+        return str(self.path) + " · " + TABLE if self.engine == "sqlite" else self.database + (".dbo." if self.engine == "mssql" else ".") + TABLE
 
     def status(self):
         if self.engine == "sqlite" and not self.path.exists():

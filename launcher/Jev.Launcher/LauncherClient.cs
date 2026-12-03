@@ -95,15 +95,36 @@ public sealed record LauncherSettings(string Store,string Controller,string Cont
 public sealed record InstalledInstance(string Profile,string ReleaseId,string ContentHash,string DataRoot,string Host,int Port,bool TestOnly);
 public sealed class LauncherClient
 {
+ private static readonly System.Collections.Concurrent.ConcurrentDictionary<int,long> Helpers=new();
+ public static bool IsControlHelper(int pid,long created)=>Helpers.TryGetValue(pid,out var known)&&known==created;
+ private sealed class HelperRegistration : IDisposable {
+  private readonly int _pid;
+  public HelperRegistration(Process process){_pid=process.Id;Helpers[_pid]=process.StartTime.ToUniversalTime().Ticks;}
+  public void Dispose()=>Helpers.TryRemove(_pid,out _);
+ }
+
  public LauncherSettings Settings{get;} public LauncherClient(LauncherSettings settings)=>Settings=settings;
  public async Task<JsonElement> StatusAsync(){var result=await CallAsync(Settings.ServiceRequest("status"));Settings.ValidateStatus(result);return result;}
  public async Task ControlAsync(string action,int revision){await CallAsync(Settings.ServiceRequest(action,revision));}
- public Task<JsonElement> ReadSettingsAsync()=>DesktopAsync("settings");
+ private readonly NavigationReadCache<JsonElement> _settingsCache=new(TimeSpan.FromSeconds(30));
+ private readonly NavigationReadCache<JsonElement> _dataCache=new(TimeSpan.FromSeconds(15));
+ public bool TrySettingsSnapshot(out JsonElement value)=>_settingsCache.TryGet(out value);
+ public bool TryDataSnapshot(out JsonElement value)=>_dataCache.TryGet(out value);
+ public Task<JsonElement> ReadSettingsAsync(bool force=true)=>_settingsCache.ReadAsync(()=>DesktopAsync("settings"),force);
+ public Task<JsonElement> ReadDataStatusAsync(bool force=true)=>_dataCache.ReadAsync(()=>DesktopAsync("data-status"),force);
+ private long _navigationRevision;
+ public long NavigationRevision=>Interlocked.Read(ref _navigationRevision);
+ private void InvalidateNavigation(){Interlocked.Increment(ref _navigationRevision);_settingsCache.Invalidate();_dataCache.Invalidate();}
  public Task<JsonElement> SaveSettingsAsync(string revision,Dictionary<string,string> values)=>DesktopAsync("save-settings",new{expected_revision=revision,values});
  public Task<JsonElement> AcceptSettingsAsync(string revision)=>DesktopAsync("accept-settings",new{expected_revision=revision});
- public Task<JsonElement> DataAsync(string action,object? payload=null)=>DesktopAsync(action,payload);
+ public Task<JsonElement> DataAsync(string action,object? payload=null)=>action=="data-status"?ReadDataStatusAsync():DesktopAsync(action,payload);
  public Task<JsonElement> RevealSecretAsync(string key,string revision)=>DesktopAsync("reveal-secret",new{key,expected_revision=revision});
  private async Task<JsonElement> DesktopAsync(string action,object? payload=null){
+  var changesState=action is not ("settings" or "data-status" or "reveal-secret");
+  if(changesState)InvalidateNavigation();
+  try{return await RunDesktopAsync(action,payload);}finally{if(changesState)InvalidateNavigation();}
+ }
+ private async Task<JsonElement> RunDesktopAsync(string action,object? payload=null){
   var root=Settings.PackageRoot??Settings.Instance?.DataRoot??throw new InvalidOperationException("未绑定当前安装数据目录。");
   if(Settings.PackageRoot==null)await Task.Run(()=>{Settings.ValidateBinding();Settings.ValidateController();});
   if(!Directory.Exists(root))throw new InvalidOperationException("当前安装数据目录不存在。");
@@ -111,6 +132,7 @@ public sealed class LauncherClient
   info.ArgumentList.Add("--root");info.ArgumentList.Add(root);info.ArgumentList.Add("--desktop-control");info.ArgumentList.Add(action);
   foreach(var key in new List<string>(info.Environment.Keys))if(key.StartsWith("JEV_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("NX_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("DINGTALK_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("PYTHON",StringComparison.OrdinalIgnoreCase))info.Environment.Remove(key);
   using var process=Process.Start(info)??throw new InvalidOperationException("无法启动配置服务。");
+  using var registration=new HelperRegistration(process);
   var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
   if(payload!=null){await process.StandardInput.WriteAsync(JsonSerializer.Serialize(payload));process.StandardInput.Close();}
   using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(action.StartsWith("data-",StringComparison.Ordinal)?360:90));
@@ -127,7 +149,8 @@ public sealed class LauncherClient
  foreach(var key in new List<string>(info.Environment.Keys))if(key.StartsWith("JEV_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("NX_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("DINGTALK_",StringComparison.OrdinalIgnoreCase)||key.StartsWith("PYTHON",StringComparison.OrdinalIgnoreCase))info.Environment.Remove(key);
  info.Environment["PYTHONUTF8"]="1";
  using var process=Process.Start(info)??throw new InvalidOperationException("控制器未启动。");
- var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+ using var registration=new HelperRegistration(process);
+  var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
  using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));
  try{await process.WaitForExitAsync(deadline.Token);}catch(OperationCanceledException){throw new InvalidOperationException("控制操作超过90秒，状态未知。未强杀服务；请等待后刷新，不要重复点击。");}
  var output=await stdout;await stderr;using var doc=JsonDocument.Parse(output);

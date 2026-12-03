@@ -5,6 +5,16 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 
+if(args.Length==2&&args[0]=="--owned-integration"){await OwnedDesktopIntegration.Run(Path.GetFullPath(args[1]));return;}
+if(args.Length==3&&args[0]=="--desktop-probe")
+{
+ using(var probe=DesktopProbe.Open(Path.GetFullPath(args[1]),Path.GetFullPath(args[2]))){
+  if(!DesktopProbe.Stopped(probe.Call("status")))throw new Exception("probe starts only stopped installation");
+  if(probe.Call("start").GetProperty("status").GetString()!="running")throw new Exception("probe Runtime not running");
+  probe.StopAndClose();
+ }
+ Console.WriteLine("PASS frozen-desktop-probe-owned-start-stop-close");return;
+}
 if(args.Length==2&&args[0]=="--integration")
 {
  await Integration(Path.GetFullPath(args[1]));return;
@@ -20,8 +30,14 @@ if(args.Length==4&&args[0]=="--integration-adopt")
 
 var passed=0;var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-tests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 void Case(string name,Action test,bool reject=false){var failed=false;try{test();}catch{failed=true;}if(failed!=reject)throw new Exception(name+" unexpected result");passed++;Console.WriteLine("PASS "+name);}
+Case("desktop-lines-buffered",()=>{var reader=new DesktopProtocolReader(new StringReader("one\r\ntwo\n"),32);if(reader.ReadAsync(TimeSpan.FromSeconds(1)).Result!="one"||reader.ReadAsync(TimeSpan.FromSeconds(1)).Result!="two")throw new Exception();});
+Case("desktop-lines-no-newline-bounded",()=>new DesktopProtocolReader(new StringReader(new string('a',8192)),64).ReadAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(),true);
+Case("desktop-lines-utf8-byte-bound",()=>new DesktopProtocolReader(new StringReader("中中中\n"),8).ReadAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(),true);
+Case("desktop-lines-incomplete-rejected",()=>new DesktopProtocolReader(new StringReader("{}"),64).ReadAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(),true);
+Case("desktop-lines-timeout",()=>new DesktopProtocolReader(new StalledReader()).ReadAsync(TimeSpan.FromMilliseconds(20)).GetAwaiter().GetResult(),true);
 var entryDirectory=Path.Combine(root,"entry");Directory.CreateDirectory(entryDirectory);var remoteEntry=Path.Combine(entryDirectory,"remote-Jev.Launcher.exe");File.WriteAllText(remoteEntry,"fixture");var entryLayout=InstallLayout.ForExecutable(remoteEntry);
 Case("layout-installs-beside-remote-entry",()=>{if(entryLayout.Root!=entryDirectory||entryLayout.BootstrapExecutable!=Path.Combine(entryDirectory,"Jev.Launcher.exe")||entryLayout.Store!=Path.Combine(entryDirectory,".installation")||entryLayout.Downloads!=Path.Combine(entryDirectory,"downloads"))throw new Exception();});
+Case("desktop-installed-layout-cannot-lose-protocol",()=>DesktopLifecycle.RequireSame(true,root),true);
 Case("layout-rejects-relative-entry",()=>InstallLayout.ForExecutable("remote-Jev.Launcher.exe"),true);
 Case("arguments",()=>{var value=BootstrapOptions.Parse(["--startup","--config",Path.Combine(root,"x.json")]);if(!value.Startup||value.ConfigFile==null)throw new Exception();});
 Case("arguments-update-server",()=>{var value=BootstrapOptions.Parse(["--update-server","https://downloads.example.com/jev"]);if(!value.UpdateServerExplicit||value.UpdateServer!="https://downloads.example.com/jev/")throw new Exception(value.UpdateServer);});
@@ -63,6 +79,16 @@ var launched=0;using(var offlineHttp=new HttpClient(new RejectNetworkHandler()))
 Case("layout-state-persists-modern",()=>{if(!InstallLayout.ForExecutable(remoteEntry).Modern)throw new Exception();});
 new BootstrapState("legacy",null,"production",entryLayout.ConfigFile).Save(entryLayout.StateFile);
 Case("legacy-state-keeps-old-layout-until-commit",()=>{if(InstallLayout.ForExecutable(remoteEntry).Modern)throw new Exception();});
+var desktopPayload=Path.Combine(root,"desktop-contract");Directory.CreateDirectory(desktopPayload);
+Case("old-desktop-has-no-owned-contract",()=>{if(DesktopLifecycle.OwnsRuntime(desktopPayload))throw new Exception();});
+Directory.CreateDirectory(Path.Combine(desktopPayload,"resources"));File.WriteAllText(Path.Combine(desktopPayload,"resources","app.asar"),"fixture");
+Case("electron-cannot-fallback-to-unowned-runtime",()=>DesktopLifecycle.OwnsRuntime(desktopPayload),true);
+var lifecycleFile=Path.Combine(desktopPayload,"JEV-DESKTOP.json");
+File.WriteAllText(lifecycleFile,"{\"format\":\"jev-desktop-v1\",\"ui\":\"electron\",\"host_protocol\":1,\"runtime_lifecycle\":\"owned-runtime\",\"minimum_bootstrap_version\":\"0.3.0\"}");
+Case("owned-desktop-explicit-protocol",()=>{if(!DesktopLifecycle.OwnsRuntime(desktopPayload))throw new Exception();});
+File.WriteAllText(lifecycleFile,File.ReadAllText(lifecycleFile).Replace("owned-runtime","unknown"));
+Case("unsupported-desktop-lifecycle-refused",()=>DesktopLifecycle.OwnsRuntime(desktopPayload),true);
+Case("probe-does-not-confirm-stopped-with-live-pid",()=>{if(DesktopProbe.Stopped(JsonSerializer.SerializeToElement(new{status="stopped",pid=123})))throw new Exception();});
 Directory.Delete(root,true);Console.WriteLine($"{passed} bootstrap cases passed");
 
 static async Task Integration(string package)

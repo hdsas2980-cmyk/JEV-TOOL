@@ -1,0 +1,174 @@
+import importlib.util
+import json
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from jev_workspace.releases.controller import ReleaseController
+from jev_workspace.releases.seed import snapshot, validate_seed, write_seed
+from jev_workspace.releases.store import ReleaseError, ReleaseStore, atomic_json, digest, immutable
+from test_release_store import bundle
+
+SPEC = importlib.util.spec_from_file_location("public_database", Path(__file__).parents[1] / "packaging/public_database.py")
+PUBLIC = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PUBLIC)
+
+
+def database(path):
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE kingdee_settings(name TEXT PRIMARY KEY,value_json TEXT)")
+        db.execute("CREATE TABLE integration_runs(run_id TEXT)")
+        db.execute("INSERT INTO integration_runs VALUES ('PRIVATE-BUSINESS-HISTORY')")
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("source:s1", json.dumps({
+            "id": "s1", "host": "10.20.30.40", "username": "privateuser", "password_encrypted": "ENCRYPTED-PRIVATE-CREDENTIAL",
+            "database": "PRIVATE_DB", "note": "server:10.20.30.40", "nested": {"app_secret": "PRIVATE-SECRET"}})))
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("integration-config:t1", json.dumps({
+            "id": "t1", "version": 3, "enabled": True, "schedule": "every hour", "source_id": "s1",
+            "source_database": "PRIVATE_DB", "target_account": "PRIVATE-ACCOUNT",
+            "mappings": [{"target": "Model.FName", "expression": {"kind": "field", "value": "Name"}}],
+            "_release": {"published": True, "draft": {"password": "PRIVATE-SECRET", "enabled": True}},
+            "target_options": {"external_interface_observation": {"business_no": "PRIVATE-BUSINESS-HISTORY"}}})))
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("collection-workspace-v1", json.dumps({
+            "applications": {"a1": {"id": "a1", "app_key": "PRIVATE-APP", "protected_secret": "PRIVATE-SECRET"}},
+            "checkpoints": {"edit1": {"editor": {"values": {"name": "unfinished", "user_ids": ["private-person"]}}}}})))
+
+
+def seeded_bundle(tmp_path, name="r1"):
+    root = bundle(tmp_path, name)
+    database(root / "sqlite.db")
+    write_seed(root)
+    build = json.loads((root / "BUILD-IDENTITY.json").read_text())
+    build["capabilities"] = ["configuration_seed_v1"]
+    atomic_json(root / "BUILD-IDENTITY.json", build)
+    sums(root)
+    return root
+
+
+def sums(root):
+    atomic_json(root / "SHA256SUMS.json", [{"path": p.relative_to(root).as_posix(), "bytes": p.stat().st_size, "sha256": digest(p)}
+        for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS.json"])
+
+
+def test_public_database_preserves_configuration_without_secrets_or_history(tmp_path):
+    source = tmp_path / "private.db"
+    database(source)
+    before = source.read_bytes()
+    target = tmp_path / "public.db"
+    report = PUBLIC.export_public(source, target)
+    assert source.read_bytes() == before
+    assert report["configuration_counts"]["collection_checkpoints"] == 1
+    raw = target.read_bytes()
+    for secret in (b"PRIVATE", b"private-person", b"privateuser", b"10.20.30.40"):
+        assert secret not in raw
+    with sqlite3.connect(target) as db:
+        assert db.execute("SELECT count(*) FROM integration_runs").fetchone()[0] == 0
+        task = json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()[0])
+        assert task["mappings"][0]["target"] == "Model.FName"
+        assert task["enabled"] is False and task["_release"]["published"] is False
+        assert task["source_database"] == "RECONFIGURE"
+
+
+def test_export_observes_committed_wal(tmp_path):
+    source = tmp_path / "wal.db"
+    database(source)
+    with sqlite3.connect(source) as active:
+        active.execute("PRAGMA journal_mode=WAL")
+        active.execute("INSERT INTO kingdee_settings VALUES ('source:s2','{}')")
+        active.commit()
+        report = PUBLIC.export_public(source, tmp_path / "public.db")
+        assert report["configuration_counts"]["source"] == 2
+        assert active.execute("SELECT count(*) FROM integration_runs").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("kind", ["missing", "invalid", "empty", "unknown_table", "unknown_namespace"])
+def test_fail_closed_on_unreviewed_or_empty_database(tmp_path, kind):
+    source = tmp_path / "source.db"
+    if kind == "invalid": source.write_text("not sqlite")
+    if kind in {"empty", "unknown_table", "unknown_namespace"}:
+        database(source)
+        with sqlite3.connect(source) as db:
+            if kind == "empty": db.execute("DELETE FROM kingdee_settings")
+            if kind == "unknown_table": db.execute("CREATE TABLE private_new_data(secret TEXT)")
+            if kind == "unknown_namespace": db.execute("INSERT INTO kingdee_settings VALUES ('private-new-config','{}')")
+    with pytest.raises(ReleaseError): PUBLIC.export_public(source, tmp_path / "public.db")
+
+
+def test_seed_allowlist_is_exact():
+    assert immutable("initial-data/sqlite.db") and immutable("initial-data/manifest.json")
+    for name in ("sqlite.db", "initial-data/cache.db", "initial-data/private.json", "frontend/sqlite.db"):
+        assert not immutable(name)
+
+
+def test_first_install_uses_seed_not_hardlink_and_upgrade_preserves_data(tmp_path):
+    root = tmp_path / "install/.installation"
+    root.mkdir(parents=True)
+    atomic_json(root / "installation.json", {"format": "jev-installation-v2"})
+    ctl = ReleaseController(root)
+    for name in ("r1", "r2"):
+        ctl.store.register(seeded_bundle(tmp_path, name), name)
+    profile = ctl.create_profile("production", "r1", port=8766)
+    data = ctl.data(profile) / "sqlite.db"
+    seed = ctl.store.payload("r1") / "initial-data/sqlite.db"
+    original = digest(seed)
+    with sqlite3.connect(data) as db:
+        db.execute("INSERT INTO kingdee_settings VALUES ('source:local','{}')")
+    saved = digest(data)
+    assert digest(seed) == original and saved != original
+    with patch.object(ctl, "require_stopped"), patch.object(ctl, "validate_data_compatibility"):
+        ctl.select("production", "r2", profile["revision"])
+    assert digest(data) == saved
+    with pytest.raises(ReleaseError): ctl.create_profile("production", "r2", port=8766)
+
+
+def test_test_only_profile_does_not_import_seed(tmp_path):
+    ctl = ReleaseController(tmp_path / "store")
+    ctl.store.register(seeded_bundle(tmp_path), "r1")
+    profile = ctl.create_profile("test", "r1", test_only=True)
+    assert not (ctl.data(profile) / "sqlite.db").exists()
+
+
+@pytest.mark.parametrize("broken", ["missing", "tampered"])
+def test_seed_declaration_requires_valid_seed(tmp_path, broken):
+    root = seeded_bundle(tmp_path)
+    seed = root / "initial-data/sqlite.db"
+    if broken == "missing": seed.unlink()
+    else: seed.write_bytes(b"corrupt")
+    sums(root)
+    with pytest.raises((ReleaseError, FileNotFoundError)):
+        ReleaseStore(tmp_path / "store").register(root, "r1")
+
+
+def test_existing_adjacent_database_takes_precedence(tmp_path):
+    ctl = ReleaseController(tmp_path / "install/.installation")
+    existing = ctl.store.root.parent / "sqlite.db"
+    database(existing)
+    with sqlite3.connect(existing) as db:
+        db.execute("INSERT INTO kingdee_settings VALUES ('source:existing','{}')")
+    ctl.store.register(seeded_bundle(tmp_path), "r1")
+    with patch("jev_workspace.cli._upgrade_imported_unified_schema"):
+        profile = ctl.create_profile("production", "r1", adopt_adjacent_databases=True)
+    with sqlite3.connect(ctl.data(profile) / "sqlite.db") as db:
+        assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name='source:existing'").fetchone()[0] == 1
+
+
+def test_snapshot_refuses_overwrite(tmp_path):
+    source, target = tmp_path / "s.db", tmp_path / "t.db"
+    database(source)
+    target.write_bytes(b"existing")
+    with pytest.raises(ReleaseError): snapshot(source, target)
+    assert target.read_bytes() == b"existing"
+
+
+def test_public_module_settings_stay_environment_strings(tmp_path):
+    source = tmp_path / "private.db"
+    database(source)
+    with sqlite3.connect(source) as db:
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("workspace-module-settings-v1", json.dumps({
+            "format": "jev-module-settings-v1", "values": {"JEV_GATEWAY_ALLOW_WRITES": "true", "JEV_ATTENDANCE_SCHEDULER_ENABLED": "true"}})))
+    target = tmp_path / "public.db"
+    PUBLIC.export_public(source, target)
+    with sqlite3.connect(target) as db:
+        value = json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='workspace-module-settings-v1'").fetchone()[0])
+    assert value["values"] == {"JEV_GATEWAY_ALLOW_WRITES": "false"}

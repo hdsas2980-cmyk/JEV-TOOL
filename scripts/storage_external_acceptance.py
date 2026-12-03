@@ -86,7 +86,7 @@ def reset_schema(saved: dict[str, str], engine: str) -> dict[str, Any]:
         db.close()
     db = connect_external(saved)
     try:
-        return create_target_schema(db, engine)
+        return create_target_schema(db, engine, include_legacy=True)  # Historical 14-table compatibility acceptance.
     finally:
         db.close()
 

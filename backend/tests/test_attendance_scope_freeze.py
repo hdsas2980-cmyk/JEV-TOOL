@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from jev_workspace.core.services.attendance import AttendanceService
+from legacy_attendance_fixture import AttendanceService
 from jev_workspace.settings_api import MODULE_SPECS
 
 RETIRED=['JEV_NX_ATTENDANCE_BASE_URL','JEV_NX_ATTENDANCE_IMPORT_PATH','JEV_NX_ATTENDANCE_API_TOKEN','JEV_NX_ATTENDANCE_AUTH_HEADER','JEV_NX_ATTENDANCE_TIMEOUT_SECONDS']
@@ -58,11 +58,9 @@ def test_collection_only_caches_even_with_retired_environment(monkeypatch):
     finally:service.close()
 
 
-def test_internal_collection_keeps_admin_and_csrf(client,admin):
-    assert admin.post('/v1/attendance/sync/people',headers={'X-JEV-CSRF':''}).status_code==403
-    admin.post('/v1/workspace/logout')
-    assert client.get('/v1/attendance/collection-status').status_code==401
-    assert client.post('/v1/attendance/sync/people').status_code==401
+def test_internal_legacy_collection_is_removed(admin):
+    assert admin.post('/v1/attendance/sync/people').status_code == 404
+    assert admin.get('/v1/attendance/collection-status').status_code == 404
 
 
 def test_scope_allowlist_has_only_collector_ocr_gateway_settings():
@@ -76,14 +74,8 @@ def test_scope_allowlist_has_only_collector_ocr_gateway_settings():
     assert '/v1/nx/attendance/' not in readme
 
 
-def test_logs_read_core_jobs_not_record_cache(admin):
-    service=admin.app.state.attendance_service
-    assert service.store._job_connection is not service.store._connection
-    service.store.create_job('split-db-log','people',{})
-    service.store.update_job('split-db-log',status='completed',result_json={'collected':0,'cached':0})
-    response=admin.get('/v1/attendance/logs')
-    assert response.status_code==200,response.text
-    assert any(row.get('job_id')=='split-db-log' and row['status']=='completed' for row in response.json()['items'])
+def test_legacy_log_route_is_removed(admin):
+    assert admin.get('/v1/attendance/logs').status_code == 404
 
 
 @pytest.mark.parametrize('engine',['sqlite','mssql','mysql'])

@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖34个唯一接口（已移除4项考勤外部接口），单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 34);
+test('覆盖28个唯一接口（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 28);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
@@ -72,14 +72,12 @@ test('真实契约修正：版本、字段、日志上限与异步状态', () =>
   assert.equal(new URL(apiExample(get('integration-delete')).request.url,origin).searchParams.get('expected_version'),'12');
   assert.equal(apiExample(get('logout')).responses[0].body.authenticated,false);
   assert.equal(apiExample(get('login')).responses[0].body.expires_at,undefined);
-  for (const id of ['ocr-logs','ocr-template-logs','attendance-logs']) {
+  for (const id of ['ocr-logs','ocr-template-logs']) {
     assert.match(get(id).requestFields[0].description,/1–500/);
     assert.equal(get(id).requestFields[0].defaultValue,100);
   }
   assert.ok(get('integration-preview').responseFields.some(x=>x.name==='run_id'));
   assert.ok(get('integration-inspection').responseFields.every(x=>!x.name.includes('inspection_id')));
-  assert.equal(apiExample(get('attendance-sync-people')).responses[0].status,202);
-  assert.equal(apiExample(get('attendance-sync-records')).responses[0].status,202);
 });
 test('OCR文件/Base64表单与binary响应明确区分', () => {
   const file = apiExample(get('ocr-recognize'),'file');
@@ -158,4 +156,24 @@ test('JWT登录合约不再发行API-Key或查询参数凭据',()=>{
   assert.deepEqual(login.requestFields.map(x=>x.name),['username','password']);
   assert.throws(()=>apiExample(get('integration-query'),'target_number','query'));
   for(const entry of entries){const ex=apiExample(entry);assert.equal(new URL(ex.request.url,origin).searchParams.has('access_token'),false);assert.equal(ex.request.headers['JEV-API-KEY'],undefined);}
+});
+
+test('public business examples use the gateway while admin operations stay internal',()=>{
+ for(const id of ['integration-execute','integration-query','ocr-status','ocr-templates','ocr-recognize','ocr-normalize']){
+  assert.ok(get(id).path.startsWith('/g/modules/'),id);
+  assert.ok(get(id).notes.some(note=>note.includes('需要启用网关')));
+ }
+ assert.equal(get('ocr-reset').path,'/v1/workspace/ocr/template-parameters/reset');
+});
+test('new gateway read-only and image examples are allowed, business execution is never run by docs',async()=>{
+ const mock=async()=>({ok:true,json:async()=>({ok:true})});
+ for(const url of ['/g/modules/integration/commands','/g/modules/ocr/status','/g/modules/ocr/templates'])await executeTokenExample(url,{method:'GET'},'token',mock,origin);
+ for(const url of ['/g/modules/ocr/recognitions','/g/modules/ocr/images/normalize'])await executeTokenExample(url,{method:'POST'},'token',mock,origin);
+ await assert.rejects(executeTokenExample('/g/modules/integration/executions',{method:'POST'},'token',()=>assert.fail('不得执行业务投递'),origin));
+});
+
+test('external image debugger fetches templates through the same gateway entrance',async()=>{
+ const source=await readFile(new URL('../src/api-reference-dialog.js',import.meta.url),'utf8');
+ assert.match(source,/executeTokenExample\('\/g\/modules\/ocr\/templates'/);
+ assert.doesNotMatch(source,/executeTokenExample\('\/v1\/ocr\/templates'/);
 });

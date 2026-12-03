@@ -1,15 +1,22 @@
 import json
-import os
 from copy import deepcopy
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
+from jev_workspace.app import create_app
+from jev_workspace.config import Settings
 from jev_workspace.core.integrations.kingdee.client import KingdeeClientError
 from jev_workspace.core.integrations.kingdee.inspection import KingdeeInspection
 from jev_workspace.core.integrations.kingdee.target_query import read_target_document
 from jev_workspace.core.services.kingdee import KingdeeRequestError, KingdeeService
+
+
+@pytest.fixture
+def app(tmp_path):
+    # External compatibility paths now explicitly use the enabled gateway.
+    return create_app(Settings(root=tmp_path, gateway_enabled=True))
 
 
 class Reader:
@@ -241,7 +248,10 @@ def test_api_target_read_without_outbox_and_legacy_miss_remain_distinct(client, 
 def test_api_rejects_ambiguous_unsafe_or_duplicate_parameters(client, query):
     result = client.get("/v1/nx/integration/commands?" + query, headers=token_headers(client))
     assert result.status_code == 422
-    assert result.json()["error"] == "invalid_command_lookup"
+    if "target_id=1&target_id=2" in query:
+        assert result.json()["code"] == "invalid_parameters"
+    else:
+        assert result.json()["error"] == "invalid_command_lookup"
 
 
 def test_api_requires_short_token_even_for_existing_target(client):

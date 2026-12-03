@@ -1,15 +1,16 @@
-"""Read-only storage contract and external migration safety gate.
+"""Read-only current storage contract and explicit legacy compatibility gate.
 
-This module deliberately does not open an external database or translate SQL.
-It records the current fourteen-table contract, audits the SQLite source, and
-keeps the business-engine switch closed until repository adapters and a clean
-target schema have been independently verified.
+Current installations have eleven shared business tables. The historical
+fourteen-table definition remains available to preserve old rows during
+explicit migration, never as a reason to recreate retired attendance data.
 """
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import DatabaseError
 
 from .db_drivers import driver_status, sqlite_connect
 from .storage_dml import runtime_route_plan
@@ -24,7 +25,11 @@ class TableContract:
     sqlite_order_dependency: bool = False
 
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
+LEGACY_CONTRACT_VERSION = 1
+CURRENT_PROFILE_KEY = "storage-current-profile-v1"
+CURRENT_PROFILE = {"schema": 1, "profile": "current-11"}
+LEGACY_ATTENDANCE_TABLES = frozenset({"attendance_people", "attendance_records", "attendance_sync_jobs"})
 TABLES: dict[str, TableContract] = {
     "attendance_sync_jobs": TableContract("core", (
         "job_id", "kind", "status", "params_json", "result_json", "error_code",
@@ -96,12 +101,47 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _contracts(database: str) -> dict[str, TableContract]:
-    return {name: value for name, value in TABLES.items() if value.database == database}
+def _contracts(database: str, *, include_legacy=False) -> dict[str, TableContract]:
+    return {name: value for name, value in TABLES.items()
+            if value.database == database and (include_legacy or name not in LEGACY_ATTENDANCE_TABLES)}
 
 
-def _inspect_database(path: Path, database: str) -> dict:
-    expected = _contracts(database)
+def valid_current_profile(value):
+    return isinstance(value, dict) and type(value.get('schema')) is int and value == CURRENT_PROFILE
+
+
+def mark_current_profile(path):
+    """Called only under offline maintenance after current-schema verification."""
+    with closing(sqlite_connect(path)) as db:
+        row = db.execute('SELECT value_json FROM kingdee_settings WHERE name=?', (CURRENT_PROFILE_KEY,)).fetchone()
+        if row:
+            if not valid_current_profile(json.loads(row[0])):
+                raise ValueError('当前存储合同标记无效，未覆盖。')
+            return False
+        db.execute('INSERT INTO kingdee_settings(name,value_json) VALUES(?,?)',
+                   (CURRENT_PROFILE_KEY, json.dumps(CURRENT_PROFILE)))
+        db.commit()
+        return True
+
+
+def legacy_tables_present(root):
+    """Read-only profile detection, never creates or reintroduces retired tables."""
+    found = set()
+    for relative in ('sqlite.db', 'cache.db'):
+        path = Path(root) / relative
+        if path.is_file():
+            try:
+                with closing(sqlite_connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                    found.update(row[0] for row in db.execute(
+                        "SELECT name FROM sqlite_master WHERE name IN (?,?,?)", tuple(LEGACY_ATTENDANCE_TABLES)))
+            except (DatabaseError, OSError):
+                # The structural audit separately reports corrupt/unreadable files.
+                continue
+    return found
+
+
+def _inspect_database(path: Path, database: str, *, include_legacy=False) -> dict:
+    expected = _contracts(database, include_legacy=include_legacy)
     result = {
         "database": database,
         "path": str(path),
@@ -161,20 +201,34 @@ def inspect_source(root: Path, layout: str) -> dict:
             "found_tables": 0,
             "databases": [],
         }
+    include_legacy = bool(legacy_tables_present(root))
+    expected_count = len(TABLES) if include_legacy else len(TABLES) - len(LEGACY_ATTENDANCE_TABLES)
     reports = [
-        _inspect_database(root / "sqlite.db", "core"),
-        _inspect_database(root / "cache.db", "cache"),
+        _inspect_database(root / "sqlite.db", "core", include_legacy=include_legacy),
+        _inspect_database(root / "cache.db", "cache", include_legacy=include_legacy),
     ]
-    ok = all(
+    marker_ok = True
+    if (root / 'sqlite.db').is_file():
+        try:
+            with closing(sqlite_connect((root / 'sqlite.db').resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kingdee_settings'").fetchone():
+                    marker = db.execute('SELECT value_json FROM kingdee_settings WHERE name=?', (CURRENT_PROFILE_KEY,)).fetchone()
+                    marker_ok = marker is None or (valid_current_profile(json.loads(marker[0])) and not include_legacy)
+        except (ValueError, TypeError, DatabaseError, OSError):
+            marker_ok = False
+    ok = marker_ok and all(
         report["exists"] and report["integrity"] and not report["missing_tables"]
         and not report["extra_tables"] and not report["table_mismatches"]
         for report in reports
     )
     return {
         "layout": layout,
-        "contract_version": CONTRACT_VERSION,
+        "contract_version": LEGACY_CONTRACT_VERSION if include_legacy else CONTRACT_VERSION,
+        "profile": "legacy-14" if include_legacy else "current-11",
+        "profile_marker_ok": marker_ok,
+        "include_legacy": include_legacy,
         "contract_ok": ok,
-        "expected_tables": len(TABLES),
+        "expected_tables": expected_count,
         "found_tables": sum(report["found_tables"] for report in reports),
         "databases": reports,
     }
@@ -186,15 +240,14 @@ def portability_summary() -> dict:
     schema = schema_summary()
     return {
         "contract_version": CONTRACT_VERSION,
-        "expected_tables": len(TABLES),
+        "expected_tables": len(TABLES) - len(LEGACY_ATTENDANCE_TABLES),
         "core_tables": len(_contracts("core")),
         "cache_tables": len(_contracts("cache")),
         "explicit_order_blockers": list(ORDER_BLOCKERS),
         "repository_adapters_pending": [],
         "dml_plan_engines": ["sqlite", "mssql", "mysql"],
-        "sqlite_repository_adapters": ["attendance", "gateway", "kingdee"],
+        "sqlite_repository_adapters": ["gateway", "kingdee"],
         "repository_plans_available": {
-            "attendance": ["sqlite", "mssql", "mysql"],
             "gateway": ["sqlite", "mssql", "mysql"],
             "kingdee": ["sqlite", "mssql", "mysql"],
         },
@@ -202,7 +255,7 @@ def portability_summary() -> dict:
         "runtime_route": runtime_route_plan("mssql", external_switch_enabled=True),
         "schema_contract": schema,
         "external_switch_available": True,
-        "message": "Attendance、Gateway、Kingdee三仓储已具备MSSQL/MySQL运行适配；迁移仍要求停服、专用空库、备份与逐表指纹核对。",
+        "message": "当前11表用于Gateway/Kingdee及共用元数据；旧14表仅作显式兼容迁移，迁移仍要求停服、专用空库、备份与逐表指纹核对。",
     }
 
 
@@ -216,7 +269,7 @@ def migration_preflight(root: Path, saved: dict[str, str], layout: str) -> dict:
     if layout != "unified":
         blockers.append({"code": "source-layout", "message": "请先整理为sqlite.db和cache.db双库布局。"})
     if not source["contract_ok"]:
-        blockers.append({"code": "source-contract", "message": "源库表结构或完整性未通过14表合同核对。"})
+        blockers.append({"code": "source-contract", "message": "源库表结构或完整性未通过存储合同核对。"})
     if target not in {"mssql", "mysql"}:
         blockers.append({"code": "target-engine", "message": "请选择MSSQL或MySQL迁移目标。"})
     elif not drivers.get("pymssql" if target == "mssql" else "pymysql", {}).get("available"):
@@ -234,13 +287,13 @@ def migration_preflight(root: Path, saved: dict[str, str], layout: str) -> dict:
     if target in {"mssql", "mysql"}:
         from .storage_schema import migration_skeleton, render_schema
 
-        rendered = render_schema(target)
+        rendered = render_schema(target, include_legacy=source.get("include_legacy", False))
         source_rows = {
             table: count
             for database in source["databases"]
             for table, count in database["rows"].items()
         }
-        skeleton = migration_skeleton(target, source_rows)
+        skeleton = migration_skeleton(target, source_rows, include_legacy=source.get("include_legacy", False))
         schema_plan = {
             key: rendered[key]
             for key in (

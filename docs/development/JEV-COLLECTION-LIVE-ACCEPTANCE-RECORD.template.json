@@ -1,0 +1,145 @@
+{
+  "format": "jev-collection-live-acceptance-v1",
+  "candidate": "release-20261202-114244",
+  "status": "not_run",
+  "operator": null,
+  "approved_window": null,
+  "environment_alias": null,
+  "secrets_prohibited": true,
+  "notes": "Template only. No passed gate without dated evidence. Keep personal data and credentials outside this report.",
+  "gates": [
+    {
+      "id": "dingtalk_authorization",
+      "title": "真实应用及数据权限",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "dingtalk_window",
+      "title": "授权人员日期单窗口核对",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "dingtalk_replay_correction",
+      "title": "重采去重与更正逐字段核对",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "nx_read_contract",
+      "title": "NX读取与清洗核对",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "target_failure_stop",
+      "title": "隔离目标故障与取消",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "legacy_handover",
+      "title": "正式旧新交接及备份",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "rollback_restore",
+      "title": "配对恢复及新记录保留决策",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "production_mqtt",
+      "title": "实际Broker ACL/会话/重投",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "mssql2012",
+      "title": "真实2012隔离驱动全量增量",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "authorization_roles",
+      "title": "真实人员和服务账户的授权范围验收",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null,
+      "implementation_evidence": "Mechanism implemented and locally verified in release-20261202-111917; this gate concerns actual principals and object grants, not missing server implementation."
+    },
+    {
+      "id": "tray_exit",
+      "title": "真实托盘退出停服",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    },
+    {
+      "id": "windows_autostart",
+      "title": "真实开机登录自启服务",
+      "status": "not_run",
+      "approved_scope": null,
+      "executed_at": null,
+      "reviewer": null,
+      "evidence_paths": [],
+      "observed_result": null,
+      "open_issue": null
+    }
+  ]
+}

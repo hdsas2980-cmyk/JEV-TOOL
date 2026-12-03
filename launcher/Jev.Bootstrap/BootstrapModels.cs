@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Jev.Bootstrap;
 
-public sealed record BootstrapOptions(bool Startup, string? ConfigFile, string? UpdateServer=null, bool UpdateServerExplicit=false, bool UpdateRequested=false, int? WaitForPid=null)
+public sealed record BootstrapOptions(bool Startup, string? ConfigFile, string? UpdateServer=null, bool UpdateServerExplicit=false, bool UpdateRequested=false, int? WaitForPid=null,bool StartService=false)
 {
  public static BootstrapOptions Parse(string[] args)
  {

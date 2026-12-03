@@ -80,3 +80,6 @@ desktop.ini
 # Host-local identity state and durable collection databases
 **/.auth/
 **/JEV_SC.db*
+
+# Electron dependency tree is local; only manifests and sources are versioned.
+/launcher/Jev.Desktop/node_modules/

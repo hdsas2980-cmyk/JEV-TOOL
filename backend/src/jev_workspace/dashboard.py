@@ -12,8 +12,8 @@ from starlette.concurrency import run_in_threadpool
 from .security import require_admin
 from .version import __version__
 
-MODULES = ("system", "ocr", "attendance", "integration", "gateway", "execution")
-NAMES = dict(zip(MODULES, ("系统设置", "OCR识别", "考勤服务", "集成服务", "网关服务", "集成执行")))
+MODULES = ("system", "ocr", "collection", "integration", "gateway", "execution")
+NAMES = dict(zip(MODULES, ("系统设置", "OCR识别", "采集服务", "集成服务", "网关服务", "集成执行")))
 router = APIRouter()
 
 
@@ -25,16 +25,23 @@ def business_module(path: str, method: str) -> str | None:
     # No URLs, credentials, payloads, identifiers or query strings are stored.
     if method in {"OPTIONS", "HEAD"}:
         return None
+    if path.startswith("/g/modules/ocr/") and method == "POST":
+        return "ocr"
+    if path == "/g/modules/integration/executions" and method == "POST":
+        return "execution"
+    if path.startswith("/g/modules/collection/tasks/") and path.endswith("/runs") and method == "POST":
+        return "collection"
     if path.startswith("/g/"):
         return "gateway"
     if method == "POST" and (path.startswith("/v1/nx/id-cards/") or path in {
-        "/v1/ocr/recognitions", "/v1/ocr/images/normalize"
+        "/v1/ocr/recognitions", "/v1/ocr/images/normalize",
+        "/v1/workspace/ocr/recognitions", "/v1/workspace/ocr/images/normalize"
     }):
         return "ocr"
     if (
-        method == "POST" and path in {"/v1/attendance/sync/people", "/v1/attendance/sync/records"}
+        method == "POST" and path.startswith("/v1/collection/tasks/") and path.endswith("/run")
     ):
-        return "attendance"
+        return "collection"
     if path == "/v1/nx/integration/external-executions" and method == "POST":
         return "execution"
     if method == "POST" and path.startswith("/v1/integration/tasks/") and path.rsplit("/", 1)[-1] in {
@@ -119,14 +126,18 @@ def core_tiles(app):
     except Exception:
         rows.append(tile("ocr", "error", "状态读取失败"))
     try:
-        attendance = app.state.attendance_service
-        stats = attendance.store.stats()
-        scheduler = attendance.scheduler_status()
-        rows.append(tile("attendance", "ready" if scheduler.get("running") else "idle",
-                         "定时采集运行中" if scheduler.get("running") else "定时采集未运行；可手动采集",
-                         [("人员", stats["people"]), ("缓存记录", stats["records"]), ("采集任务", stats["jobs"])]))
+        collection = app.state.collection_service
+        state = collection.resources.read()
+        tasks = [task for task in state["tasks"].values()
+                 if not task.get("archived") and collection._supported_task(task)]
+        runs = collection.runs()
+        active = sum(run.get("status") in {"queued", "running", "cancelling"} for run in runs)
+        rows.append(tile("collection", "ready" if active else "idle",
+                         "有采集任务执行中" if active else "配置可读取 · 来源和目标连接未检测",
+                         [("任务", len(tasks)), ("已启用计划", sum(bool(t.get("schedule_enabled")) for t in tasks)),
+                          ("执行中", active)]))
     except Exception:
-        rows.append(tile("attendance", "error", "本机存储或采集状态读取失败"))
+        rows.append(tile("collection", "error", "采集配置或执行状态读取失败"))
     try:
         integration = app.state.kingdee_service
         tasks = integration.configurations.list_available()

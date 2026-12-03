@@ -47,11 +47,14 @@ class GatewayService:
         self.settings = settings
 
     def bootstrap(self):
+        from .actions import CATALOG
         return {"sources": [safe_object(x) | {"password_saved": bool(x.get("password_encrypted"))} for x in self.store.list("sources")],
                 "endpoints": self.store.list("endpoints"), "groups": self.store.list("groups"),
                 "apps": [safe_object(x) | {"username": "gateway:" + x["id"], "password_configured": bool(x.get("password_hash"))} for x in self.store.list("apps")],
                 "alerts": self.store.list("alerts")[:100],
                 "access_policy": self._access_policy,
+                "module_actions": list(CATALOG),
+                "module_action_conflicts": [safe_object(x) for x in self.store.list("endpoints") if x.get("path", "").startswith("modules/")],
                 "capabilities": {"sqlite": self.settings.is_development, "writes": self.settings.gateway_allow_writes,
                     "array_parameters": True, "array_max_items": 100, "array_total_items": 500, "array_binding_limit": 900, "multiple_queries": True, "max_query_statements": 8, "query_timeout_seconds": 10, "concurrency": 4, "sql_syntax": ":name",
                     "mysql": True, "dynamic_conditions": True, "structured_transform": True,
@@ -111,6 +114,8 @@ class GatewayService:
         return safe_object(saved) | {"password_saved": bool(saved.get("password_encrypted"))}
 
     def validate_endpoint(self, model):
+        if model.path.startswith("modules/"):
+            raise GatewayError("modules/为内置业务动作保留路径，SQL接口不能占用。", 422, "reserved_path")
         value = model.model_dump(exclude={"version"})
         source = self.store.get("sources", model.source_id)
         self.store.get("groups", model.group_id)

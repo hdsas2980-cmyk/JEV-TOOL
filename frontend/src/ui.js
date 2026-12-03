@@ -126,3 +126,20 @@ export function openPicker({title,items=[],value='',empty='当前目录没有可
     document.body.append(dlg);render();dlg.showModal();dlg.querySelector('input').focus();
   });
 }
+
+// Apply the same local icon vocabulary to module actions without replacing labels/listeners.
+export function applyActionIcons(root) {
+  const actions={refresh:'refresh','collection-backup-plan':'clock','collection-public-receipts':'list','collection-edit':'edit','collection-resource-edit':'edit',
+    'collection-resource-delete':'delete','collection-archive':'delete','collection-principal-edit':'edit',
+    'collection-principal-archive':'delete','collection-new':'add','collection-database-new':'add',
+    'collection-resource-new':'add','collection-principal-new':'add','collection-publish':'check',
+    'collection-run':'play','collection-cancel':'pause','collection-database-copy':'copy',
+    'collection-archives':'folder','collection-database-progress':'list','collection-table-ddl':'database',
+    'collection-application-test':'check','collection-database-test':'check','collection-target-test':'check'};
+  for(const button of root.querySelectorAll('button[data-action]')) {
+    const name=actions[button.dataset.action];
+    if(!name||button.querySelector('.ui-icon'))continue;
+    button.insertAdjacentHTML('afterbegin',icon(name,16));
+    button.classList.add('with-action-icon');
+  }
+}

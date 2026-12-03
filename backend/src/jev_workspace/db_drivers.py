@@ -18,8 +18,18 @@ def sqlite_connect(path, **kwargs):
     return sqlite3.connect(path, **kwargs)
 
 
-def mssql_connect(**kwargs):
-    return importlib.import_module("pymssql").connect(**kwargs)
+_TLS_UNSET = object()
+
+
+def mssql_connect(*, tls_ca=_TLS_UNSET, tls_mode="verify", tls_server_name="", **kwargs):
+    from .mssql_tls import CONNECT_LOCK, connection_options
+    # All modules share this lock; legacy callers keep their current policy.
+    with CONNECT_LOCK:
+        connect = importlib.import_module("pymssql").connect
+        if tls_ca is _TLS_UNSET:
+            return connect(**kwargs)
+        with connection_options(kwargs, ca_file=tls_ca, mode=tls_mode, server_name=tls_server_name) as options:
+            return connect(**options)
 
 
 def mysql_connect(**kwargs):

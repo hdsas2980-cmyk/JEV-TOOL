@@ -1,4 +1,4 @@
-"""Nx: query or Bearer token, image + id_card_side, file or Base64, original fields."""
+"""NX OCR: Bearer JWT only; image + id_card_side, file or Base64, original fields."""
 
 from __future__ import annotations
 

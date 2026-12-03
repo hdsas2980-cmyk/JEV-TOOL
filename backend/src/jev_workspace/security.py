@@ -167,13 +167,15 @@ class Session:
     jti: str = ""
     app_id: str | None = None
     issued_at: float = 0
+    principal_id: str | None = None
 
 
 class JwtAuth:
-    def __init__(self, store: IdentityStore, *, lifetime=1800, gateway=None):
+    def __init__(self, store: IdentityStore, *, lifetime=1800, gateway=None, collection_accounts=None):
         if not 300 <= lifetime <= 86400:
             raise ValueError("JWT有效期必须为300～86400秒。")
         self.store, self.lifetime, self.gateway = store, lifetime, gateway
+        self.collection_accounts = collection_accounts
         self.store.initialize()
         self._failures = {}
         self._lock = threading.RLock()
@@ -181,6 +183,14 @@ class JwtAuth:
     def _account(self, username, identity):
         if username == identity["username"]:
             return {"password_hash": identity["password_hash"], "role": "admin", "version": identity["version"]}
+        if username.startswith("collection:") and self.collection_accounts:
+            try:
+                account = self.collection_accounts().account(username)
+                if account and account.get("role") == "collection" and account.get("principal_id") == username[11:]:
+                    return account
+            except Exception:  # noqa: BLE001 - optional module authority must fail closed
+                return None
+            return None
         if username.startswith("gateway:") and self.gateway:
             try:
                 app = self.gateway().store.get("apps", username[8:])
@@ -227,7 +237,7 @@ class JwtAuth:
         digest = hmac.new(key.encode(), ("jev-csrf-v2:" + claims["jti"]).encode(), hashlib.sha256).digest()
         csrf = base64.urlsafe_b64encode(digest[:24]).decode().rstrip("=")
         return Session(csrf, claims["exp"], claims["sub"], account["role"], claims["jti"],
-                       account.get("app_id"), claims["iat"])
+                       account.get("app_id"), claims["iat"], account.get("principal_id"))
 
     @staticmethod
     def _session(data):
@@ -321,14 +331,18 @@ def request_session(request, *, allow_cookie=False):
     return auth.get(token or ""), token
 
 
-def require_admin(request: Request):
+def require_management_session(request: Request, *, roles=("admin",)):
     current, _ = request_session(request, allow_cookie=True)
     if not current:
         raise HTTPException(401, "请使用用户名和密码登录。", headers={"WWW-Authenticate": "Bearer"})
-    if current.role != "admin":
+    if current.role not in roles:
         raise HTTPException(403, "当前账户无管理权限。")
     assert_same_origin(request)
     if ("authorization" not in request.headers and request.method not in {"GET", "HEAD", "OPTIONS"}
             and not hmac.compare_digest(request.headers.get("X-JEV-CSRF", "").encode(), current.csrf.encode())):
         raise HTTPException(403, "管理请求缺少有效CSRF凭据。")
     return current
+
+
+def require_admin(request: Request):
+    return require_management_session(request)

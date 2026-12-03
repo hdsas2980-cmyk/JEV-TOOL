@@ -15,9 +15,10 @@ from jev_workspace.storage_schema import (
 )
 
 
-def test_schema_contract_covers_current_fourteen_tables_and_columns():
-    summary = schema_summary()
-    assert SCHEMA_CONTRACT_VERSION == 3
+def test_legacy_schema_contract_remains_available_explicitly():
+    summary = schema_summary(include_legacy=True)
+    assert SCHEMA_CONTRACT_VERSION == 4
+    assert summary["version"] == 3
     assert summary["tables"] == len(TABLES) == 14
     assert summary["auxiliary_tables"] == 1
     assert summary["columns"] == sum(len(table.columns) for table in TABLES.values()) == 128
@@ -40,7 +41,7 @@ def test_generated_column_contract_is_explicit_and_bounded():
         ("integration_test_evidence", "sequence"): "monotonic",
         ("kingdee_outbox", "sequence"): "monotonic",
     }
-    assert schema_summary()["generated_columns"] == 6
+    assert schema_summary(include_legacy=True)["generated_columns"] == 6
 
 
 @pytest.mark.parametrize(
@@ -67,7 +68,7 @@ def test_generated_column_contract_is_explicit_and_bounded():
 def test_dialect_rendering_is_complete_and_non_executing(
     engine, identity, long_text, boolean, pagination, quote
 ):
-    rendered = render_schema(engine)
+    rendered = render_schema(engine, include_legacy=True)
     ddl = "\n".join(rendered["statements"])
     assert rendered["table_count"] == 14
     assert rendered["column_count"] == 128
@@ -93,9 +94,9 @@ def test_dialect_rendering_is_complete_and_non_executing(
 
 
 def test_rendered_digest_is_stable_and_defaults_are_application_owned():
-    first = render_schema("mysql")
-    second = render_schema("mysql")
-    assert first["contract_digest"] == second["contract_digest"] == contract_digest()
+    first = render_schema("mysql", include_legacy=True)
+    second = render_schema("mysql", include_legacy=True)
+    assert first["contract_digest"] == second["contract_digest"] == contract_digest(include_legacy=True)
     assert first["ddl_digest"] == second["ddl_digest"]
     required = {(row["table"], row["column"]) for row in first["application_defaults_required"]}
     assert {
@@ -122,7 +123,7 @@ def test_migration_skeleton_reports_counts_and_keeps_switch_closed():
     rows = {name: index for index, name in enumerate(CREATE_ORDER)}
     rows.pop("attendance_records")
     rows["unexpected"] = 4
-    plan = migration_skeleton("mssql", rows)
+    plan = migration_skeleton("mssql", rows, include_legacy=True)
     assert plan["missing_source_counts"] == ["attendance_records"]
     assert plan["unexpected_source_counts"] == ["unexpected"]
     assert plan["source_tables"] == 13
@@ -142,4 +143,4 @@ def test_rendering_never_opens_external_database(monkeypatch):
     monkeypatch.setattr(db_drivers, "mssql_connect", forbidden)
     monkeypatch.setattr(db_drivers, "mysql_connect", forbidden)
     assert render_schema("mssql")["external_write_performed"] is False
-    assert render_schema("mysql")["external_write_performed"] is False
+    assert render_schema("mysql", include_legacy=True)["external_write_performed"] is False

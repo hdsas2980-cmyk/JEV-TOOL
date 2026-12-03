@@ -92,6 +92,7 @@ public partial class MainWindow : Window
   try{
    Notify($"正在{label}当前服务，请等待核对结果…");
    await ServiceLifecycle.RunAsync(action,ReadState,async(a,r)=>{
+    if(a=="start"){HostInstancePolicy.RequireNoOtherProcesses();HostInstancePolicy.CheckPort(Instance.Port);}
     _status=a=="start"?"starting":"stopping";UpdateState();
     Notify($"正在{(a=="start"?"启动":"停止")}当前服务，请等待实际状态核对…");
     await _client.ControlAsync(a,r);
@@ -104,7 +105,7 @@ public partial class MainWindow : Window
  private async void StartClick(object sender,RoutedEventArgs e)=>await RunAction("start");
  private async void StopClick(object sender,RoutedEventArgs e)=>await ConfirmStop();
  private async void RestartClick(object sender,RoutedEventArgs e){if(MessageBox.Show(this,"重启当前 JEV 服务？正在进行的访问可能中断。\n确认正常停止后才会重新启动；失败不重复启动。","重启服务",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK)await RunAction("restart");}
- private async void RefreshClick(object sender,RoutedEventArgs e)=>await RefreshAsync(true);
+ private async void RefreshClick(object sender,RoutedEventArgs e){if(DataPanel.Visibility==Visibility.Visible){if(ConfirmNavigationLoss(data:true))await RefreshDataPage();}else if(SettingsPanel.Visibility==Visibility.Visible){if(ConfirmNavigationLoss(settings:true))await LoadSettings();}else await RefreshAsync(true);}
  private void OpenClick(object sender,RoutedEventArgs e)=>OpenWorkspace();
  private async void OpenWorkspace(){
   await RefreshAsync(false);if(_busy||_status!="running"){RestoreWindow();Notify("服务尚未确认就绪，请先检查状态。",true);return;}
@@ -123,28 +124,42 @@ public partial class MainWindow : Window
   Record("登录启动 · 正在启动JEV服务");
   if(!await RunAction("start"))Notify("登录后启动JEV服务未完成，请打开控制台核对当前状态。",true);
  }
- private static readonly HashSet<string> RevealableSecretKeys=new(StringComparer.Ordinal){"JEV_STORAGE_PASSWORD","JEV_COLLECTION_PASSWORD"};
+ private static readonly HashSet<string> RevealableSecretKeys=new(StringComparer.Ordinal){"JEV_STORAGE_PASSWORD"};
  private JsonElement? _configuration;private string _group="system";private readonly Dictionary<string,FrameworkElement> _editors=new();private readonly Dictionary<string,SecretEditorState> _secretEditors=new();private bool _settingsBusy;
- private void ServicePageClick(object sender,RoutedEventArgs e){if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;BackToServiceButton.Visibility=Visibility.Collapsed;HideAllSecrets();DataPanel.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Visible;PageTitle.Text="服务状态";DataSections.Visibility=Visibility.Collapsed;}
+ private void ServicePageClick(object sender,RoutedEventArgs e){if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;EnterPage("service");BackToServiceButton.Visibility=Visibility.Collapsed;HideAllSecrets();DataPanel.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Visible;PageTitle.Text="服务状态";}
  private async void SettingsPageClick(object sender,RoutedEventArgs e){
-  if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;BackToServiceButton.Visibility=Visibility.Visible;
+  if(SettingsPanel.Visibility==Visibility.Visible)return;
+  if(!ConfirmNavigationLoss(data:DataPanel.Visibility==Visibility.Visible,settings:true))return;EnterPage("settings");BackToServiceButton.Visibility=Visibility.Visible;
   ClearSecretEditors();_editors.Clear();ClearAccountEditors();
-  _group=(string)((Button)sender).Tag;PageTitle.Text=_group=="collection"?"数据管理":"系统设置";DataSections.Visibility=_group=="collection"?Visibility.Visible:Visibility.Collapsed;CoreDataTab.IsEnabled=true;CollectionDataTab.IsEnabled=false;
+  _group="system";PageTitle.Text="系统设置";
   DataPanel.Visibility=Visibility.Collapsed;MainScroll.Visibility=Visibility.Collapsed;SettingsPanel.Visibility=Visibility.Visible;
-  if(_configuration==null)await LoadSettings();else RenderSettings();
+  await LoadSettings(false);
  }
- private async Task LoadSettings(){
-  if(_settingsBusy)return;_settingsBusy=true;SettingsPanel.IsEnabled=false;SaveSettingsButton.IsEnabled=false;ReloadSettingsButton.IsEnabled=false;
-  try{_configuration=await _client.ReadSettingsAsync();ClearSecretEditors();_editors.Clear();ConfigPath.Text=Text(_configuration.Value,"config_file");RenderSettings();Notify("参数已读取。");}
-  catch(Exception ex){Notify(ex.Message,true);}finally{_settingsBusy=false;SettingsPanel.IsEnabled=true;SaveSettingsButton.IsEnabled=_configuration!=null;ReloadSettingsButton.IsEnabled=true;}
+ private async Task LoadSettings(bool force=true){
+  if(_settingsBusy)return;
+  var version=_navigation.Enter("settings");var readRevision=_client.NavigationRevision;
+  _configuration=null;ClearSecretEditors();_editors.Clear();ClearAccountEditors();SettingFields.Children.Clear();
+  var cached=!force&&_client.TrySettingsSnapshot(out _);
+  if(cached&&_client.TrySettingsSnapshot(out var snapshot)){_configuration=snapshot;ConfigPath.Text=Text(snapshot,"config_file");RenderSettings();}
+  _settingsLoading=!cached;SettingsPanel.IsEnabled=cached;SaveSettingsButton.IsEnabled=cached;ReloadSettingsButton.IsEnabled=cached;
+  if(!cached)Notify("正在读取系统设置…");
+  try{
+   var configuration=await ReadSettingsForNavigation(force);
+   if(!_navigation.IsCurrent(version,"settings")||readRevision!=_client.NavigationRevision)return;
+   // A background read must never overwrite fields the operator has started editing.
+   if(cached&&HasPendingSettings())return;
+   _configuration=configuration;ClearSecretEditors();_editors.Clear();ClearAccountEditors();ConfigPath.Text=Text(configuration,"config_file");RenderSettings();
+   if(!cached||force)Notify("参数已读取。");
+  }
+  catch(Exception ex){if(_navigation.IsCurrent(version,"settings"))Notify(cached?"刷新失败，保留已读取配置。"+ex.Message:ex.Message,true);}
+  finally{if(_navigation.IsCurrent(version,"settings")){_settingsLoading=false;SettingsPanel.IsEnabled=true;SaveSettingsButton.IsEnabled=_configuration!=null;ReloadSettingsButton.IsEnabled=true;}}
  }
+
  private void RenderSettings(){
   HideAllSecrets();SettingFields.Children.Clear();if(_configuration==null)return;
 
   foreach(var item in _configuration.Value.GetProperty("items").EnumerateArray()){
    var key=Text(item,"key");var itemGroup=Text(item,"group");if(itemGroup!=_group&&!(_group=="system"&&itemGroup=="security"))continue;
-   if(_group=="collection"&&key!="JEV_COLLECTION_ENGINE"&&CollectionEngine()=="sqlite")continue;
-   if(key=="JEV_COLLECTION_TLS_CA"&&CollectionEngine()!="mysql")continue;
    var content=new StackPanel();
    content.Children.Add(new TextBlock{Text=Text(item,"label"),FontSize=13,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
    content.Children.Add(new TextBlock{Text=key,FontSize=10,Foreground=(Brush)FindResource("Muted"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)});
@@ -164,14 +179,12 @@ public partial class MainWindow : Window
     }
     else editor=new TextBox{Text=value};
     System.Windows.Automation.AutomationProperties.SetName(editor,Text(item,"label"));_editors[key]=editor;
-    if(key=="JEV_COLLECTION_ENGINE"&&editor is ComboBox engineBox)engineBox.SelectionChanged+=(_,_)=>RenderSettings();
    }
    editor.IsEnabled=!(item.TryGetProperty("read_only",out var readOnly)&&readOnly.GetBoolean());
    FrameworkElement input=editor;if(_secretEditors.TryGetValue(key,out var secret))input=secret.Container;
    if(input.Parent is Panel previous)previous.Children.Remove(input);input.Margin=new Thickness(0,10,0,0);content.Children.Add(input);
    SettingFields.Children.Add(new Border{Background=Brushes.White,Padding=new Thickness(14),CornerRadius=new CornerRadius(6),Child=content,Margin=new Thickness(0,0,0,8)});
   }
-  if(_group=="collection")AppendCollectionControls();
   if(_group=="system"){AppendNetworkControls();AppendAccountControls();}
  }
  private async void ReloadSettingsClick(object sender,RoutedEventArgs e){if(HasPendingSettings()&&MessageBox.Show(this,"重新读取将丢弃未保存修改。","重新读取",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;await LoadSettings();}

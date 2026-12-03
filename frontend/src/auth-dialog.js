@@ -14,7 +14,7 @@ loginPage.innerHTML = `<div class="login-brand"><span class="brand-mark" aria-hi
   <div class="auth-password-field"><input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256" /><button type="button" class="button secondary" data-login-reveal aria-label="显示密码" aria-pressed="false">显示</button></div>
   <p class="form-error" id="login-error" role="alert" hidden></p>
   <button class="button primary login-submit" id="login-submit" type="submit">登录</button>
-  <p class="login-help">忘记密码？请在本机 JEV 控制台重置账户密码。</p>
+  <p class="login-help">忘记密码？管理员在本机控制台重置；采集账户请联系管理员。</p>
 </form><footer class="login-footer">JEV · 本机集成与服务管理</footer>`;
 document.body.append(loginPage);
 loginPage.querySelector('[data-login-reveal]').addEventListener('click', event => {

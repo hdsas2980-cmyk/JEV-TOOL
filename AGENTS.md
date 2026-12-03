@@ -6,7 +6,7 @@ This file is the mandatory working agreement for future automated or human maint
 
 - The authoritative source worktree is `E:\jev狗头军师\Jev-workspace`.
 - Packaged candidates, assistant folders, `backend\dist`, `backend\release-store`, and `artifacts` are outputs or evidence, not source authority.
-- JEV is a Python/FastAPI service with a Web frontend and a Windows WPF launcher. Do not introduce a Java backend or a second business-runtime implementation.
+- JEV is a Python/FastAPI service with a Web frontend and a Windows Electron launcher. Do not introduce a Java backend or a second business-runtime implementation.
 - Preserve the Python service boundary so Linux can run the service without the Windows launcher.
 
 ## Product architecture
@@ -50,7 +50,7 @@ This file is the mandatory working agreement for future automated or human maint
 - Username/password login issues JWT; all module calls require Bearer. No API-Key exchange, query token, shared default password or development bypass.
 - GUI owns local account reset; passwords are hashed, never revealed. Reset revokes old JWTs. Gateway app credentials issue gateway-scoped JWTs only.
 - Back up the entire old configuration/data root before first migration. Do not run an old binary against a migrated root. Roll back program plus its paired pre-migration data snapshot.
-- GUI collection initialization is explicit, non-destructive and service-stopped. Rebinding requires fresh credentials.
+- Collection connections, target storage, schema initialization and tasks belong exclusively to Web in the approved future design. GUI has no collection settings or initialization entry. Existing backend configuration/data remain unchanged until an explicitly approved migration; do not claim the new Web editor is already implemented.
 
 ## Releases, cleanup, and rollback
 
@@ -77,3 +77,47 @@ This file is the mandatory working agreement for future automated or human maint
 - Do not commit `jev.env`, databases, logs, credentials, API keys, local SDKs, package candidates, release-store contents, `node_modules`, virtual environments, or `bin/obj` outputs.
 - Version source, tests, plans, verification summaries, and sanitized JSON evidence.
 - Do not force-push or overwrite an existing remote history. Stop and report a non-fast-forward or authentication failure.
+
+## Host lifecycle and collection boundary (2026-12-01)
+
+- Supported Windows startup must allow only one JEV version per host, independent of install directory and port. Check processes and listening ports; fail closed on unverified ownership. Never kill by executable name or kill unrelated port owners.
+- Forced termination requires explicit confirmation and exact PID, image, creation-time and open-handle verification. Normal conflict resolution asks the operator to stop/exit the old GUI; do not infer its data directory and issue control commands to it.
+- Navigation reads must not lock menu switching. Discard stale completions, coalesce outstanding reads and keep write/maintenance and unsaved-edit protections.
+- GUI navigation remains Service Status / System Settings / Data Management. Data Management owns the JEV core database only, not collection targets.
+- Generic collection is metadata-driven, entirely Web-managed, Python adapters plus shared database drivers. Do not add a Java service or copy DataLink's distributed infrastructure.
+- The 2026-12-01 user confirmation authorizes implementing the R2 collection plan in stages. Keep legacy attendance routes and NX table contracts compatible. No silent migration, deletion of historical records, automatic activation of drafts, or production service replacement.
+
+## Collection source-first design (2026-12-01 R2)
+
+- The collection design starts with source product/protocol, authentication, acquisition mode, payload format, and record semantics before target storage. A shared database sink must never force all sources into database connections/table discovery.
+- DingTalk uses a dedicated versioned API adapter; MQTT separates subscription from payload decoding; only database sources expose table/query/watermark UI. Reuse integration UI primitives, not its source domain or delivery model.
+- Metadata describes implemented Python capabilities. New protocols and special authentication require adapters and tests; finite pulls, continuous subscriptions and device sampling have distinct lifecycles.
+- The R2 plan in docs/development/JEV-GENERIC-COLLECTION-PLAN-20261201.md supersedes earlier collection workflows. Implementation is authorized by the subsequent user confirmation; destructive/live migration still requires explicit preview and operator confirmation.
+
+## Preserve the host application during validation (2026-12-01)
+
+- The user reported repeated Codex exits. Do not exit, restart, terminate or close Codex, its task window, or the user's browser as part of JEV validation.
+- JEV exit tests target only a verified JEV window/process owned by the isolated test. If window identity is ambiguous, stop UI action rather than click a generic close/exit control.
+- Stop only exact child handles owned by the current validation run; never kill generic Python, Node, browser or desktop-host processes by name. An interrupted tool session is not proof of normal shutdown; re-check and record the evidence gap.
+
+## Unified JEV architecture (2026-12-02, supersedes conflicting older collection rules)
+
+- Core principle: share infrastructure, preserve business semantics. Gateway unifies public business calls; shared infrastructure owns common capabilities; modules own business behavior; Electron unifies desktop UX; Python remains the only business core.
+- Authoritative roadmap: docs/development/JEV-UNIFIED-ARCHITECTURE-20261202.md. Track all six stages through regression; do not narrow the goal to one passing checkpoint.
+- The confirmed scope retires legacy attendance and MQTT UI/configuration/routes/schedulers/execution and legacy records. Migrate DingTalk capabilities/configuration into collection first; inventory/backup and precisely scope legacy cleanup, never delete new collection or unrelated target data.
+- Collection API sources: DingTalk only for now, extensible adapter boundary. Source and target databases: SQLite/MSSQL/MySQL. Default JEV_SC, configurable database/table, schema preview and explicit initialization, preserve default DingTalk table contract.
+- Reuse shared SQL editor and DB drivers; collection SQL stays read-only, parameterized and bounded. Save drafts separately from publication; schedules and public API execute published versions.
+- Collection menus: API interfaces / source data / target data / collection tasks / collection logs. API menu is a view of gateway-owned interface configuration, not a duplicate implementation.
+- Unified public gateway must not become a dependency for local host controls, internal schedules, management recovery or health. Keep resource authorization in modules; no arbitrary callable registration from user data.
+- Electron is the sole supported desktop build; WPF tooling is frozen and explicitly gated for historical rollback only. Local packaged UI must work when Runtime is stopped; use isolated renderer and narrow local control IPC, no Node business backend. Keep Jev.Launcher.exe identity and existing safe lifecycle/ownership rules. Windows login/tray/exit acceptance was confirmed by the user on 2026-12-03; preserve its evidence provenance and continue replacement package regression.
+
+
+## Mandatory SQLite delivery (2026-12-03, user correction)
+
+- Every future candidate and complete portable release MUST carry `sqlite.db` containing the explicitly selected, accepted configuration snapshot. Online component installation MUST initialize a new data root from that same snapshot. A new empty/schema-only database or test fixture is not a substitute for the user's sources, targets, tasks, mappings and module configuration.
+- Missing `sqlite.db`, failed integrity checks or unexpected configuration-count loss MUST block packaging/release. Do not put `sqlite.db` in a blanket exclusion list or infer configuration preservation from file size alone. Record source path, consistent SQLite backup snapshot/hash and per-module configuration counts before/after packaging and first installation.
+- Existing installations MUST retain their current database on upgrade. Bundled seed data is for first installation only; never overwrite current data silently. Program rollback and database rollback remain explicitly paired.
+- Local candidates retain the user-selected database without silently stripping configuration. Public releases also carry `sqlite.db`, but publication requires an explicit disclosure review: encrypted credentials, private connection details and business/execution history are still private data. Do not infer permission to publish those values from a generic release request. Any redaction must be documented and approved, preserve agreed configuration semantics, and must not be disguised as an empty replacement database.
+- `.auth`, cache/history artifacts and environment secrets are not implicitly authorized for publication by the sqlite.db requirement. Keep raw private snapshots and release evidence outside Git and public assets.
+
+- Public seed disclosure approved by the user on 2026-12-03: ship sanitized configuration sqlite.db (retain task/mapping/connection entries and collection editor checkpoints, remove credentials/private bindings/history). Keep the original snapshot local. Require explicit connection rebinding and publication before execution; never seed over an existing installation.

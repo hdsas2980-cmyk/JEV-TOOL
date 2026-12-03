@@ -1,4 +1,5 @@
 """Gateway-only management and execution routes."""
+import asyncio
 import ipaddress
 import json
 import logging
@@ -7,16 +8,19 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
 
+from jev_workspace.core.domain.errors import RecognitionError
 from jev_workspace.security import require_admin
 
+from .business import POLICIES, actor_for, admit, body_limit, register, validate_body
 from .host import GatewayHost
 from .models import (
     AccessPolicyInput,
@@ -40,16 +44,18 @@ logger = logging.getLogger(__name__)
 class IsolatedRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
+        business = POLICIES.get(self.name)
         async def isolated(request):
             response, status, code = None, 503, "gateway_unavailable"
             started = time.monotonic()
             audit = None
-            if request.url.path.startswith("/g/"):
+            if business or request.url.path.startswith("/g/"):
                 try:
                     client_ip = str(ipaddress.ip_address(request.client.host)) if request.client else ""
                 except ValueError:
                     client_ip = ""  # Test transports / non-IP peers, never trust Forwarded headers.
-                audit = {"endpoint": request.path_params.get("path", "")[:160], "caller": "unverified",
+                audit_path = business["path"] if business else request.url.path
+                audit = {"endpoint": audit_path.removeprefix("/g/")[:160], "caller": "unverified",
                          "trace_id": uuid.uuid4().hex, "method": request.method, "client_ip": client_ip, "row_count": 0}
                 request.state.gateway_audit = audit
             try:
@@ -57,30 +63,68 @@ class IsolatedRoute(APIRoute):
                     request.app.state.gateway_host.service().check_client_ip(audit["client_ip"])
                 if len(request.scope.get("query_string", b"")) > 512_000:
                     raise GatewayError("请求超过网关512KB上限。", 413, "request_limit")
-                if request.method in {"POST", "PUT", "PATCH"}:
-                    chunks, size = [], 0
-                    async for chunk in request.stream():
-                        size += len(chunk)
-                        if size > 512_000:
-                            raise GatewayError("请求超过网关 512KB 上限。", 413, "request_limit")
-                        chunks.append(chunk)
-                    request._body = b"".join(chunks)
-                response = await handler(request)
-                status, code = response.status_code, "ok"
+                limit = 512_000
+                if business:
+                    actor = actor_for(request)
+                    if audit is not None:
+                        audit["caller"] = actor.username
+                    await request.app.state.gateway_host.run(lambda service: admit(service, actor, business, path_params=request.path_params))
+                    limit = body_limit(request, business)
+                handler_started = False
+                async def dispatch():
+                    nonlocal handler_started
+                    if request.method in {"POST", "PUT", "PATCH"} or business:
+                        chunks, size = [], 0
+                        async for chunk in request.stream():
+                            size += len(chunk)
+                            if size > limit:
+                                raise GatewayError("请求超过当前接口大小上限。" if business else "请求超过网关 512KB 上限。", 413, "request_limit")
+                            chunks.append(chunk)
+                        request._body = b"".join(chunks)
+                        if business:
+                            validate_body(request._body, request, business)
+                    handler_started = True
+                    return await handler(request)
+                response = (await request.app.state.gateway_host.run_business(dispatch, preserve_on_cancel=lambda: handler_started)
+                            if business else await dispatch())
+                status, code = response.status_code, "ok" if response.status_code < 400 else "module_error" if business else "ok"
             except GatewayError as error:
                 status, code = error.status, error.code
-                headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
+                headers = {"Retry-After": str(error.retry_after)} if error.retry_after else {}
+                if status == 401:
+                    headers["WWW-Authenticate"] = "Bearer"
                 response = JSONResponse({"detail": error.message, "code": error.code}, status_code=status, headers=headers)
             except (ValidationError, RequestValidationError) as error:
                 status, code = 422, "validation_error"
                 response = JSONResponse({"detail": "网关配置字段不正确。", "fields": [".".join(map(str, x["loc"])) for x in error.errors()]}, status_code=422)
+            except asyncio.CancelledError:
+                status, code = 499, "client_cancelled"
+                raise
+            except ClientDisconnect:
+                status, code = 400, "request_disconnected"
+                response = JSONResponse({"detail": "请求传输已中断，未完成本次读取。", "code": code}, status_code=status)
+            except RecognitionError as error:
+                status, code = error.status_code, error.code
+                response = await request.app.exception_handlers[RecognitionError](request, error)
             except HTTPException as error:
                 status, code = error.status_code, "http_error"
-                raise
+                if not business:
+                    raise
+                response = JSONResponse({"detail": error.detail}, status_code=status, headers=error.headers)
             except Exception:  # noqa: BLE001 - isolate every unexpected gateway failure
-                logger.warning("Gateway request failed safely; no core-module state changed")
+                logger.warning("Gateway request failed; inspect operation status before retrying")
                 response = JSONResponse({"detail": "网关操作暂不可用；其他模块不受影响。如为写入请核查结果，勿直接重试。", "code": "gateway_unavailable"}, status_code=503)
             finally:
+                if business and response is not None:
+                    response.headers["Cache-Control"] = "no-store"
+                    response.headers["Pragma"] = "no-cache"
+                    if not request.url.path.startswith("/g/"):
+                        replacement = business["path"]
+                        for key, value in request.path_params.items():
+                            replacement = replacement.replace("{" + key + "}", quote(str(value), safe=""))
+                        response.headers["X-JEV-Deprecated"] = "true"
+                        response.headers["X-JEV-Replacement"] = replacement
+                        response.headers["Link"] = f'<{replacement}>; rel="successor-version"'
                 if audit is not None:
                     entry = dict(audit, status=status, code=code, duration_ms=round((time.monotonic()-started)*1000))
                     await request.app.state.gateway_host.record_http(entry)
@@ -103,6 +147,16 @@ def install(app, settings):
             return {"enabled": False, "ready": False, "message": "网关已隔离关闭", "isolated": True}
         await host.run(lambda service: service.store.list("groups"))
         return {"enabled": True, "ready": True, "isolated": True}
+
+    @router.get("/actions")
+    async def module_actions(request: Request):
+        from jev_workspace.security import require_management_session
+
+        from .actions import CATALOG
+        current = require_management_session(request, roles=("admin", "collection"))
+        return {"enabled": host.settings.gateway_enabled,
+                "items": [item for item in CATALOG if current.role == "admin" or item["module"] == "collection"],
+                "rate_limit_per_minute": 60, "rate_limit_burst": 10}
 
     @router.get("/workspace")
     async def workspace(request: Request):
@@ -239,7 +293,6 @@ def install(app, settings):
         require_admin(request)
         return await host.run(lambda service: service.import_config(payload))
 
-    @public.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
     async def invoke(request: Request, path: str):
         from jev_workspace.security import assert_same_origin, request_session
         assert_same_origin(request)
@@ -291,8 +344,25 @@ def install(app, settings):
                 raise GatewayError("请求参数格式不正确；须为UTF-8，参数名不能重复。", 422, "invalid_parameters") from None
         else:
             raise GatewayError("不支持的 HTTP 方法。", 405)
+        from .actions import PREFIX
+        from .actions import invoke as invoke_action
+        if path.startswith(PREFIX):
+            return await host.run(lambda service: invoke_action(request.app, service, current, path,
+                request.method, values, request_format if request.method == "POST" else "query",
+                getattr(request.state, "gateway_audit", None)))
         return await host.run(lambda service: service.invoke(path, request.method, values, request.headers.get("authorization", ""),
             request_format=request_format if request.method == "POST" else "query", audit=getattr(request.state, "gateway_audit", None)))
 
+    register(public)
+    compatibility = APIRouter(tags=["gateway-compatibility"], route_class=IsolatedRoute)
+    register(compatibility, legacy=True)
+    # One operation per supported verb: multi-method routes otherwise share an
+    # operationId. Unsupported verbs still use the same auth/405 boundary, but
+    # are not advertised as executable API operations.
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+        public.add_api_route("/{path:path}", invoke, methods=[method],
+                             name="gateway_invoke_" + method.lower(),
+                             include_in_schema=method in {"GET", "POST"})
     app.include_router(router)
     app.include_router(public)
+    app.include_router(compatibility)

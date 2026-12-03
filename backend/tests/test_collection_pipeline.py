@@ -7,11 +7,11 @@ import pytest
 from fastapi import HTTPException
 
 from jev_workspace.collection_store import CollectionStore, CollectionError, COLUMNS, create_sql
-from jev_workspace.collection_management import dispatch, namespace
+from jev_workspace.collection_management import namespace
+from jev_workspace.desktop_control import dispatch
 from jev_workspace.core.attendance.storage import AttendanceStore
-from jev_workspace.core.services.attendance import AttendanceService
+from legacy_attendance_fixture import AttendanceService
 from jev_workspace.settings_api import configuration_view, SettingsUpdate, save_configuration
-from jev_workspace.runtime import service_guard
 
 class Source:
     def fetch_people(self):return [{"ding_userid":"u1","active":True}]
@@ -78,35 +78,25 @@ def test_integer_and_string_source_ids_have_same_record_key(tmp_path):
     sink.write_records([{"payload":raw},{"payload":raw|{"id":"101"}}],"test")
     assert sink.status()["rows"]==1
 
-def test_initialization_requires_confirmation_and_stopped_service(tmp_path):
+@pytest.mark.parametrize("action", ["collection-test", "collection-status", "collection-initialize", "collection-migrate"])
+def test_retired_desktop_collection_commands_cannot_initialize_or_connect(tmp_path, action):
     path=tmp_path/"jev.env";path.write_text("JEV_CONFIG_VERSION=2\n")
-    request={"expected_revision":configuration_view(path,desktop=True)["revision"],"values":{"JEV_COLLECTION_ENGINE":"sqlite"}}
-    with pytest.raises(CollectionError):dispatch(tmp_path,"collection-initialize",request)
-    guard=service_guard(tmp_path);assert guard.acquire()
-    try:
-        with pytest.raises(CollectionError):dispatch(tmp_path,"collection-initialize",request|{"confirm":True})
-    finally:guard.release()
+    request={"expected_revision":configuration_view(path,desktop=True)["revision"],
+             "values":{"JEV_COLLECTION_ENGINE":"sqlite"}, "confirm":True}
+    with pytest.raises(ValueError, match="不支持的桌面操作"):
+        dispatch(tmp_path,action,request)
     assert not (tmp_path/"JEV_SC.db").exists()
-    assert dispatch(tmp_path,"collection-test",request)["connected"]
-    assert not (tmp_path/"JEV_SC.db").exists()
-    assert dispatch(tmp_path,"collection-initialize",request|{"confirm":True})["ready"]
     assert path.read_text()=="JEV_CONFIG_VERSION=2\n"
 
-def test_configuration_save_verifies_schema_and_does_not_silently_initialize(tmp_path):
+
+def test_retired_collection_configuration_save_is_rejected_without_initialization(tmp_path):
     path=tmp_path/"jev.env";path.write_text("JEV_CONFIG_VERSION=2\n")
     request=SettingsUpdate(expected_revision=configuration_view(path,desktop=True)["revision"],values={"JEV_COLLECTION_ENGINE":"sqlite"})
     before=path.read_bytes()
-    with pytest.raises(CollectionError):save_configuration(path,request,desktop=True)
-    assert path.read_bytes()==before
-    CollectionStore(tmp_path,{}).initialize()
-    save_configuration(path,request,desktop=True)
-    assert 'JEV_COLLECTION_ENGINE="sqlite"' in path.read_text()
-
-def test_stale_or_unrelated_collection_parameters_are_rejected(tmp_path):
-    path=tmp_path/"jev.env";path.write_text("JEV_CONFIG_VERSION=2\n")
-    revision=configuration_view(path,desktop=True)["revision"]
-    with pytest.raises(CollectionError):dispatch(tmp_path,"collection-test",{"expected_revision":revision,"values":{"JEV_HOST":"127.0.0.1"}})
-    with pytest.raises(HTTPException):dispatch(tmp_path,"collection-test",{"expected_revision":"0"*64,"values":{}})
+    with pytest.raises(HTTPException) as error:
+        save_configuration(path,request,desktop=True)
+    assert error.value.status_code==422 and path.read_bytes()==before
+    assert not (tmp_path/"JEV_SC.db").exists()
 
 @pytest.mark.parametrize("engine",["mssql","mysql","sqlite"])
 def test_default_contract_and_schema_are_explicit(engine,tmp_path):
@@ -131,15 +121,17 @@ def test_durable_sqlite_collection_is_backed_up_even_without_cache(tmp_path):
 def test_gui_menus_and_secret_handling_contract():
     root=Path(__file__).parents[2]
     xaml=(root/"launcher/Jev.Launcher/MainWindow.xaml").read_text(encoding="utf-8")
-    assert all(('Content="'+label+'"') in xaml for label in ("服务状态", "系统设置", "数据管理", "采集存储"))
+    assert all(('Content="'+label+'"') in xaml for label in ("服务状态", "系统设置", "数据管理"))
     assert 'Content="账户与部署"' not in xaml and 'Content="接口参数"' not in xaml
     code=(root/"launcher/Jev.Launcher/MainWindow.AccountCollection.cs").read_text(encoding="utf-8")
-    for text in ["auth-reset","collection-test","collection-initialize","collection-status","collection-migrate","HasPendingAccount","NewPasswordEditor"]:assert text in code
+    for text in ["auth-reset","HasPendingAccount","NewPasswordEditor"]:assert text in code
+    assert 'Content="采集存储"' not in xaml
+    for text in ["collection-test", "collection-initialize", "collection-status", "collection-migrate"]:assert text not in code
     client=(root/"launcher/Jev.Launcher/LauncherClient.cs").read_text(encoding="utf-8")
     assert "CreateNoWindow=true" in client and "RedirectStandardInput=payload!=null" in client
 
 @pytest.mark.parametrize('field,value',[('ENGINE','mysql'),('HOST','new-host'),('PORT','14334'),('USERNAME','new-user')])
-def test_collection_rebind_does_not_reuse_password(tmp_path,field,value):
+def test_retired_desktop_collection_rebind_cannot_change_saved_parameters(tmp_path,field,value):
     from jev_workspace.settings_api import validate_configuration
     path=tmp_path/'jev.env'
     path.write_text('JEV_COLLECTION_ENGINE=mssql\nJEV_COLLECTION_HOST=old\nJEV_COLLECTION_PORT=14333\nJEV_COLLECTION_USERNAME=reader\nJEV_COLLECTION_PASSWORD=existing-secret\n')
@@ -147,7 +139,9 @@ def test_collection_rebind_does_not_reuse_password(tmp_path,field,value):
     with pytest.raises(HTTPException) as caught:validate_configuration(path,request,desktop=True)
     assert caught.value.status_code==422
     request.values['JEV_COLLECTION_PASSWORD']='fresh-password'
-    assert validate_configuration(path,request,desktop=True)[3]['JEV_COLLECTION_PASSWORD']=='fresh-password'
+    before=path.read_bytes()
+    with pytest.raises(HTTPException) as caught:validate_configuration(path,request,desktop=True)
+    assert caught.value.status_code==422 and path.read_bytes()==before
 
 
 @pytest.mark.parametrize('defect',['short','nullable','narrow_payload'])

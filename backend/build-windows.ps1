@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Python = (Join-Path $PSScriptRoot ".venv\Scripts\python.exe"),
     [Parameter(Mandatory = $true)]
@@ -18,6 +18,7 @@ param(
     [switch]$RequireSignature,
     [string]$ReleaseStore = (Join-Path $PSScriptRoot "release-store"),
     [switch]$SkipReleaseStore,
+    [ValidateSet("Electron")][string]$DesktopShell = "Electron",
     [switch]$KeepBuildScratch
 )
 Set-StrictMode -Version Latest
@@ -25,6 +26,8 @@ $ErrorActionPreference = "Stop"
 if ($PreserveTaskConfiguration -and $ActivateVerifiedYPTasks) {
     throw "保留任务配置不能与任务迁移激活同时使用。"
 }
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $Backend = $PSScriptRoot
@@ -224,7 +227,15 @@ try {
         "jev.env.lock", "sqlite.db-wal", "sqlite.db-shm",
         "attendance.sqlite3-wal", "attendance.sqlite3-shm", "cache.db-wal", "cache.db-shm"
     )) {
-        Remove-Item -LiteralPath (Join-Path $Bundle $RuntimeOnly) -Recurse -Force -ErrorAction SilentlyContinue
+        $RuntimeArtifact = [IO.Path]::GetFullPath((Join-Path $Bundle $RuntimeOnly))
+        $BundleBoundary = [IO.Path]::GetFullPath($Bundle) + [IO.Path]::DirectorySeparatorChar
+        if (-not $RuntimeArtifact.StartsWith($BundleBoundary, [StringComparison]::OrdinalIgnoreCase)) { throw '候选运行痕迹路径越界，拒绝清理。' }
+        if (Test-Path -LiteralPath $RuntimeArtifact) {
+            $ArtifactItem = Get-Item -LiteralPath $RuntimeArtifact -Force
+            if (($ArtifactItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw '候选运行痕迹为重解析点，拒绝清理。' }
+            if ($ArtifactItem.PSIsContainer -and (Get-ChildItem -LiteralPath $RuntimeArtifact -Force -Recurse | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 } | Select-Object -First 1)) { throw '候选运行痕迹含重解析点，拒绝清理。' }
+            Remove-Item -LiteralPath $RuntimeArtifact -Recurse -Force
+        }
     }
     $UnexpectedRuntimeFiles = Get-ChildItem -LiteralPath $Bundle -Force -Recurse | Where-Object {
         $_.Name -in @(".logs", ".jev-service.json", ".jev-service.lock", ".jev-control.lock", "jev.env.lock") -or
@@ -270,7 +281,7 @@ try {
     } | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $Bundle "DELIVERY-STATE.json") -Value $Marker -Encoding utf8
 
-    & (Join-Path $Project 'launcher\package.ps1') -Bundle $Bundle
+    & (Join-Path $Project 'launcher\package.ps1') -Bundle $Bundle -ProductVersion $ProductVersion.Trim()
     if ($LASTEXITCODE -ne 0) { throw 'GUI交付构建失败。' }
     $SigningStatus = [ordered]@{
         requested=[bool]$CodeSigningThumbprint; required=[bool]$RequireSignature; status="unsigned";
@@ -314,6 +325,10 @@ try {
     }
     $SigningStatus | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Bundle "SIGNING-STATUS.json") -Encoding utf8
 
+    & $Python (Join-Path $Backend "packaging\check_configuration_delivery.py") --source $SourceDatabase --candidate (Join-Path $Bundle 'sqlite.db')
+    if ($LASTEXITCODE -ne 0) { throw "候选配置数量核验失败，禁止交付丢失配置的数据库。" }
+    & $Python -m jev_workspace.releases.seed --bundle $Bundle
+    if ($LASTEXITCODE -ne 0) { throw "初装配置种子生成失败，禁止发布空配置。" }
     & $Python (Join-Path $Backend "packaging\release_identity.py") --project $Project --snapshot (Join-Path $Work "SOURCE-INPUT.json") --bundle $Bundle
     if ($LASTEXITCODE -ne 0) { throw "构建期间源码漂移，候选不予发布。" }
     $HashRows = Get-ChildItem -LiteralPath $Bundle -File -Recurse | Where-Object { $_.Name -ne "SHA256SUMS.json" } |

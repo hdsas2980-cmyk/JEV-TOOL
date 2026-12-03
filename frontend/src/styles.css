@@ -1502,8 +1502,8 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 .gateway-load-failure{max-width:660px;margin:45px auto;padding:34px;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface)}
 .gateway-load-failure h2{margin:16px 0;font-size:20px}.gateway-load-failure p{font-size:13px;line-height:1.9;color:var(--color-text-secondary);margin-bottom:18px}
 
-/* Keep all seven menus usable on compact desktop widths. */
-@media (max-width:1150px) {
+/* Keep collection and legacy attendance menus usable during migration. */
+@media (max-width:1380px) {
   .app-header .brand { flex-basis:144px; min-width:144px; }
   .app-header .header-menu-trigger { padding-inline:9px; gap:5px; font-size:13px; }
   .app-header .connection-indicator, .app-header .session-label { display:none; }
@@ -1559,3 +1559,5 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 .login-help { margin: 18px 0 0; }
 .login-footer { text-align: center; }
 @media (max-width: 560px) { .login-page { padding: 20px 16px; } .login-brand > span:last-child { display: none; } .login-page .auth-card { padding: 24px; } }
+
+.with-action-icon{display:inline-flex;align-items:center;justify-content:center;gap:5px}.with-action-icon .ui-icon{flex-shrink:0}

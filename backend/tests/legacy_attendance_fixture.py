@@ -1,3 +1,4 @@
+# Historical executor fixture for isolated migration/retirement tests only; never shipped.
 """Orchestration for controlled DingTalk collection into local cache."""
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+from jev_workspace.collection.activity import CollectionBusy, activity, legacy_work
 from jev_workspace.core.attendance.storage import AttendanceStore, utc_now
 from jev_workspace.core.integrations.dingtalk.basic import DingTalkBasicClient
 
@@ -33,10 +35,12 @@ class AttendanceService:
         source: AttendanceSource,
         max_workers: int = 2,
         record_sink=None,
+        ownership_check=None,
     ) -> None:
         self.store = store
         self.source = source
         self.record_sink = record_sink
+        self._ownership_check = ownership_check
         self._executor = ThreadPoolExecutor(max_workers=max(1, min(max_workers, 4)))
         self._jobs_lock = threading.Lock()
         self._scheduler_stop = threading.Event()
@@ -61,7 +65,7 @@ class AttendanceService:
         )
 
     @classmethod
-    def from_environment(cls) -> AttendanceService:
+    def from_environment(cls, *, ownership_check=None) -> AttendanceService:
         from jev_workspace.collection_store import CollectionStore
         from jev_workspace.db_drivers import runtime_storage_config
         root = Path(os.environ["JEV_CONFIG_FILE"]).parent
@@ -79,7 +83,7 @@ class AttendanceService:
                 store,
                 source=DingTalkBasicClient.from_environment(),
                 max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),
-                record_sink=sink,
+                record_sink=sink, ownership_check=ownership_check,
             )
             service.start_scheduler_from_environment()
             return service
@@ -96,10 +100,14 @@ class AttendanceService:
             AttendanceStore(store_path, job_path=os.getenv("JEV_ATTENDANCE_JOBS_DB_FILE") or None),
             source=DingTalkBasicClient.from_environment(),
             max_workers=int(os.getenv("JEV_ATTENDANCE_MAX_WORKERS", "2")),
-                record_sink=sink,
+                record_sink=sink, ownership_check=ownership_check,
         )
         service.start_scheduler_from_environment()
         return service
+
+    def _require_legacy_ownership(self):
+        if self._ownership_check:
+            self._ownership_check()
 
     def close(self) -> None:
         self.stop_scheduler()
@@ -122,6 +130,11 @@ class AttendanceService:
                 "JEV_ATTENDANCE_RECORD_LOOKBACK_DAYS", 2, minimum=1, maximum=7
             ),
         }
+        try:
+            self._require_legacy_ownership()
+        except CollectionBusy:
+            self._scheduler_config.update(enabled=False, ownership_transferred=True)
+            return False
         if not enabled:
             return False
         self.start_scheduler(
@@ -132,6 +145,7 @@ class AttendanceService:
         )
         return True
 
+    @legacy_work
     def start_scheduler(
         self,
         *,
@@ -172,6 +186,8 @@ class AttendanceService:
         self._scheduler_stop.set()
         if thread is not threading.current_thread():
             thread.join(timeout=2)
+        if thread.is_alive():
+            return False
         self._scheduler_thread = None
         self._scheduler_config["enabled"] = False
         return True
@@ -198,7 +214,11 @@ class AttendanceService:
         while not self._scheduler_stop.is_set():
             now = datetime.now().timestamp()
             if now >= next_people:
-                self.start_people_sync()
+                try:
+                    self.start_people_sync()
+                except CollectionBusy:
+                    self._scheduler_stop.wait(timeout=1)
+                    continue
                 next_people = now + self._scheduler_config["people_interval_seconds"]
             if now >= next_records:
                 # Attendance needs the cached userids. On a fresh install, let the
@@ -206,10 +226,14 @@ class AttendanceService:
                 if self.store.stats()["people"]:
                     today = date.today()
                     lookback = self._scheduler_config["records_lookback_days"]
-                    self.start_records_sync(
-                        work_date_from=today - timedelta(days=lookback - 1),
-                        work_date_to=today,
-                    )
+                    try:
+                        self.start_records_sync(
+                            work_date_from=today - timedelta(days=lookback - 1),
+                            work_date_to=today,
+                        )
+                    except CollectionBusy:
+                        self._scheduler_stop.wait(timeout=1)
+                        continue
                     next_records = now + self._scheduler_config["records_interval_seconds"]
                 else:
                     next_records = now + min(
@@ -217,6 +241,7 @@ class AttendanceService:
                     )
             self._scheduler_stop.wait(timeout=1)
 
+    @legacy_work
     def start_people_sync(self) -> dict[str, Any]:
         params: dict[str, Any] = {}
         with self._jobs_lock:
@@ -225,9 +250,10 @@ class AttendanceService:
                 return active
             job_id = uuid.uuid4().hex
             job = self.store.create_job(job_id, "people", params)
-        self._executor.submit(self._run_people, job_id)
+        activity.submit(self._executor, self._run_people, job_id, collection_owner="legacy")
         return job
 
+    @legacy_work
     def start_records_sync(
         self,
         *,
@@ -246,15 +272,17 @@ class AttendanceService:
                 return active
             job_id = uuid.uuid4().hex
             job = self.store.create_job(job_id, "records", params)
-        self._executor.submit(self._run_records, job_id, work_date_from, work_date_to, params)
+        activity.submit(self._executor, self._run_records, job_id, work_date_from, work_date_to, params, collection_owner="legacy")
         return job
 
+    @legacy_work
     def sync_people_now(self) -> dict[str, Any]:
         job_id = uuid.uuid4().hex
         self.store.create_job(job_id, "people", {})
         self._run_people(job_id)
         return self.store.get_job(job_id) or {}
 
+    @legacy_work
     def sync_records_now(
         self,
         *,

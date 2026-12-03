@@ -1,4 +1,16 @@
-import {attendanceStatusLabel, attendanceResultMetrics} from './attendance-model.js';
+import {openCollectionBackupPlan} from './collection/backup-plan-editor.js';
+import {openCollectionReceipts} from './collection/receipt-editor.js';
+import {openTargetBackup} from './collection/backup-editor.js';
+import {openRetiredCollectionCleanup} from './collection/retirement-editor.js';
+import {applyActionIcons} from './ui.js';
+import {openPrincipalAudit,archivePrincipalAudit} from './collection/principal-audit.js';
+import {actionAllowed,allowedModules,allowedRoute,applyCollectionPermissions,editorData} from './collection/permissions.js';
+import {openPrincipalEditor,archivePrincipal} from './collection/principal-editor.js';
+import {openCredentialManagement,openCredentialAudit} from './collection/credential-editor.js';
+import {openDatabaseResource,openDatabaseDraft,openDatabaseProgress} from './collection/database-editor.js';
+import {renderCollection} from './collection/model.js';
+import {openCollectionArchives, openLegacyCollectionHandover, previewCollectionSchema, openLegacyCollectionImport, openCollectionDraft, archiveCollectionDraft, openCollectionResource, deleteCollectionResource, previewTargetDDL, publishCollectionTask, runCollectionTask, cancelCollectionRun, scheduleCollectionTask} from './collection/editor.js';
+import './collection/styles.css';
 import {connectionUsageText} from './connection-model.js';
 import { modules, createNavigation, parseRoute, routeHash, routeLabel } from './navigation.js';
 import { openCommandRecovery } from './command-recovery.js';
@@ -27,8 +39,6 @@ const state = {
   data: null,
   error: null,
   ocrResult: null,
-  attendanceQuery: {people: '', records: ''},
-  attendanceJob: null,
   loadSequence: 0,
   apiExample: null,
   settingsOpenGroup: 'system',
@@ -91,6 +101,8 @@ function restorePageView() {
   });
 }
 function applyRoute(route) {
+  const permitted=allowedRoute(state.session,route);
+  if(routeHash(permitted)!==routeHash(route)){navigation.navigate(permitted,{replace:true});return;}
   state.module = route.module; state.context = route.context;
   state.executionTask = route.module === 'execution' ? route.task || '' : state.executionTask;
   state.executionTaskVersion = route.module === 'execution' ? route.version || null : state.executionTaskVersion;
@@ -105,8 +117,8 @@ function reloadCurrentPage() {
 }
 function renderNavigation() {
   const node = $('#page-navigation'), route = navigation.route;
-  node.hidden = route.module === 'home';
-  const label = routeLabel(navigation.parent);
+  node.hidden = route.module === 'home'||state.session.role==='collection'&&route.context==='tasks';
+  const label = routeLabel(allowedRoute(state.session,navigation.parent));
   node.innerHTML = `<button type="button" class="page-back" data-navigation-back>${icon('back',16)}<span>返回${escapeHtml(label)}</span></button><span class="navigation-divider" aria-hidden="true">/</span><span>${escapeHtml(modules[route.module].title)}</span><span aria-hidden="true">›</span><strong>${escapeHtml(routeLabel(route))}</strong>${route.task ? `<code title="${escapeHtml(route.task)}">${escapeHtml(route.task)}</code>` : ''}`;
 }
 
@@ -116,10 +128,11 @@ function navButton(module, key, label) {
 }
 function renderSidebar() {
   renderNavigation();
-  const groups = Object.entries(modules).filter(([, definition]) => !definition.hidden).map(([key, definition]) => {
-    const icons = {home:'⌂', system:'⚙', ocr:'▧', attendance:'◷', integration:'⇄', execution:'▶', gateway:'◇'};
+  const brand=$('.brand');if(brand){brand.dataset.module=state.session.role==='collection'?'collection':'home';brand.href=state.session.role==='collection'?'#collection/tasks':'#home';brand.setAttribute('aria-label',state.session.role==='collection'?'JEV采集服务':'JEV工作台首页');}
+  const groups = allowedModules(state.session,modules).map(([key, definition]) => {
+    const icons = {home:'⌂', system:'⚙', ocr:'▧', collection:'⇣', integration:'⇄', execution:'▶', gateway:'◇'};
     if (key === 'home') return `<section class="header-menu ${state.module === key ? 'active' : ''}"><button type="button" class="header-menu-trigger" data-module="home" data-context="overview" ${state.module === key ? 'aria-current="page"' : ''}><span class="header-menu-icon" aria-hidden="true">⌂</span><span>首页</span></button></section>`;
-    const children = definition.nav.map(([context, label]) => navButton(key, context, label)).join('');
+    const children = definition.nav.filter(([context])=>state.session.role!=='collection'||context!=='principals').map(([context, label]) => navButton(key, context, label)).join('');
     return `<section class="header-menu ${state.module === key ? 'active' : ''}"><button type="button" class="header-menu-trigger" data-module="${escapeHtml(key)}" aria-haspopup="menu" ${definition.disabled ? 'disabled' : ''}><span class="header-menu-icon" aria-hidden="true">${icons[key] || '•'}</span><span>${escapeHtml(definition.title)}</span>${definition.disabled ? '<small>规划中</small>' : ''}<span class="header-menu-chevron" aria-hidden="true">⌄</span></button><div class="header-submenu" role="menu" aria-label="${escapeHtml(definition.title)}">${children}</div></section>`;
   }).join('');
   const node = $('#sidebar-nav');
@@ -132,7 +145,7 @@ function renderSidebar() {
   if (contextTitleNode) contextTitleNode.textContent = contextTitle;
   const session = $('#session-controls');
   if (session) session.innerHTML = state.session.authenticated
-    ? '<span class="session-label"><i class="status-dot status-dot-success"></i>管理员已登录</span><button type="button" class="header-button" data-action="logout">退出</button>'
+    ? '<span class="session-label"><i class="status-dot status-dot-success"></i>'+escapeHtml(state.session.role==='collection'?state.session.username:'管理员已登录')+'</span><button type="button" class="header-button" data-action="logout">退出</button>'
     : `<button type="button" class="header-button header-button-primary" data-action="login">登录管理面</button>`;
 }
 function compactPageHeading(title, subtitle = '') {
@@ -167,7 +180,7 @@ function renderApiDocs(module, extraContent = '') {
   const entries = apiEntries(doc);
   const external = entries.filter(({entry}) => apiAudience(module, entry) === 'external');
   const management = entries.filter(({entry}) => apiAudience(module, entry) === 'management');
-  const boundary=['integration','ocr','attendance','system'].includes(module);
+  const boundary=['integration','ocr','system'].includes(module);
   const managementTable=apiTable(module, management, '工作台内部管理接口', '管理员会话 Cookie · 不在外部调用顺序内');
   const grouped=boundary
     ? apiTable(module, external, '外部调用接口', '按调用顺序 · 固定 URL · 无需管理员登录') + (management.length?'<details class="api-management-reference"><summary>工作台内部管理接口（点击查看）</summary><p class="notice">下表仅用于维护人员排查工作台；不是换取 Token 后的下一步，不接受服务 Token，不应搬入外部事件链。修改配置需管理员会话及 CSRF。</p>'+managementTable+'</details>':'')
@@ -183,9 +196,9 @@ function renderSettings() {
   const itemHtml = (item) => {
     const value = item.kind === 'secret' ? '' : (item.value ?? item.effective_value ?? '');
     const input = item.kind === 'boolean'
-      ? '<select data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '"><option value="true" ' + (String(value) === 'true' ? 'selected' : '') + '>启用</option><option value="false" ' + (String(value) === 'false' ? 'selected' : '') + '>停用</option></select>'
-      : '<input data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '" type="' + (item.kind === 'secret' ? 'password' : ['integer', 'number'].includes(item.kind) ? 'number' : 'text') + '" value="' + escapeHtml(value) + '"' + (item.read_only ? ' readonly title="受管安装绑定的地址和端口"' : '') + (item.kind === 'secret' ? ' placeholder="留空保持原值"' : '') + (item.kind === 'number' ? ' step="any"' : '') + (item.minimum !== undefined ? ' min="' + item.minimum + '"' : '') + (item.maximum !== undefined ? ' max="' + item.maximum + '"' : '') + '>';
-    const flags = [(item.reentry_required ? '凭据不可用，请重新输入' : item.configured ? '已配置' : '未配置'), (item.read_only ? '安装绑定' : item.restart_required ? '重启生效' : '')].filter(Boolean);
+      ? '<select data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '"' + (item.read_only ? ' disabled' : '') + '><option value="true" ' + (String(value) === 'true' ? 'selected' : '') + '>启用</option><option value="false" ' + (String(value) === 'false' ? 'selected' : '') + '>停用</option></select>'
+      : '<input data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '" type="' + (item.kind === 'secret' ? 'password' : ['integer', 'number'].includes(item.kind) ? 'number' : 'text') + '" value="' + escapeHtml(value) + '"' + (item.read_only ? ' readonly title="'+escapeHtml(item.owner_label || '受管安装绑定的地址和端口')+'"' : '') + (item.kind === 'secret' ? ' placeholder="留空保持原值"' : '') + (item.kind === 'number' ? ' step="any"' : '') + (item.minimum !== undefined ? ' min="' + item.minimum + '"' : '') + (item.maximum !== undefined ? ' max="' + item.maximum + '"' : '') + '>';
+    const flags = [(item.reentry_required ? '凭据不可用，请重新输入' : item.configured ? '已配置' : '未配置'), (item.read_only ? (item.owner_label || '安装绑定') : item.restart_required ? '重启生效' : '')].filter(Boolean);
     return '<label class="setting-row"><span class="setting-identity"><span class="setting-title"><strong>' + escapeHtml(item.label || item.key) + '</strong><code>' + escapeHtml(item.key) + '</code></span><span class="setting-flags">' + flags.map((flag) => '<small>' + escapeHtml(flag) + '</small>').join('') + '</span></span>' + input + '</label>';
   };
   const groups = groupMeta.map(({key, label}) => [key, label, '', items.filter((item) => item.group === key)]).filter(([, , , rows]) => rows.length);
@@ -208,15 +221,15 @@ function renderLogTable(data, module) {
   if (!items.length) return renderEmpty('暂无日志', '暂无日志记录。');
   const rows = items.map((item) => {
     const timestamp = item.timestamp || item.updated_at || item.finished_at || item.created_at || item.started_at;
-    const action = item.action || (module === 'attendance' ? {people:'同步人员', records:'同步记录'}[item.kind] : null) || item.kind || item.kind_label || '服务事件';
+    const action = item.action || item.kind || item.kind_label || '服务事件';
     const objectId = item.object_id || item.job_id || item.run_id || item.source_document_no || item.source_document_id || '—';
-    const baseDetail = item.detail || (module === 'attendance' ? item.error_message : '') || item.error_code || (module === 'attendance' ? attendanceResultMetrics(item.result).map(row => row.label + ' ' + row.value).join(' · ') : item.result ? JSON.stringify(item.result) : '');
+    const baseDetail = item.detail || item.error_code || (item.result ? JSON.stringify(item.result) : '');
     const timing = item.performance;
     const timingDetail = Number.isFinite(timing?.total?.ms)
       ? `总耗时 ${timing.total.ms.toFixed(1)} ms · 排队 ${['record_lock_wait', 'capacity_wait', 'configuration_wait'].reduce((sum, key) => sum + (timing[key]?.ms || 0), 0).toFixed(1)} ms · 目标投递 ${(timing.target_dispatch?.ms || 0).toFixed(1)} ms`
       : '';
     const detail = [baseDetail, timingDetail].filter(Boolean).join('；');
-    const status = module === 'attendance' ? attendanceStatusLabel(item.status) : item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
+    const status = item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
     return `<tr><td class="log-time"><code>${showValue(timestamp, '未记录')}</code></td><td><strong>${escapeHtml(action)}</strong></td><td><span class="state-pill">${escapeHtml(status)}</span></td><td><code>${showValue(objectId, '—')}</code></td><td>${showValue(detail, '—')}</td></tr>`;
   }).join('');
   return `<div class="table-wrap log-table-wrap"><table class="data-table log-table"><thead><tr><th>时间</th><th>动作</th><th>状态</th><th>关联对象</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -281,22 +294,6 @@ function renderAttendanceTable(items, kind) {
   if (!Array.isArray(items) || !items.length) return renderEmpty(kind === 'people' ? '暂无人员缓存' : '暂无考勤记录', '服务没有返回真实缓存数据。');
   const keys = Object.keys(items[0] || {}).slice(0, kind === 'people' ? 6 : 8);
   return '<div class="table-wrap"><table class="data-table"><thead><tr>' + keys.map((key) => '<th>' + escapeHtml(key) + '</th>').join('') + '</tr></thead><tbody>' + items.map((item) => '<tr>' + keys.map((key) => '<td>' + showValue(item[key], '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
-}
-function renderAttendanceSync() {
-  const job = state.attendanceJob;
-  const active = job && ['queued', 'running'].includes(job.status);
-  return '<article class="panel"><div class="panel-heading"><h2>采集任务</h2><span class="tag tag-muted">异步执行</span></div><div class="sync-actions"><button class="button secondary" data-action="sync-people"' + (active ? ' disabled' : '') + '>同步人员</button><form id="attendance-sync-form" class="compact-form"><label class="editor-field"><span>开始日期</span><input id="sync-from" type="date" aria-label="考勤开始日期" required' + (active ? ' disabled' : '') + '></label><label class="editor-field"><span>结束日期</span><input id="sync-to" type="date" aria-label="考勤结束日期" required' + (active ? ' disabled' : '') + '></label><button class="button secondary" type="submit"' + (active ? ' disabled' : '') + '>同步记录</button></form></div>' + (job ? '<div class="job-status"><strong>' + attendanceStatusLabel(job.status) + '</strong><span>任务编号：' + showValue(job.job_id, '无') + '</span>' + (job.error_message ? '<span class="state-danger">' + showValue(job.error_message) + '</span>' : '') + (job.result ? '<span class="job-result">' + attendanceResultMetrics(job.result).map(item => item.label + ' ' + item.value).join(' · ') + '</span>' : '') + '</div>' : '<p class="muted">同步人员后，选择日期范围采集考勤记录。</p>') + '</article>';
-}
-function renderAttendanceStatus(data) {
-  const stats = data?.stats || {};
-  return (data?.record_storage ? '<article class="panel"><div class="panel-heading"><h2>采集记录写入目标</h2><span class="tag tag-success">持久存储</span></div><p><code>'+escapeHtml(data.record_storage.target)+'</code></p><p class="muted">以任务日志中的“已入库”为准；NX直接读取目标表。连接与初始化在本机控制台“采集”中管理。</p></article>' : '') + '<div class="settings-grid"><article class="panel"><div class="panel-heading"><h2>当前采集状态</h2><span class="state-pill">' + attendanceStatusLabel(data?.status) + '</span></div><dl class="detail-list"><div><dt>最近采集</dt><dd>' + showValue(data?.last_sync, '尚未采集') + '</dd></div><div><dt>待处理任务</dt><dd>' + showValue(data?.pending_count, '0') + '</dd></div><div><dt>定时调度</dt><dd>' + (data?.scheduler?.running ? '运行中' : '未启用') + '</dd></div></dl></article><article class="panel"><div class="panel-heading"><h2>本地缓存统计</h2></div><dl class="detail-list">' + Object.entries({people:'人员', records:'考勤记录', jobs:'采集任务'}).map(([key,label]) => '<div><dt>' + label + '</dt><dd>' + showValue(stats[key], '0') + '</dd></div>').join('') + '</dl></article></div>';
-}
-function renderAttendance() {
-  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
-  const data = state.data || {};
-  if (state.context === 'status') return pageFrame('采集状态', '采集任务、调度状态和本地缓存统计', renderAttendanceStatus(data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  if (state.context === 'logs') return pageFrame('采集日志', '人员与考勤记录采集的状态与结果', renderLogTable(data, 'attendance'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
-  return pageFrame('采集任务', '钉钉人员与考勤记录采集', renderAttendanceSync() + renderAttendanceStatus(data), '<button type="button" class="button secondary" data-action="refresh">刷新</button>');
 }
 function taskSource(task) {
   const sources = Array.isArray(task?.source_entities) ? task.source_entities : [];
@@ -398,12 +395,13 @@ function renderContent() {
   }
   else if (state.module === 'system') target.innerHTML = renderSystem();
   else if (state.module === 'ocr') target.innerHTML = renderOcr();
-  else if (state.module === 'attendance') target.innerHTML = renderAttendance();
+  else if (state.module === 'collection') {target.innerHTML = renderCollection(state.data, state.context);applyActionIcons(target);applyCollectionPermissions(target,state.data);}
   else if (state.module === 'integration') target.innerHTML = renderIntegration();
   else if (state.module === 'execution') target.innerHTML = renderExecution();
   else target.innerHTML = renderSystem();
 }
 async function loadModule({background=false}={}) {
+  const permitted=allowedRoute(state.session,navigation.route);if(routeHash(permitted)!==routeHash(navigation.route)){navigation.navigate(permitted,{replace:true});return;}
   const sequence = ++state.loadSequence;
   const module = state.module;
   const context = state.context;
@@ -429,13 +427,8 @@ async function loadModule({background=false}={}) {
       else if (context === 'logs') data = {calls: await api.ocr.logs(), templates: await api.ocr.templateLogs()};
       else data = await api.ocr.templates(true);
     }
-    if (module === 'attendance') {
-      if (context === 'status' || context === 'overview') data = await api.attendance.collectionStatus();
-      else if (context === 'people') data = await api.attendance.people(state.attendanceQuery.people);
-      else if (context === 'records') data = state.attendanceQuery.records ? await api.attendance.records(state.attendanceQuery.records) : {items: [], next_cursor: null};
-      else if (context === 'logs') data = await api.attendance.logs();
-      else data = {};
-    }
+    if (module === 'collection') { const [adapters,tasks,resources,runs,permissions,principals,gatewayActions] = await Promise.all([request('/v1/collection/adapters'),request('/v1/collection/tasks'),request('/v1/collection/resources'),context==='runs'?request('/v1/collection/runs'):Promise.resolve({items:[]}),request('/v1/collection/permissions'),context==='principals'?request('/v1/collection/principals'):Promise.resolve(null),context==='apis'?request('/v1/gateway/actions'):Promise.resolve(null)]); data={adapters,tasks,resources,runs,permissions,principals,gatewayActions}; }
+
     if (module === 'integration') {
       if (context === 'overview') data = {};
       else if (context === 'tasks') data = await api.integration.tasks();
@@ -476,7 +469,7 @@ function openLogin(message = '') {
   state.loadSequence++; gatewayMountSequence++;
   gatewayView?.dispose(); gatewayView = null;
   state.session = {authenticated: false}; state.data = null; state.error = null;
-  state.ocrResult = null; state.attendanceJob = null; state.executionQuery = null;
+  state.ocrResult = null; state.executionQuery = null;
   state.loading = false; pageDirty = false; pageSaving = false;
   showAuthenticationGate(false, message);
 }
@@ -491,28 +484,14 @@ async function submitLogin(event) {
   errorNode.hidden = true;
   try {
     state.session = await login($('#login-username').value.trim(), password);
-    if (!state.session.authenticated || state.session.role !== 'admin') { clearAuthentication(); state.session = {authenticated:false}; throw new Error('请使用工作台管理员账户登录。'); }
-    showAuthenticationGate(true); renderSidebar();
-    await refresh();
+    if (!state.session.authenticated || !['admin','collection'].includes(state.session.role)) { clearAuthentication(); state.session = {authenticated:false}; throw new Error('此账户不能登录工作台，请使用管理员或采集账户。'); }
+    showAuthenticationGate(true);
+    const permitted=allowedRoute(state.session,navigation.route);
+    if(routeHash(permitted)!==routeHash(navigation.route))navigation.navigate(permitted,{replace:true});
+    else {renderSidebar();await refresh();}
     $('#content-area').setAttribute('tabindex', '-1'); $('#content-area').focus();
   } catch (error) { errorNode.textContent = error.message; errorNode.hidden = false; }
   finally { $('#login-submit').disabled = false; $('#login-form').setAttribute('aria-busy','false'); }
-}
-async function pollAttendanceJob(jobId, routeKey) {
-  const stillHere=()=>state.session.authenticated && routeHash(navigation.route)===routeKey;
-  state.attendanceJob = {job_id: jobId, status: 'queued'}; if(stillHere())renderContent();
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (!state.session.authenticated) return;
-    try { state.attendanceJob = await api.attendance.job(jobId); if(stillHere())renderContent(); if (['completed', 'failed'].includes(state.attendanceJob.status)) { toast(state.attendanceJob.status === 'completed' ? '采集任务已完成' : '采集任务失败', state.attendanceJob.status === 'completed' ? 'success' : 'error'); if(stillHere())await loadModule(); return; } }
-    catch (error) { state.attendanceJob = {job_id: jobId, status: 'failed', error_message: error.message}; if(stillHere())renderContent(); toast('采集状态查询失败：'+error.message,'error'); return; }
-  }
-  state.attendanceJob = {job_id: jobId, status: 'failed', error: '轮询超时，未确认任务终态'}; if(stillHere())renderContent(); toast('采集状态查询超时，未确认终态；请稍后查看记录，不要重复提交。','warning');
-}
-async function runAttendanceSync(kind, payload = null) {
-  const routeKey=routeHash(navigation.route);
-  try { const job = kind === 'people' ? await api.attendance.syncPeople() : await api.attendance.syncRecords(payload); const jobId = job?.job_id || job?.id; if (!jobId) throw new Error('服务未返回 job_id。'); await pollAttendanceJob(jobId,routeKey); }
-  catch (error) { toast(error.message, 'error'); }
 }
 async function handleOcrSubmit(event) {
   const routeKey=routeHash(navigation.route),stillHere=()=>routeHash(navigation.route)===routeKey;
@@ -612,16 +591,63 @@ async function queryExecutionRecord(recordId) {
 }
 
 async function handleAction(action, source = null) {
+  if(action.startsWith('collection-')&&!actionAllowed(state.data,action,source?.dataset||{})){toast('当前账户没有此操作或对象权限，请刷新授权状态。','warning');return;}
+  if(action==='collection-backup-plan')return openCollectionBackupPlan(reloadCurrentPage());
+  if(action==='collection-public-receipts')return openCollectionReceipts();
+  if(action==='collection-principal-audit')return openPrincipalAudit();
+  if(action==='collection-principal-audit-archive')return archivePrincipalAudit(reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if(action==='collection-principal-new')return openPrincipalEditor(state.data,null,reloadCurrentPage());
+  if(action==='collection-principal-edit')return openPrincipalEditor(state.data,state.data.principals.items.find(v=>v.id===source.dataset.id),reloadCurrentPage());
+  if(action==='collection-principal-archive')return archivePrincipal(state.data,source.dataset.id,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+
   if (action === 'login') return openLogin();
   if (action === 'logout') { try { await logout(); openLogin(); toast('已退出工作台', 'success'); } catch (error) { toast(error.message, 'error'); } return; }
   if (action === 'refresh') { pageDirty=false; return refresh(); }
   if (action === 'dashboard-window') {state.dashboardHours=Number(source?.dataset.hours)===1?1:24; return loadModule();}
   if (action === 'clear-log-filter') return navigation.navigate({module:'integration',context:'logs'});
   if (action === 'close-execution-query') { state.executionQuery=null; renderContent(); return; }
+  if (action === 'collection-resource-new'&&source.dataset.kind==='databases') return openDatabaseResource(state.data,null,reloadCurrentPage());
+  if (action === 'collection-resource-edit'&&source.dataset.kind==='databases') return openDatabaseResource(state.data,state.data?.resources?.databases?.find(r=>r.id===source.dataset.id),reloadCurrentPage());
+  if (action === 'collection-database-new') return openDatabaseDraft(editorData(state.data),null,reloadCurrentPage());
+  if (action === 'collection-database-copy') {const original=state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId);if(original)return openDatabaseDraft(editorData(state.data),{draft:{...original.draft,name:original.draft.name+'（副本）'},releases:[]},reloadCurrentPage());return;}
+  if (action === 'collection-database-progress') return openDatabaseProgress(state.data,state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId),reloadCurrentPage());
+  if (action === 'collection-database-test') {source.disabled=true;try{const result=await request('/v1/collection/databases/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,'success');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-retired-cleanup') return openRetiredCollectionCleanup(reloadCurrentPage());
+  if (action === 'collection-table-ddl') return previewCollectionSchema(state.data,state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId));
+  if (action === 'collection-credential-audit') return openCredentialAudit(source.dataset.kind);
+  if (action === 'collection-credential-rotate'||action === 'collection-credential-history') return openCredentialManagement(source.dataset.kind,source.dataset.id,reloadCurrentPage(),action === 'collection-credential-history');
+  if (action === 'collection-resource-new') return openCollectionResource(state.data,source.dataset.kind,null,reloadCurrentPage());
+  if (action === 'collection-resource-edit') {const kind=source.dataset.kind,item=state.data?.resources?.[kind]?.find(r=>r.id===source.dataset.id);if(item)return openCollectionResource(state.data,kind,item,reloadCurrentPage());return;}
+  if (action === 'collection-resource-delete') return deleteCollectionResource(state.data,source.dataset.kind,source.dataset.id,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-target-backup') return openTargetBackup(source.dataset.id);
+  if (action === 'collection-target-ddl') return previewTargetDDL(source.dataset.id,state.data.permissions);
+  if (action === 'collection-application-test') {source.disabled=true;try{const result=await request('/v1/collection/applications/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,result.authorized?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-target-test') {source.disabled=true;try{const result=await request('/v1/collection/targets/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,result.connected?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-schedule') return scheduleCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-publish') return publishCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-run') return runCollectionTask(state.data,source.dataset.collectionId,()=>navigation.navigate({module:'collection',context:'runs'})).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-cancel') return cancelCollectionRun(source.dataset.id,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-legacy-handover') return openLegacyCollectionHandover(reloadCurrentPage());
+  if (action === 'collection-legacy-import') return openLegacyCollectionImport(reloadCurrentPage());
+  if (action === 'collection-checkpoint-edit'||action === 'collection-checkpoint-copy') {
+    let checkpoint=state.data?.tasks?.checkpoints?.find(t=>t.id===source?.dataset.collectionId);if(!checkpoint)return;
+    if(action==='collection-checkpoint-copy')checkpoint={...checkpoint,id:null,editor:{...checkpoint.editor,task_id:null,base_draft_revision:null}};
+    const item=checkpoint.editor.task_id?state.data.tasks.items.find(t=>t.id===checkpoint.editor.task_id):null;
+    if(checkpoint.editor.task_id&&(!item||item.draft_revision!==checkpoint.editor.base_draft_revision)){notify('原任务草稿已变更或归档，暂存仍保留；可使用“复制新配置”恢复内容，不会覆盖原任务。');return;}
+    const open=checkpoint.editor.kind==='database.reader'?openDatabaseDraft:openCollectionDraft;
+    return open(editorData(state.data),item,reloadCurrentPage(),checkpoint);
+  }
+  if (action === 'collection-checkpoint-delete') {
+    if(!await confirmAction({title:'删除编辑暂存',message:'仅删除这份未完成配置，不修改任务、发布版本或采集数据。',confirmText:'删除暂存',tone:'warning'}))return;
+    await request('/v1/collection/checkpoints/'+encodeURIComponent(source.dataset.collectionId),{method:'DELETE',body:JSON.stringify({expected_revision:state.data.tasks.revision})});return reloadCurrentPage()();
+  }
+  if (action === 'collection-new') return openCollectionDraft(editorData(state.data),null,reloadCurrentPage());
+  if (action === 'collection-edit') {const item=state.data?.tasks?.items?.find(t=>t.id===source?.dataset.collectionId);if(item)return item.draft.source.kind==='database.reader'?openDatabaseDraft(editorData(state.data),item,reloadCurrentPage()):openCollectionDraft(editorData(state.data),item,reloadCurrentPage());return;}
+  if (action === 'collection-archives') return openCollectionArchives();
+  if (action === 'collection-archive') return archiveCollectionDraft(state.data,source?.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'new-task') return openNewTaskEditor(reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'new-source-connection') return openConnectionEditor('source', null, reloadCurrentPage());
   if (action === 'new-target-connection') return openConnectionEditor('target', null, reloadCurrentPage());
-  if (action === 'sync-people') return runAttendanceSync('people');
   if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }
   if (action === 'ocr-template-create') return openOcrTemplateEditor(null, reloadCurrentPage());
   if (action === 'ocr-template-edit') { const item = (state.data?.items || []).find((row) => row.id === source?.dataset?.templateId); if (item) return openOcrTemplateEditor(item, reloadCurrentPage()); }
@@ -644,12 +670,10 @@ document.addEventListener('toggle', (event) => {
 
 document.addEventListener('submit', (event) => {
   if (event.target.id === 'ocr-form') { handleOcrSubmit(event); return; }
-  if (event.target.id === 'attendance-sync-form') { event.preventDefault(); const from = $('#sync-from')?.value; const to = $('#sync-to')?.value; if (!from || !to) { toast('请选择同步日期范围。', 'error'); return; } runAttendanceSync('records', {work_date_from: from, work_date_to: to}); return; }
-  if (event.target.id === 'attendance-record-filter') { event.preventDefault(); const from = $('#record-from')?.value; const to = $('#record-to')?.value; if (!from || !to) { toast('请选择读取日期范围。', 'error'); return; } const user = $('#record-user')?.value?.trim(); state.attendanceQuery.records = new URLSearchParams({work_date_from: from, work_date_to: to, ...(user ? {ding_userid: user} : {})}).toString(); loadModule(); }
   if (event.target.id === 'execution-evidence-form') { event.preventDefault(); const form = event.target; const taskId = form.elements.task_id.value; const payload = {task_version: Number(form.elements.task_version.value), kind: form.elements.kind.value, status: form.elements.status.value, title: form.elements.title.value.trim(), detail: form.elements.detail.value.trim()}; if(pageSaving)return; setPageSaving(form,true); api.integration.addExecutionEvidence(taskId, payload).then(() => { pageDirty=false; toast('联调留痕已追加', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')).finally(()=>{setPageSaving(form,false);}); }
 });
 document.addEventListener('submit', (event) => {
-  if (event.target.id === 'system-settings-form') { event.preventDefault(); const form=event.target; const values = {}; form.querySelectorAll('[data-setting-key]').forEach((node) => { values[node.dataset.settingKey] = node.value; }); const revision = state.data?.revision; if(pageSaving)return; setPageSaving(form,true); api.saveSettings(revision, values).then((result) => { pageDirty=false; toast(result.message || '设置已保存，重启后生效', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')).finally(()=>{setPageSaving(form,false);}); return; }
+  if (event.target.id === 'system-settings-form') { event.preventDefault(); const form=event.target; const values = {}; form.querySelectorAll('[data-setting-key]:not([disabled]):not([readonly])').forEach((node) => { values[node.dataset.settingKey] = node.value; }); const revision = state.data?.revision; if(pageSaving)return; setPageSaving(form,true); api.saveSettings(revision, values).then((result) => { pageDirty=false; toast(result.message || '设置已保存，重启后生效', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')).finally(()=>{setPageSaving(form,false);}); return; }
 });
 document.addEventListener('input', event => {
   if (event.target.closest('#system-settings-form, #execution-evidence-form')) pageDirty = true;
@@ -661,7 +685,7 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-action=refresh], [data-action=logout]') && !canLeavePage()) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);
 document.addEventListener('click', (event) => {
-  if (event.target.closest('[data-navigation-back]')) { event.preventDefault(); navigation.back(); return; }
+  if (event.target.closest('[data-navigation-back]')) { event.preventDefault();if(state.session.role==='collection'&&routeHash(allowedRoute(state.session,navigation.parent))!==routeHash(navigation.parent))navigation.navigate({module:'collection',context:'tasks'},{replace:true});else navigation.back(); return; }
   const context = event.target.closest('[data-context]');
   if (context) { event.preventDefault(); navigation.navigate({module:context.dataset.module, context:context.dataset.context, ...(context.dataset.module==='execution'&&state.module==='execution'?{task:state.executionTask,version:state.executionTaskVersion}:{})}); context.blur(); return; }
   const module = event.target.closest('[data-module]');
@@ -703,6 +727,9 @@ setInterval(() => {
   if (!state.session.authenticated) { openLogin(); return; }
   showAuthenticationGate(true);
   try { state.service = await api.status(); } catch (error) { state.service = {ready: false}; }
+  updateConnectionIndicator();
+  const permitted=allowedRoute(state.session,navigation.route);
+  if(routeHash(permitted)!==routeHash(navigation.route)){navigation.navigate(permitted,{replace:true});return;}
   renderSidebar();  renderContent(); updateConnectionIndicator();
   await loadModule();
 })();

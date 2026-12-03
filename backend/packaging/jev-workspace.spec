@@ -13,6 +13,8 @@ binaries += sql_binaries
 hiddenimports += sql_imports + collect_submodules("uvicorn")
 datas += copy_metadata("PyMySQL")  # Include distribution version and license in the delivered runtime.
 hiddenimports += collect_submodules("pymysql")
+# SQLGlot loads native dialect/parser/generator modules lazily.
+hiddenimports += collect_submodules("sqlglot")
 hiddenimports += ["onnxruntime", "python_multipart"] + collect_submodules("jev_workspace.gateway") + collect_submodules("jev_workspace.releases")
 # Password/JWT libraries use optional hash backends; collect their native bindings explicitly.
 for package in ("jwt", "pwdlib", "argon2", "_argon2_cffi_bindings"):
@@ -23,7 +25,7 @@ for package in ("jwt", "pwdlib", "argon2", "_argon2_cffi_bindings"):
 a = Analysis([str(root / "packaging/entry.py")],
     pathex=[str(root / "src")], binaries=binaries, datas=datas,
     hiddenimports=hiddenimports, hookspath=[], hooksconfig={}, runtime_hooks=[],
-    excludes=["pytest", "ruff", "tkinter", "_tkinter", "customtkinter", "pystray", "PyQt5", "PyQt6", "PySide2", "PySide6", "PIL.ImageTk",
+    excludes=["jev_workspace.core.services.attendance", "pytest", "ruff", "tkinter", "_tkinter", "customtkinter", "pystray", "PyQt5", "PyQt6", "PySide2", "PySide6", "PIL.ImageTk",
               "jev_workspace.printing_api", "jev_workspace.printing_runtime", "jev_workspace.printing_windows", "jev_idcard"],
     noarchive=False)
 pyz = PYZ(a.pure)

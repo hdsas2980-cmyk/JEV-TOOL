@@ -25,32 +25,38 @@ public partial class MainWindow
  {
   if(DataPanel.Visibility==Visibility.Visible)return;
   if(!ConfirmNavigationLoss(settings:true))return;
-  HideAllSecrets();ClearSecretEditors();_editors.Clear();ClearAccountEditors();_group="data";BackToServiceButton.Visibility=Visibility.Visible;
-  DataSections.Visibility=Visibility.Visible;CoreDataTab.IsEnabled=false;CollectionDataTab.IsEnabled=true;
+  EnterPage("data");HideAllSecrets();ClearSecretEditors();_editors.Clear();ClearAccountEditors();_group="data";BackToServiceButton.Visibility=Visibility.Visible;
   MainScroll.Visibility=Visibility.Collapsed;
   SettingsPanel.Visibility=Visibility.Collapsed;
   DataPanel.Visibility=Visibility.Visible;
   PageTitle.Text="数据管理";
-  await RefreshDataPage();
+  await RefreshDataPage(false);
  }
 
  private async void DataRefreshClick(object sender,RoutedEventArgs e){if(ConfirmNavigationLoss(data:true))await RefreshDataPage();}
 
- private async Task RefreshDataPage()
+ private async Task RefreshDataPage(bool force=true)
  {
   if(_dataBusy)return;
-  _dataBusy=true;DataPanel.IsEnabled=false;
+  var version=_navigation.Enter("data");var readRevision=_client.NavigationRevision;_dataState=null;
+  var cached=!force&&_client.TrySettingsSnapshot(out _)&&_client.TryDataSnapshot(out _);
+  if(cached&&_client.TrySettingsSnapshot(out var configurationSnapshot)&&_client.TryDataSnapshot(out var dataSnapshot)){
+   _configuration=configurationSnapshot;_editors.Clear();RenderDataSettings();_dataState=dataSnapshot;RenderData(dataSnapshot);
+  }
+  _dataLoading=!cached;DataPanel.IsEnabled=cached;DataPanel.Opacity=1;
+  if(!cached)Notify("正在读取数据管理…");
   try
   {
-   _configuration=await _client.ReadSettingsAsync();
-   _editors.Clear();
-   RenderDataSettings();
-   _dataState=await _client.DataAsync("data-status");
-   RenderData(_dataState.Value);
-   Notify("数据库连接、备份计划和运行状态已读取。");
+   // These reads are independent; do not pay two sequential helper startup costs.
+   var settingsRead=ReadSettingsForNavigation(force);var dataRead=ReadDataForNavigation(force);
+   await Task.WhenAll(settingsRead,dataRead);
+   if(!_navigation.IsCurrent(version,"data")||readRevision!=_client.NavigationRevision)return;
+   if(cached&&HasPendingData())return;
+   _configuration=await settingsRead;_editors.Clear();RenderDataSettings();_dataState=await dataRead;RenderData(_dataState.Value);
+   if(!cached||force)Notify("数据库连接、备份计划和运行状态已读取。");
   }
-  catch(Exception ex){Notify(ex.Message,true);}
-  finally{_dataBusy=false;DataPanel.IsEnabled=true;}
+  catch(Exception ex){if(_navigation.IsCurrent(version,"data"))Notify(cached?"刷新失败，保留已读取配置。"+ex.Message:ex.Message,true);}
+  finally{if(_navigation.IsCurrent(version,"data")){_dataLoading=false;DataPanel.IsEnabled=_dataState!=null;DataPanel.Opacity=1;}}
  }
 
  private JsonElement DataSetting(string key)

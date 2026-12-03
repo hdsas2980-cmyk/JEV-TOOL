@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .security import COOKIE_NAME, assert_same_origin, request_session, require_admin
+from .security import COOKIE_NAME, assert_same_origin, request_session, require_management_session
 
 router = APIRouter()
 
@@ -20,7 +20,7 @@ def login(request: Request, response: Response, payload: LoginRequest):
     auth = request.app.state.auth
     token, current = auth.login(payload.username, payload.password,
                                 request.client.host if request.client else "unknown")
-    if current.role == "admin":
+    if current.role in {"admin", "collection"}:
         auth.logout(request.cookies.get(COOKIE_NAME, ""))
         response.set_cookie(COOKIE_NAME, token, max_age=auth.lifetime, httponly=True,
                             secure=request.app.state.settings.secure_cookie, samesite="strict", path="/")
@@ -32,7 +32,7 @@ def login(request: Request, response: Response, payload: LoginRequest):
 def session(request: Request):
     assert_same_origin(request)
     current, token = request_session(request, allow_cookie=True)
-    if not current or current.role != "admin":
+    if not current or current.role not in {"admin", "collection"}:
         return {"authenticated": False, **({"setup_required": True} if not request.app.state.auth.store.read()["password_hash"] else {})}
     return {"authenticated": True, "username": current.username, "role": current.role,
             "access_token": token, "token_type": "bearer", "csrf_token": current.csrf}
@@ -45,7 +45,7 @@ def logout(request: Request, response: Response):
     if not current:
         raise HTTPException(401, "登录已失效。", headers={"WWW-Authenticate": "Bearer"})
     if "authorization" not in request.headers:
-        require_admin(request)
+        require_management_session(request, roles=("admin", "collection"))
     request.app.state.auth.logout(token)
     response.delete_cookie(COOKIE_NAME, path="/", secure=request.app.state.settings.secure_cookie,
                            httponly=True, samesite="strict")

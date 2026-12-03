@@ -297,3 +297,52 @@ def test_source_reference_repair_refuses_unsafe_write(registered_relocation, pro
     with pytest.raises(ReleaseError):
         module.repair(plan, apply=True)
     assert (store.release_root / OLD / "manifest.json").read_bytes() == before
+
+
+def test_online_electron_files_stay_in_gui_component_and_require_new_bootstrap(online):
+    script, output, args = online
+    portable = Path(args[1])
+    extra = ["resources/app.asar", "locales/zh-CN.pak", "chrome_100_percent.pak", "libEGL.dll", "JEV-DESKTOP.json", "Jev.Launcher.exe"]
+    contract = {"format":"jev-desktop-v1", "ui":"electron", "host_protocol":1,
+                "runtime_lifecycle":"owned-runtime", "minimum_bootstrap_version":"0.3.0", "files":extra}
+    with zipfile.ZipFile(portable, "a") as archive:
+        for path in extra:
+            if path == "Jev.Launcher.exe":
+                continue
+            archive.writestr("jev-workspace/" + path, json.dumps(contract) if path == "JEV-DESKTOP.json" else "synthetic-electron")
+    ok(run(script, *args))
+    manifest=json.loads((output/"jev-release-manifest.json").read_text(encoding="utf-8-sig"))
+    assert manifest["minimum_bootstrap_version"] == "0.3.0"
+    gui=next(asset for asset in manifest["components"] if asset["component"] == "gui")
+    with zipfile.ZipFile(output/gui["name"]) as archive:
+        assert all("jev-workspace/"+path in archive.namelist() for path in extra)
+    core=next(asset for asset in manifest["components"] if asset["component"] == "core")
+    with zipfile.ZipFile(output/core["name"]) as archive:
+        assert not any("jev-workspace/"+path in archive.namelist() for path in extra)
+
+
+def test_portable_template_has_no_retired_attendance_or_gui_collection_config(tmp_path):
+    bundle = tmp_path / "bundle"
+    for name in ("Runtime/jev-runtime.exe", "Jev.Launcher.exe", "frontend/index.html", "BUILD-IDENTITY.json"):
+        write(bundle / name, "{}" if name.endswith(".json") else "fixture")
+    write(bundle / "jev.env", "JEV_DINGTALK_APP_SECRET=do-not-distribute")
+    import sqlite3
+    with sqlite3.connect(bundle / "sqlite.db") as db:
+        db.execute("CREATE TABLE kingdee_settings(name TEXT PRIMARY KEY,value_json TEXT)")
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("source:s1", json.dumps({"id": "s1", "password_encrypted": "private-history"})))
+    target = tmp_path / (RELEASE + "-portable.zip")
+    ok(run(ROOT / "scripts/New-JevPortableRelease.ps1", "-Bundle", bundle, "-OutputZip", target, "-Version", "0.3.7"))
+    with zipfile.ZipFile(target) as archive:
+        config = archive.read("jev-workspace/jev.env").decode("utf-8-sig")
+        assert "JEV_JWT_TTL_SECONDS=" in config
+        assert not any(key in config for key in ("JEV_ATTENDANCE_", "JEV_DINGTALK_", "JEV_COLLECTION_", "do-not-distribute"))
+        assert "jev-workspace/sqlite.db" in archive.namelist()
+        assert "jev-workspace/initial-data/sqlite.db" in archive.namelist()
+        assert b"private-history" not in archive.read("jev-workspace/sqlite.db")
+        import tempfile
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as extracted:
+            archive.extract("jev-workspace/sqlite.db", extracted)
+            archive.extract("jev-workspace/initial-data/sqlite.db", extracted)
+            with closing(sqlite3.connect(Path(extracted) / "jev-workspace/sqlite.db")) as first, closing(sqlite3.connect(Path(extracted) / "jev-workspace/initial-data/sqlite.db")) as seed:
+                assert list(first.iterdump()) == list(seed.iterdump())

@@ -713,6 +713,52 @@ class KingdeeStore:
                 raise ValueError("配置已被其他操作创建，请重新载入后再保存。") from exc
             raise
 
+    def compare_and_archive_setting(self, name: str, expected: dict, value: dict,
+                                    archive_name: str, archive: dict) -> None:
+        """Atomically insert immutable history and advance its live setting pointer.
+
+        Uses the same shared SQLite/MSSQL/MySQL transaction and CAS as settings.
+        No overwrite/upsert for history: a collision must roll back both writes.
+        """
+        if name == archive_name:
+            raise ValueError("历史归档不能覆盖当前配置。")
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            lookup = self.dml.get_setting(name, for_update=True)
+            row = self._connection.execute(lookup.sql, lookup.params).fetchone()
+            current = json_loads(row[0], {}) if row else None
+            if current != expected:
+                raise ValueError("配置已被其他操作修改，请重新载入后再归档。")
+            statement = self.dml.insert_setting(archive_name, json_dumps(archive))
+            self._connection.execute(statement.sql, statement.params)
+            statement = self.dml.upsert_setting(name, json_dumps(value))
+            self._connection.execute(statement.sql, statement.params)
+
+    def compare_and_archive_settings(self, expected: dict, replacements: dict,
+                                     archive_name: str, archive: dict) -> None:
+        """Atomic maintenance across named settings, with immutable pre-change evidence."""
+        if set(expected) != set(replacements) or not expected or archive_name in expected:
+            raise ValueError("维护配置范围不匹配。")
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            existing = {}
+            for name in sorted(expected):
+                lookup = self.dml.get_setting(name, for_update=True)
+                row = self._connection.execute(lookup.sql, lookup.params).fetchone()
+                existing[name] = row is not None
+                if (json_loads(row[0], {}) if row else None) != expected[name]:
+                    raise ValueError("配置已被其他操作修改，请重新预览后维护。")
+            statement = self.dml.insert_setting(archive_name, json_dumps(archive))
+            self._connection.execute(statement.sql, statement.params)
+            for name, value in replacements.items():
+                if value is None:
+                    statement = self.dml.delete_setting(name)
+                elif existing[name]:
+                    statement = self.dml.upsert_setting(name, json_dumps(value))
+                else:
+                    statement = self.dml.insert_setting(name, json_dumps(value))
+                self._connection.execute(statement.sql, statement.params)
+
     def put_integration_run(self, summary: dict) -> None:
         """Insert historical/imported records only; lifecycle updates require ownership."""
         with self._lock, self._connection:
@@ -939,6 +985,18 @@ class KingdeeStore:
                 (len(prefix), prefix),
             ).fetchall()
         return [json_loads(row[0], {}) for row in rows]
+
+    def settings_page(self, prefix: str, *, after: str = "", limit: int = 51) -> list[dict[str, Any]]:
+        """Bounded keyset page; caller supplies a fixed namespace, not SQL."""
+        if not prefix or (after and not after.startswith(prefix)) or type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Invalid settings page")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT name,value_json FROM kingdee_settings "
+                "WHERE substr(name,1,?)=? AND name>? ORDER BY name LIMIT ?",
+                (len(prefix), prefix, after or prefix, limit),
+            ).fetchall()
+        return [{"name": row[0], "value": json_loads(row[1], {})} for row in rows]
 
     def get(self, outbox_id: str) -> dict[str, Any] | None:
         with self._lock:

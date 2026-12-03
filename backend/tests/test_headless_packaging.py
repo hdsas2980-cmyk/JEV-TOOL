@@ -80,8 +80,20 @@ def test_dependency_report_explicitly_limits_gui_audit_scope(tmp_path, monkeypat
     for name in ("workspace", "sql-editor", "sql-format"):
         (tmp_path / "frontend" / (name + "-hash.js")).touch()
     modules = {"jev_workspace.gateway." + name for name in ("api", "host", "models", "service", "storage", "sql", "database")}
+    modules.update({"jev_workspace.collection." + name for name in ("api", "service", "ownership", "legacy", "database_reader", "database_job", "mqtt_retirement", "record_store", "checkpoints", "credentials")})
     monkeypatch.setattr(audit, "ZlibArchiveReader", lambda path: SimpleNamespace(toc=modules))
     audit.audit(tmp_path, tmp_path / "unused.pyz")
+    modules.add("jev_workspace.core.services.attendance")
+    with pytest.raises(RuntimeError, match="已退役考勤执行器"):
+        audit.audit(tmp_path, tmp_path / "unused.pyz")
+    modules.remove("jev_workspace.core.services.attendance")
+    modules.add("paho.mqtt.client")
+    with pytest.raises(RuntimeError, match="已退役MQTT"):
+        audit.audit(tmp_path, tmp_path / "unused.pyz")
+    modules.remove("paho.mqtt.client")
+    modules.remove("jev_workspace.collection.mqtt_retirement")
+    with pytest.raises(RuntimeError, match="采集打包覆盖失败"):
+        audit.audit(tmp_path, tmp_path / "unused.pyz")
     report = json.loads((tmp_path / "RUNTIME-CONTENTS.json").read_text(encoding="utf-8"))
     assert report["scope"] == ["Runtime/_internal", "Python PYZ modules", "frontend printing markers"]
     assert report["not_audited"] == ["frontend transitive browser capabilities beyond explicit printing markers"]

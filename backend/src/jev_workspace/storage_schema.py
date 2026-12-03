@@ -1,6 +1,7 @@
 """Engine-neutral JEV storage schema and non-executing dialect renderers.
 
-The contract describes the fourteen business tables without opening an
+The current contract describes eleven business tables; the explicit legacy
+profile preserves fourteen tables without opening an
 external database.  Rendered SQL is planning evidence only: repository
 adapters, target-schema verification, maintenance locking, copy verification,
 and an explicit switch approval remain mandatory before execution.
@@ -13,9 +14,10 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .storage_portability import TABLES
+from .storage_portability import LEGACY_ATTENDANCE_TABLES, TABLES
 
-SCHEMA_CONTRACT_VERSION = 3
+SCHEMA_CONTRACT_VERSION = 4
+LEGACY_SCHEMA_CONTRACT_VERSION = 3
 SUPPORTED_TARGETS = ("mssql", "mysql")
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -333,34 +335,53 @@ TARGET_AUXILIARY_TABLES: dict[str, PortableTable] = {
 }
 
 
-def _canonical_contract() -> dict[str, Any]:
+CURRENT_CREATE_ORDER = tuple(name for name in CREATE_ORDER if name not in LEGACY_ATTENDANCE_TABLES)
+
+
+def selected_tables(*, include_legacy=False):
+    """Legacy rows are preserved only by explicit compatibility operations."""
+    return {name: PORTABLE_TABLES[name] for name in (CREATE_ORDER if include_legacy else CURRENT_CREATE_ORDER)}
+
+
+def contract_order(names):
+    """Only complete known profiles are portable; partial retirement fails closed."""
+    names = set(names)
+    if names == set(CREATE_ORDER):
+        return CREATE_ORDER
+    if names == set(CURRENT_CREATE_ORDER):
+        return CURRENT_CREATE_ORDER
+    raise ValueError('存储范围不是完整当前11表或旧14表合同，请先核对旧表退役状态。')
+
+
+def _canonical_contract(*, include_legacy=False) -> dict[str, Any]:
     return {
-        "version": SCHEMA_CONTRACT_VERSION,
-        "tables": {name: asdict(table) for name, table in PORTABLE_TABLES.items()},
+        "version": LEGACY_SCHEMA_CONTRACT_VERSION if include_legacy else SCHEMA_CONTRACT_VERSION,
+        "tables": {name: asdict(table) for name, table in selected_tables(include_legacy=include_legacy).items()},
     }
 
 
-def contract_digest() -> str:
+def contract_digest(*, include_legacy=False) -> str:
     payload = json.dumps(
-        _canonical_contract(), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        _canonical_contract(include_legacy=include_legacy), ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
-def schema_summary() -> dict[str, Any]:
+def schema_summary(*, include_legacy=False) -> dict[str, Any]:
+    tables = selected_tables(include_legacy=include_legacy)
     return {
-        "version": SCHEMA_CONTRACT_VERSION,
-        "tables": len(PORTABLE_TABLES),
+        "version": LEGACY_SCHEMA_CONTRACT_VERSION if include_legacy else SCHEMA_CONTRACT_VERSION,
+        "tables": len(tables),
         "auxiliary_tables": len(TARGET_AUXILIARY_TABLES),
-        "columns": sum(len(table.columns) for table in PORTABLE_TABLES.values()),
-        "secondary_indexes": sum(len(table.indexes) for table in PORTABLE_TABLES.values()),
-        "foreign_keys": sum(len(table.foreign_keys) for table in PORTABLE_TABLES.values()),
+        "columns": sum(len(table.columns) for table in tables.values()),
+        "secondary_indexes": sum(len(table.indexes) for table in tables.values()),
+        "foreign_keys": sum(len(table.foreign_keys) for table in tables.values()),
         "generated_columns": sum(
             column.generated is not None
-            for table in PORTABLE_TABLES.values()
+            for table in tables.values()
             for column in table.columns
         ),
-        "digest": contract_digest(),
+        "digest": contract_digest(include_legacy=include_legacy),
         "renderers": list(SUPPORTED_TARGETS),
         "execution_allowed": False,
         "external_write_performed": False,
@@ -464,15 +485,16 @@ class StorageDialect:
         )
 
 
-def render_schema(engine: str) -> dict[str, Any]:
+def render_schema(engine: str, *, include_legacy=False) -> dict[str, Any]:
+    tables = selected_tables(include_legacy=include_legacy)
     dialect = StorageDialect(engine)
     statements: list[str] = []
     application_defaults: list[dict[str, str]] = []
     generated: list[dict[str, str]] = []
     for name, table in TARGET_AUXILIARY_TABLES.items():
         statements.append(dialect.create_table(name, table))
-    for name in CREATE_ORDER:
-        table = PORTABLE_TABLES[name]
+    for name in tables:
+        table = tables[name]
         statements.append(dialect.create_table(name, table))
         for column in table.columns:
             if column.has_default and column.kind in {"json", "text"}:
@@ -491,17 +513,17 @@ def render_schema(engine: str) -> dict[str, Any]:
     digest = hashlib.sha256("\n".join(statements).encode("utf-8")).hexdigest()
     return {
         "engine": engine,
-        "contract_version": SCHEMA_CONTRACT_VERSION,
-        "contract_digest": contract_digest(),
+        "contract_version": LEGACY_SCHEMA_CONTRACT_VERSION if include_legacy else SCHEMA_CONTRACT_VERSION,
+        "contract_digest": contract_digest(include_legacy=include_legacy),
         "ddl_digest": digest,
-        "table_count": len(PORTABLE_TABLES),
+        "table_count": len(tables),
         "auxiliary_table_count": len(TARGET_AUXILIARY_TABLES),
-        "column_count": sum(len(table.columns) for table in PORTABLE_TABLES.values()),
-        "secondary_index_count": sum(len(table.indexes) for table in PORTABLE_TABLES.values()),
-        "foreign_key_count": sum(len(table.foreign_keys) for table in PORTABLE_TABLES.values()),
+        "column_count": sum(len(table.columns) for table in tables.values()),
+        "secondary_index_count": sum(len(table.indexes) for table in tables.values()),
+        "foreign_key_count": sum(len(table.foreign_keys) for table in tables.values()),
         "statements": statements,
         "statement_count": len(statements),
-        "copy_order": list(CREATE_ORDER),
+        "copy_order": list(tables),
         "generated_columns": generated,
         "application_defaults_required": application_defaults,
         "placeholder": dialect.placeholder(),
@@ -511,19 +533,20 @@ def render_schema(engine: str) -> dict[str, Any]:
     }
 
 
-def migration_skeleton(engine: str, source_rows: dict[str, int]) -> dict[str, Any]:
-    schema = render_schema(engine)
-    missing_counts = sorted(set(PORTABLE_TABLES) - set(source_rows))
-    unexpected_counts = sorted(set(source_rows) - set(PORTABLE_TABLES))
+def migration_skeleton(engine: str, source_rows: dict[str, int], *, include_legacy=False) -> dict[str, Any]:
+    tables = selected_tables(include_legacy=include_legacy)
+    schema = render_schema(engine, include_legacy=include_legacy)
+    missing_counts = sorted(set(tables) - set(source_rows))
+    unexpected_counts = sorted(set(source_rows) - set(tables))
     normalized_rows: dict[str, int] = {}
-    for name in sorted(set(source_rows) & set(PORTABLE_TABLES)):
+    for name in sorted(set(source_rows) & set(tables)):
         count = int(source_rows[name])
         if count < 0:
             raise ValueError("source row counts must be non-negative")
         normalized_rows[name] = count
     return {
         "engine": engine,
-        "contract_version": SCHEMA_CONTRACT_VERSION,
+        "contract_version": schema["contract_version"],
         "contract_digest": schema["contract_digest"],
         "ddl_digest": schema["ddl_digest"],
         "source_tables": len(normalized_rows),

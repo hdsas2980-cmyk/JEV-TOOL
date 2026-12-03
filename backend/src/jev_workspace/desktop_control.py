@@ -40,10 +40,6 @@ def dispatch(root: Path, action: str, payload=None):
             revision: int = Field(ge=1)
         value = Reset.model_validate(payload)
         return IdentityStore(root).reset(**value.model_dump())
-    if action.startswith("collection-"):
-        from .collection_management import dispatch as collection_dispatch
-        return collection_dispatch(root, action, payload)
-
     if action == "save-settings":
         result = save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
         from .security import IdentityStore
@@ -55,6 +51,40 @@ def dispatch(root: Path, action: str, payload=None):
         return reveal_secret(root / "jev.env", payload.get("key"), payload.get("expected_revision"))
     if action.startswith("data-"):
         from . import data_management as data
+        if action in {"data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}:
+            from .collection import storage_retirement_alignment as alignment
+            request = payload or {}
+            try:
+                if action == "data-legacy-align-preview":
+                    return alignment.preview(root, request.get("id"))
+                if action == "data-legacy-align":
+                    return alignment.apply(root, request.get("id"), request.get("fingerprint"), confirm=request.get("confirm"))
+                if action == "data-legacy-unalign-preview":
+                    return alignment.preview_undo(root, request.get("id"))
+                return alignment.undo(root, request.get("id"), confirm=request.get("confirm"))
+            except data.DataError as error:
+                return {"blocked": True, "message": str(error)}
+        if action in {"data-legacy-preview", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume"}:
+            _, saved = read_config(root / "jev.env")
+            if saved.get("JEV_STORAGE_ENGINE", "sqlite") == "sqlite":
+                from .collection import storage_retirement as maintenance
+            else:
+                from .collection import storage_retirement_external as maintenance
+            request = payload or {}
+            try:
+                if action == "data-legacy-preview":
+                    return maintenance.preview(root)
+                if action == "data-legacy-restore-preview":
+                    return maintenance.preview_restore(root, request.get("id"))
+                if action == "data-legacy-retire":
+                    return maintenance.apply(root, request.get("fingerprint"), confirm=request.get("confirm"))
+                if action == "data-legacy-resume":
+                    if not hasattr(maintenance, "resume"):
+                        raise data.DataError("当前SQLite维护没有待续办的外部DDL操作。")
+                    return maintenance.resume(root, request.get("id"), confirm=request.get("confirm"))
+                return maintenance.restore(root, request.get("id"), confirm=request.get("confirm"))
+            except data.DataError as error:
+                return {"blocked": True, "message": str(error)}
         if action == "data-status":
             return data.status(root)
         if action in {"data-import-preview", "data-import"}:
@@ -129,7 +159,7 @@ def main(root, action):
     from .releases.store import ReleaseError
     try:
         payload = None
-        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "auth-reset", "collection-test", "collection-initialize", "collection-migrate"}:
+        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"}:
             raw = sys.stdin.read(65537)
             if len(raw) > 65536:
                 raise ValueError("配置请求过长。")

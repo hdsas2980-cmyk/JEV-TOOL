@@ -1,6 +1,7 @@
 """Release isolation tests never discover or touch an actual JEV service/port."""
 import json
 import os
+import sqlite3
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,8 +17,10 @@ def bundle(tmp_path, name="r1", *, managed=True, frontend="<h1>one</h1>", legacy
     runtime_files = ({"jev-workspace.exe": b"fake-exe", "_internal/library.dll": b"shared-runtime"} if legacy else
                      {"Runtime/jev-runtime.exe": b"fake-exe", "Runtime/_internal/library.dll": b"shared-runtime"})
     for rel, content in {**runtime_files, "frontend/index.html": frontend.encode(),
-                         "jev.env": b"secret_config", "sqlite.db": b"not_a_real_database"}.items():
+                         "jev.env": b"secret_config"}.items():
         p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(content)
+    with sqlite3.connect(root / "sqlite.db") as db:
+        db.execute("PRAGMA user_version=1")
     if managed:
         atomic_json(root / "BUILD-IDENTITY.json", {"managed_protocol": 1, "data_contract": 1,
             "source": {"status": "test_fixture", "source_hash": "a"*64}, "verification": "synthetic_not_runtime"})
@@ -312,3 +315,86 @@ def test_register_dispatch_returns_compact_verified_manifest(tmp_path):
     assert result['release_id']=='r1' and result['managed_protocol']==1
     assert result['capabilities']==[] and result['content_hash']==c.store.verify('r1')['content_hash']
     assert 'files' not in result and 'manifest' not in result
+
+
+def test_empty_markers_never_consume_shared_hardlink_budget(tmp_path, monkeypatch):
+    store = ReleaseStore(tmp_path / "store")
+    source = bundle(tmp_path, "empty-markers")
+    for number in range(8):
+        (source / "Runtime/_internal" / f"empty{number}.typed").write_bytes(b"")
+    atomic_json(source / "SHA256SUMS.json", [{"path": p.relative_to(source).as_posix(), "bytes": p.stat().st_size, "sha256": digest(p)}
+        for p in source.rglob("*") if p.is_file() and p.name != "SHA256SUMS.json"])
+    real_link = os.link
+    def guarded_link(src, dst, *args, **kwargs):
+        if Path(src).stat().st_size == 0:
+            raise OSError("simulated exhausted empty-object hardlink budget")
+        return real_link(src, dst, *args, **kwargs)
+    monkeypatch.setattr(os, "link", guarded_link)
+    store.register(source, "empty-markers")
+    store.compact("empty-markers", apply=True, live_images=set())
+    assert store.compact("empty-markers", live_images=set())["files_to_link"] == 0
+    assert store.verify("empty-markers")["verified"]
+    for number in range(8):
+        original = source / "Runtime/_internal" / f"empty{number}.typed"
+        saved = store.payload("empty-markers") / "Runtime/_internal" / f"empty{number}.typed"
+        assert original.read_bytes() == saved.read_bytes() == b""
+        assert original.stat().st_nlink == saved.stat().st_nlink == 1
+        assert not os.path.samefile(original, saved)
+    assert os.path.samefile(source / "Runtime/jev-runtime.exe", store.payload("empty-markers") / "Runtime/jev-runtime.exe")
+    with pytest.raises(ReleaseError, match="已存在"):
+        store.register(source, "empty-markers")
+
+
+def electron_bundle(tmp_path):
+    root = bundle(tmp_path)
+    files = ["JEV-DESKTOP.json", "Jev.Launcher.exe", "resources/app.asar", "resources.pak", "icudtl.dat", "locales/en-US.pak", "ffmpeg.dll", "LICENSE"]
+    for name in files:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("synthetic-desktop", encoding="utf-8")
+    atomic_json(root / "JEV-DESKTOP.json", {"format":"jev-desktop-v1", "ui":"electron", "host_protocol":1,
+                "runtime_lifecycle":"owned-runtime", "minimum_bootstrap_version":"0.3.0", "files":files})
+    desktop_sums(root)
+    return root
+
+
+def desktop_sums(root):
+    atomic_json(root / "SHA256SUMS.json", [{"path":p.relative_to(root).as_posix(), "bytes":p.stat().st_size, "sha256":digest(p)}
+                for p in root.rglob("*") if p.is_file() and p.name != "SHA256SUMS.json"])
+
+
+def test_electron_registration_retains_full_desktop_and_lifecycle(tmp_path):
+    root = electron_bundle(tmp_path)
+    store = ReleaseStore(tmp_path / "store")
+    store.register(root, "electron")
+    declared = json.loads((root / "JEV-DESKTOP.json").read_text())["files"]
+    for name in declared:
+        assert digest(root / name) == digest(store.payload("electron") / name)
+    assert not (store.payload("electron") / "jev.env").exists()
+    assert not (store.payload("electron") / "sqlite.db").exists()
+    store.verify("electron")
+
+
+@pytest.mark.parametrize("problem", ["missing_declaration", "missing_asar", "mutable", "undeclared", "duplicate", "unknown_protocol"])
+def test_electron_registration_refuses_incomplete_or_mutable_desktop(tmp_path, problem):
+    root = electron_bundle(tmp_path)
+    declaration = root / "JEV-DESKTOP.json"
+    value = json.loads(declaration.read_text())
+    if problem == "missing_declaration":
+        declaration.unlink()
+    elif problem == "missing_asar":
+        (root / "resources/app.asar").unlink()
+    elif problem == "undeclared":
+        (root / "dxcompiler.dll").write_bytes(b"not-declared")
+    else:
+        if problem == "mutable":
+            value["files"].append("sqlite.db")
+        elif problem == "duplicate":
+            value["files"].append("Jev.Launcher.exe")
+        else:
+            value["host_protocol"] = 2
+        atomic_json(declaration, value)
+    desktop_sums(root)
+    with pytest.raises(ReleaseError, match="Electron"):
+        ReleaseStore(tmp_path / "store").register(root, "electron")
+    assert not (tmp_path / "store/releases/electron").exists()

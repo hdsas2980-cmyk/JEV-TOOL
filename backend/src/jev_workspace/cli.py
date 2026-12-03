@@ -83,8 +83,24 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--release-content-hash", help="受管发布内容hash")
     parser.add_argument("--release-store", type=Path, help="本机去重版本仓；不启动业务服务")
     parser.add_argument("--release-control", help="JSON控制请求；WPF与脚本共享此入口")
-    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import", "auth-reset", "collection-status", "collection-test", "collection-initialize", "collection-migrate"), help="本机GUI控制入口")
+    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import", "data-legacy-preview", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"), help="本机GUI控制入口")
+    parser.add_argument("--desktop-read-session", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--desktop-host-session", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.desktop_host_session:
+        if (args.root is None or args.desktop_read_session or args.desktop_control or args.control or args.release_store or args.release_control
+                or args.import_database or args.import_attendance_database or args.import_cache_database
+                or args.host or args.port is not None or args.frontend or args.release_id or args.release_content_hash):
+            parser.error("桌面主机会话只接受固定安装root。")
+        from .desktop_host import serve
+        raise SystemExit(serve(args.root, sys.stdin, sys.stdout))
+    if args.desktop_read_session:
+        if (args.root is None or args.desktop_control or args.control or args.release_store or args.release_control
+                or args.import_database or args.import_attendance_database or args.import_cache_database
+                or args.host or args.port is not None or args.frontend or args.release_id or args.release_content_hash):
+            parser.error("本机读取会话必须指定root，不可混用其他控制操作。")
+        from .desktop_session import serve
+        raise SystemExit(serve(args.root, sys.stdin, sys.stdout))
     if args.desktop_control:
         if not args.root or args.control or args.release_store or args.release_control or args.host or args.port or args.import_database or args.import_attendance_database or args.import_cache_database or args.frontend or args.release_id or args.release_content_hash:
             parser.error("桌面控制只能使用明确的安装目录。")

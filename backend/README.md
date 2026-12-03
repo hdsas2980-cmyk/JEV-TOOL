@@ -28,7 +28,7 @@
 
 ## 发布包交互式服务管理（Windows）
 
-在发布包根目录双击 `Jev.Launcher.exe`。它是唯一面向用户的启动入口，直接加载 `GUI\Jev.Launcher.dll`，提供启动、停止、重启、状态、工作台、系统设置、数据管理、日志和托盘能力。`Runtime\jev-runtime.exe` 是由主程序无黑框调用的内部Python服务组件，不是用户入口。新包不发布VBS或用户服务CMD/PowerShell入口；仅保留管理员ACL工具 `Set-JevProductionAcl.ps1`。
+在发布包根目录双击 `Jev.Launcher.exe`。它是唯一面向用户的启动入口，加载本地打包的 Electron 界面（`resources` 及相邻依赖），提供启动、停止、重启、状态、工作台、系统设置、数据管理、日志和托盘能力。`Runtime\jev-runtime.exe` 是由主程序无黑框调用的内部Python服务组件，不是用户入口。新包不发布VBS或用户服务CMD/PowerShell入口；仅保留管理员ACL工具 `Set-JevProductionAcl.ps1`。
 
 - 服务后台启动，不弹出第二个服务窗口；重复打开根启动器只恢复已有控制台窗口，不创建第二个GUI或重复启动服务。关闭控制台不会默认停止后台服务。
 - 启动先检查部署锁和端口；端口被其他程序占用时拒绝启动，不更换端口、不杀占用程序。
@@ -248,3 +248,8 @@ Web GET/PUT `/v1/workspace/settings`仅管理模块参数，存入核心数据�
 GUI“系统设置”的外部访问开关直接保存 JEV_HOST：关闭为 127.0.0.1，开启为 0.0.0.0，可在监听地址限定具体网卡；开发模式仅允许回环，启用外部访问需确认生产模式。保存并重启生效，不自动修改防火墙，不关闭 JWT。0.0.0.0 是监听地址，不是 NX 要调用的地址；NX 使用 JEV 主机实际 LAN IP 和端口。生产传输需要 HTTPS 和可信网段访问控制。
 
 新设置的管理员/网关密码至少8字符、最多256字符，必须含 ASCII 大写、小写、数字和符号；既有口令仍可登录。JWT v2 保持 HS256、iss/aud、iat/nbf/exp、jti、身份/账户版本，使用 v=2 和 av 表示格式及账户版本。角色和网关应用范围从已验证签名的 sub 对应当前账户取得；CSRF 从服务端签名密钥及 jti 派生。不截断签名、不缩减 jti 随机强度。有效旧 v1 JWT 仍可验证，重置/退出仍撤销。调用方把 access_token 当不透明字符串，不解析或截断。
+
+
+## 当前桌面构建入口（2026-12-03）
+
+`build-windows.ps1` 默认且仅构建 Electron 主程序；不再接受 `-DesktopShell Wpf`。完整包保留 Python `Runtime`、Web `frontend`、Electron `resources` 三个职责边界，不需要 .NET 桌面运行时。WPF源码仅用于历史版本回滚维护，不作为第二套当前GUI。普通打开不暗启服务；Windows登录自启启动主程序及服务；关闭窗口收托盘，退出JEV先停服。

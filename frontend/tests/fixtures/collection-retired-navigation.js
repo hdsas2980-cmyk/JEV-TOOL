@@ -1,0 +1,22 @@
+import '../../src/styles.css';
+import '../../src/collection/styles.css';
+import {modules,createNavigation,routeHash} from '../../src/navigation.js';
+import {renderCollection} from '../../src/collection/model.js';
+import {applyCollectionPermissions,allowedRoute} from '../../src/collection/permissions.js';
+import {applyActionIcons} from '../../src/ui.js';
+const data={permissions:{owner:true,role:'admin'},principals:{items:[],audit:[]},gatewayActions:{enabled:true,rate_limit_per_minute:60,rate_limit_burst:10,items:[{title:'触发已发布采集任务',method:'POST',path:'/g/modules/collection/tasks/{task_id}/runs'},{title:'查询采集运行状态',method:'GET',path:'/g/modules/collection/runs/{run_id}'}]},tasks:{items:[]},resources:{applications:[],targets:[],databases:[]},runs:{items:[]},adapters:{items:[]}};
+const render=()=>{
+ document.querySelector('#route').textContent=routeHash(navigation.route);
+ const content=document.querySelector('#content');
+ content.innerHTML=navigation.route.module==='collection'?renderCollection(data,navigation.route.context):'<h2>运行概览</h2>';
+ applyActionIcons(content);applyCollectionPermissions(content,data);
+ document.querySelector('#context-links').innerHTML=modules.collection.nav.map(([key,label])=>'<button class="button secondary" data-module="collection" data-context="'+key+'">'+label+'</button>').join('');
+};
+const navigation=createNavigation({window,onChange:render});
+document.querySelector('#module-links').innerHTML=Object.entries(modules).map(([key,value])=>'<button class="button text" data-module="'+key+'">'+value.title+'</button>').join('');
+document.addEventListener('click',event=>{const item=event.target.closest('[data-module]');if(!item)return;event.preventDefault();navigation.navigate(allowedRoute(data.permissions,{module:item.dataset.module,context:item.dataset.context}));});
+document.querySelector('#role-toggle').onclick=event=>{const owner=!data.permissions.owner;data.permissions={owner,role:owner?'admin':'collection',grants:[]};event.target.textContent=owner?'切换为采集账户':'切换为管理员';navigation.navigate(allowedRoute(data.permissions,navigation.route));render();};
+document.querySelector('#old-tasks').onclick=()=>navigation.navigate({module:'attendance',context:'overview'});
+document.querySelector('#old-logs').onclick=()=>navigation.navigate({module:'attendance',context:'logs'});
+document.querySelector('#back').onclick=()=>navigation.back();
+render();

@@ -65,17 +65,8 @@ DESKTOP_SPECS = {
     "JEV_STORAGE_BACKUP_TOOL": {"label": "MySQL备份工具（mysqldump.exe）", "kind": "text", "default": "", "group": "data"},
     "JEV_BACKUP_ENABLED": {"label": "自动备份（服务运行时）", "kind": "boolean", "default": "false", "group": "data"},
     "JEV_BACKUP_INTERVAL_HOURS": {"label": "自动备份间隔（小时）", "kind": "integer", "default": "24", "minimum": 1, "maximum": 8760, "group": "data"},
-    "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含采集记录", "kind": "boolean", "default": "true", "group": "data"},
+    "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含缓存", "kind": "boolean", "default": "true", "group": "data"},
 }
-DESKTOP_GROUPS += [{"key": "collection", "label": "采集存储"}]
-DESKTOP_SPECS.update({
-    "JEV_COLLECTION_ENGINE": {"label": "采集记录数据库", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite · JEV_SC.db", "mssql": "SQL Server · JEV_SC", "mysql": "MySQL · JEV_SC"}, "group": "collection"},
-    "JEV_COLLECTION_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "collection"},
-    "JEV_COLLECTION_PORT": {"label": "数据库端口（0使用默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "collection"},
-    "JEV_COLLECTION_USERNAME": {"label": "数据库账号", "kind": "text", "default": "", "group": "collection"},
-    "JEV_COLLECTION_PASSWORD": {"label": "数据库密码", "kind": "secret", "default": "", "group": "collection"},
-    "JEV_COLLECTION_TLS_CA": {"label": "MySQL TLS CA证书", "kind": "text", "default": "", "group": "collection"},
-})
 MODULE_SPECS = {key: spec for key, spec in SPECS.items() if spec["group"] in {"attendance", "ocr", "gateway"}}
 # Collection transport settings belong to the module, not the Windows host.
 for _key, _label, _default, _minimum, _maximum in [
@@ -102,10 +93,13 @@ for _key, _label, _default, _kind in [
     ("JEV_DINGTALK_ACCESS_TOKEN", "钉钉指定 Access Token", "", "secret"),
 ]:
     MODULE_SPECS[_key] = {"label": _label, "kind": _kind, "default": _default, "group": "attendance"}
+# Legacy metadata remains readable for explicit migration, never editable or active.
+EDITABLE_MODULE_SPECS = {key: spec for key, spec in MODULE_SPECS.items()
+                         if not key.startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_"))}
 HOST_SPECS = {key: spec for key, spec in SPECS.items() if key not in MODULE_SPECS} | DESKTOP_SPECS
-HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "security", "data", "collection"}]
+HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "security", "data"}]
 MODULE_GROUPS = [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
-REVEAL_KEYS = {"JEV_STORAGE_PASSWORD", "JEV_COLLECTION_PASSWORD"}
+REVEAL_KEYS = {"JEV_STORAGE_PASSWORD"}
 
 
 def reveal_secret(path, key, expected_revision):
@@ -204,13 +198,6 @@ def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False
     if hashlib.sha256(raw).hexdigest() != payload.expected_revision:
         raise HTTPException(409, "配置文件已改变，请重新读取后保存。")
     updates, proposed = validate_values(existing, payload.values, HOST_SPECS if desktop else {})
-    if desktop and any(key.startswith("JEV_COLLECTION_") for key in payload.values):
-        identity = ("ENGINE", "HOST", "PORT", "USERNAME")
-        changed = any(proposed.get("JEV_COLLECTION_" + key, HOST_SPECS["JEV_COLLECTION_" + key]["default"])
-                      != existing.get("JEV_COLLECTION_" + key, HOST_SPECS["JEV_COLLECTION_" + key]["default"])
-                      for key in identity)
-        if changed and proposed.get("JEV_COLLECTION_ENGINE", "sqlite") != "sqlite" and not updates.get("JEV_COLLECTION_PASSWORD"):
-            raise HTTPException(422, "更换采集数据库类型、主机、端口或账号时，请重新输入数据库密码；不会向新目标发送旧密码。")
     return raw, existing, updates, proposed
 
 
@@ -296,13 +283,4 @@ def _save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
 
 
 def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
-    if any(key.startswith("JEV_COLLECTION_") for key in payload.values):
-        from .collection_management import stopped
-        from .collection_store import CollectionError, CollectionStore
-        with stopped(path.parent):
-            _, _, _, proposed = validate_configuration(path, payload, desktop=desktop)
-            target = CollectionStore(path.parent, proposed)
-            if not target.status()["ready"]:
-                raise CollectionError("请先测试连接并初始化采集目标，再保存切换；原配置未修改。")
-            return _save_configuration(path, payload, desktop=desktop)
     return _save_configuration(path, payload, desktop=desktop)

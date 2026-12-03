@@ -6,25 +6,28 @@ export const modules = {
   ocr: {
     title: 'OCR识别', kicker: '影像识别', nav: [['overview', 'API接口'], ['templates', '模板列表'], ['logs', '日志']], requiresAuth: true
   },
-  attendance: {
-    title: '考勤服务', kicker: '采集与缓存', nav: [['overview', '采集任务'], ['status', '采集状态'], ['logs', '采集日志']], requiresAuth: true
-  },
+  collection: {title: '采集服务', kicker: '来源接入与持久化', nav: [['apis', 'API接口'], ['sources', '来源数据'], ['targets', '目标数据'], ['tasks', '采集列表'], ['runs', '采集日志']], requiresAuth: true},
   integration: {
     title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
   },
   gateway: {
-    title: '网关服务', kicker: 'SQL 到 HTTP', nav: [['apis', 'API管理'], ['sources', '数据源'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志']], requiresAuth: true
+    title: '网关服务', kicker: '统一对外调用', nav: [['apis', 'API管理'], ['sources', '数据源'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志']], requiresAuth: true
   },
   execution: {
     title: '集成执行', kicker: '任务运行与联调', nav: [['tasks', '任务状态'], ['records', '执行记录'], ['evidence', '联调留痕']], requiresAuth: true
   }
 };
 
-const aliases = {print: 'system', interfaces: 'system'};
+const aliases = {print: 'system', interfaces: 'system', attendance: 'collection'};
 export function normalizeRoute(value = {}) {
+  if(value.module==='attendance') value={...value,module:'collection',context:value.context==='logs'?'runs':'tasks'};
   const module = aliases[value.module] || value.module;
   const id = Object.hasOwn(modules, module) ? module : 'home';
-  const context = modules[id].nav.some(([key]) => key === value.context) ? value.context : modules[id].nav[0][0];
+  let requestedContext=value.context;
+  if(id==='collection'&&['applications','databases'].includes(requestedContext))requestedContext='sources';
+  if(id==='collection'&&requestedContext==='logs')requestedContext='runs';
+  const hiddenCollectionContext=id==='collection'&&requestedContext==='principals';
+  const context = hiddenCollectionContext||modules[id].nav.some(([key]) => key === requestedContext) ? requestedContext : modules[id].nav[0][0];
   const route = {module: id, context};
   if ((id === 'execution' && context !== 'tasks') || (id === 'integration' && context === 'logs')) {
     if (value.task) route.task = String(value.task).slice(0, 200);
@@ -51,6 +54,7 @@ export function routeHash(value) {
 export function routeLabel(value) {
   const route = normalizeRoute(value);
   if (route.editor) return route.editor === 'new' ? '创建 API' : '编辑 API';
+  if (route.module === 'collection' && route.context === 'principals') return '采集账户';
   return modules[route.module].nav.find(([key]) => key === route.context)[1];
 }
 export function parentRoute(value) {
@@ -58,6 +62,8 @@ export function parentRoute(value) {
   if (route.editor) return {module: 'gateway', context: 'apis'};
   if (route.module === 'execution' && route.context !== 'tasks') return {module: 'execution', context: 'tasks'};
   if (route.module === 'integration' && route.context === 'logs' && route.task) return {module: 'integration', context: 'tasks'};
+  if(route.module==='collection'&&route.context==='principals')return {module:'collection',context:'sources'};
+  if(route.module==='collection'&&route.context==='runs')return {module:'collection',context:'tasks'};
   const first = modules[route.module].nav[0][0];
   return route.context === first ? {module: 'home', context: 'overview'} : {module: route.module, context: first};
 }

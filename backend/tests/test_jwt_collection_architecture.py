@@ -113,7 +113,7 @@ def test_password_reset_survives_restart_and_repairs_inaccessible_key(tmp_path,m
     assert current.login('admin','NewResetPassword1!','local')[0]
 
 
-@pytest.mark.parametrize('path',['/v1/ocr/status','/v1/workspace/settings','/v1/auth/token-clock'])
+@pytest.mark.parametrize('path',['/v1/workspace/ocr/status','/v1/workspace/settings','/v1/auth/token-clock'])
 def test_old_credential_forms_are_rejected_across_modules(tmp_path,path):
     with TestClient(create_app(Settings(root=tmp_path))) as client:
         token=login(client)

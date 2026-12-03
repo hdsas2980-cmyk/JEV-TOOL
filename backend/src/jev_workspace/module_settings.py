@@ -12,8 +12,9 @@ from dataclasses import replace
 
 from fastapi import HTTPException
 
+from .collection.activity import collection_work
 from .core.kingdee.source_reader import protect_secret
-from .settings_api import MODULE_GROUPS, MODULE_SPECS, read_config, validate_values
+from .settings_api import EDITABLE_MODULE_SPECS, MODULE_GROUPS, MODULE_SPECS, read_config, validate_values
 
 RECORD = "workspace-module-settings-v1"
 LEGACY_ALIASES = {"JEV_DINGTALK_APP_KEY": ("DINGTALK_CLIENT_ID", "DINGTALK_APP_KEY"),
@@ -74,7 +75,7 @@ def module_view(store, effective=None):
         raise HTTPException(503, "模块配置尚未初始化。")
     items = []
     _, unavailable = _decode(record)
-    for key, spec in MODULE_SPECS.items():
+    for key, spec in EDITABLE_MODULE_SPECS.items():
         secret = spec["kind"] == "secret"
         value = record["values"].get(key, spec["default"])
         item = {"key": key, **spec, "secret": secret, "configured": bool(value), "restart_required": True}
@@ -83,15 +84,18 @@ def module_view(store, effective=None):
         if key in unavailable:
             item.update(reentry_required=True, help="无法解密，请在当前机器重新输入并保存。")
         items.append(item)
-    return {"revision": revision(record), "items": items, "groups": MODULE_GROUPS,
+    return {"revision": revision(record), "items": items, "groups": [group for group in MODULE_GROUPS if group["key"] != "attendance"],
             "storage": "core_database", "save_effect": "restart_required", "unavailable_secrets": unavailable}
 
 
+@collection_work
 def save_modules(store, payload, *, config_file):
     current = store.setting(RECORD)
     if current is None or revision(current) != payload.expected_revision:
         raise HTTPException(409, "模块配置已变化，请重新读取后保存。")
-    updates, _ = validate_values({}, payload.values, MODULE_SPECS)
+    if any(key.startswith(("JEV_DINGTALK_", "JEV_ATTENDANCE_")) for key in payload.values):
+        raise HTTPException(422, "旧考勤参数已退役，请在采集服务管理钉钉应用和任务。")
+    updates, _ = validate_values({}, payload.values, EDITABLE_MODULE_SPECS)
     # Development profiles are intentionally isolated even after env migration.
     from .releases.configuration import binding
     managed = binding(config_file)
@@ -118,6 +122,10 @@ def activate_modules(store, settings):
     if managed and managed[1]["test_only"]:
         for key in ("JEV_GATEWAY_ALLOW_WRITES", "JEV_OCR_WARMUP", "JEV_ATTENDANCE_SCHEDULER_ENABLED", "JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP"):
             values[key] = "false"
+    from .collection.ownership import legacy_transferred
+    if legacy_transferred(store):
+        values["JEV_ATTENDANCE_SCHEDULER_ENABLED"] = "false"
+        values["JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP"] = "false"
     if unavailable:
         values["JEV_ATTENDANCE_SCHEDULER_ENABLED"] = "false"
         values["JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP"] = "false"
@@ -129,6 +137,12 @@ def activate_modules(store, settings):
     for key in tuple(os.environ):
         if key.startswith("JEV_NX_ATTENDANCE_"):
             os.environ.pop(key, None)
+    # Keep legacy values in storage for explicit migration, never activate them.
+    for key in tuple(os.environ):
+        if key.startswith(("JEV_DINGTALK_", "JEV_ATTENDANCE_")):
+            os.environ.pop(key, None)
+    values = {key: value for key, value in values.items()
+              if not key.startswith(("JEV_DINGTALK_", "JEV_ATTENDANCE_"))}
     os.environ.update(values)
     return replace(settings, warmup_ocr=values["JEV_OCR_WARMUP"] == "true",
                    gateway_enabled=values["JEV_GATEWAY_ENABLED"] == "true",

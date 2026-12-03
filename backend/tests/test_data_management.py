@@ -13,10 +13,8 @@ from jev_workspace.core.kingdee.storage import KingdeeStore
 from jev_workspace.desktop_control import dispatch
 from jev_workspace.gateway.storage import GatewayStore
 from jev_workspace.settings_api import (
-    SettingsUpdate,
     configuration_view,
     read_config,
-    save_configuration,
 )
 from jev_workspace.storage_portability import inspect_source
 
@@ -322,6 +320,8 @@ def _arm_external_runtime(root,engine='mssql'):
 
 
 def test_external_rollback_direct_only_when_both_copies_match(installation,monkeypatch):
+    from jev_workspace.collection import storage_retirement_external
+    monkeypatch.setattr(storage_retirement_external, 'assert_ready', lambda saved: None)
     from jev_workspace import storage_external
     dm.migrate(installation);_arm_external_runtime(installation)
     external=_external_snapshot_from_sqlite(installation)
@@ -339,6 +339,8 @@ def test_external_rollback_direct_only_when_both_copies_match(installation,monke
 
 
 def test_external_rollback_reverse_migrates_new_rows_and_highwater(installation,monkeypatch):
+    from jev_workspace.collection import storage_retirement_external
+    monkeypatch.setattr(storage_retirement_external, 'assert_ready', lambda saved: None)
     from jev_workspace import storage_external
     dm.migrate(installation);_arm_external_runtime(installation)
     external=_external_snapshot_from_sqlite(installation)

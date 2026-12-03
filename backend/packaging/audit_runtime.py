@@ -60,7 +60,16 @@ def audit(bundle: Path, pyz: Path):
         name = path.relative_to(internal).parts[0]
         components[name] = components.get(name, 0) + path.stat().st_size
     modules = ZlibArchiveReader(str(pyz)).toc
+    if any(name == "jev_workspace.core.services.attendance" or name.startswith("jev_workspace.core.services.attendance.") for name in modules):
+        raise RuntimeError("发布包仍包含已退役考勤执行器，停止交付。")
     required = {"jev_workspace.gateway." + name for name in ("api", "host", "models", "service", "storage", "sql", "database")}
+    collection_required = {"jev_workspace.collection." + name for name in ("api", "service", "ownership", "legacy", "database_reader", "database_job", "mqtt_retirement", "record_store", "checkpoints", "credentials")}
+    retired = {"jev_workspace.collection.mqtt", "jev_workspace.collection.mqtt_preview", "jev_workspace.collection.broker"}
+    if retired & set(modules) or any(name == "paho" or name.startswith("paho.") for name in modules):
+        raise RuntimeError("发布包仍包含已退役MQTT执行器或驱动，停止交付。")
+    collection_missing = sorted(collection_required - set(modules))
+    if collection_missing:
+        raise RuntimeError(f"采集打包覆盖失败：缺失模块={collection_missing}")
     missing = sorted(required - set(modules))
     drivers = [str(p.relative_to(bundle)) for p in files if p.suffix.lower() == ".pyd" and "pymssql" in str(p).lower()]
     chunks = {name: [str(p.relative_to(bundle)) for p in frontend_files if p.match(name + "-*.js")]
@@ -75,6 +84,7 @@ def audit(bundle: Path, pyz: Path):
     report = {"purpose": "后端Python/OCR/数据库运行依赖，不是旧GUI或打印程序", "files": len(files),
               "scope": ["Runtime/_internal", "Python PYZ modules", "frontend printing markers"],
               "not_audited": ["frontend transitive browser capabilities beyond explicit printing markers"],
+              "collection": {"modules": sorted(collection_required), "missing": collection_missing},
               "gateway": {"modules": sorted(required), "sqlserver_driver": drivers, "lazy_chunks": chunks},
               "printing_payload_present": False,
               "frontend_printing_markers": frontend_printing_markers,

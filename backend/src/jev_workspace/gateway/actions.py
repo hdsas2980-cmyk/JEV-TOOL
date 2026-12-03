@@ -1,0 +1,73 @@
+"""Static Python module actions. No user-provided imports, URLs or admin proxying."""
+import re
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .business import CATALOG as BUSINESS_CATALOG
+from .business import matches_business_path
+from .sql import GatewayError
+
+PREFIX = "modules/"
+CATALOG = (
+    {"id": "collection.run", "module": "collection", "method": "POST",
+     "path": "/g/modules/collection/tasks/{task_id}/runs", "title": "触发已发布采集任务",
+     "authorization": "管理员或采集账户JWT；任务执行及来源/目标权限",
+     "formats": ["application/json"],
+     "example": {"json": {"version": 1, "request_id": "caller-unique-request-0001"}},
+     "retry": "同次重试保持request_id及版本不变，查询原运行记录；中断后先核对目标",
+     "body": {"version": "已发布版本号", "request_id": "16至80位唯一请求编号；重试必须保持相同编号"}},
+    {"id": "collection.run_status", "module": "collection", "method": "GET",
+     "path": "/g/modules/collection/runs/{run_id}", "title": "查询采集运行状态",
+     "authorization": "管理员或采集账户JWT；非管理员仅查自己发起且有任务读取权限的回执",
+     "formats": ["query"], "example": {}},
+) + BUSINESS_CATALOG
+
+
+class RunInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1, strict=True)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")
+
+
+def invoke(app, gateway, actor, path, method, values, request_format, audit=None):
+    from ..collection.activity import CollectionBusy
+    from ..collection.execution_authority import CollectionAuthorizationError
+    from ..collection.repository import CollectionConflict
+    if actor.role not in {"admin", "collection"}:
+        raise GatewayError("当前账户没有采集模块权限；网关SQL授权不会授予业务权限。", 403, "forbidden")
+    # Upgrades must not silently shadow an older user-defined SQL endpoint.
+    if any(item.get("path") == path for item in gateway.store.list("endpoints")):
+        raise GatewayError("此路径与历史SQL接口冲突；请管理员在网关核对并改名或删除旧配置，未触发业务。", 409, "module_path_conflict")
+    if matches_business_path(path):
+        raise GatewayError("模块动作的HTTP方法不匹配。", 405, "method_not_allowed")
+    match = re.fullmatch(r"modules/collection/tasks/([A-Za-z0-9_-]{1,80})/runs", path)
+    query = re.fullmatch(r"modules/collection/runs/([0-9a-f]{32})", path)
+    if not match and not query:
+        raise GatewayError("模块动作不存在。", 404, "not_found")
+    if method != ("POST" if match else "GET"):
+        raise GatewayError("模块动作的HTTP方法不匹配。", 405, "method_not_allowed")
+    if match and request_format != "json":
+        raise GatewayError("采集触发只接受JSON对象。", 415, "unsupported_media_type")
+    if audit is not None:
+        audit["caller"] = actor.username
+    gateway.access.check_rate({"id": "module:" + actor.username, "rate_limit_per_minute": 60, "rate_limit_burst": 10})
+    service = getattr(app.state, "collection_service", None)
+    if service is None:
+        raise GatewayError("采集服务未就绪。", 503, "module_unavailable")
+    try:
+        if query:
+            if values:
+                raise GatewayError("状态查询不接受额外参数。", 422, "invalid_parameters")
+            result = {"run": service.public_run(query[1], actor=actor)}
+        else:
+            body = RunInput.model_validate(values)
+            result = service.start_public(match[1], body.version, body.request_id, actor=actor)
+        if audit is not None:
+            audit["execution_status"] = 200
+        return result
+    except CollectionAuthorizationError:
+        raise GatewayError("采集执行权限已变化，请核对账户授权。", 403, "forbidden") from None
+    except (CollectionBusy, CollectionConflict) as error:
+        raise GatewayError(str(error), 409, "collection_conflict") from None
+    except ValueError:
+        raise GatewayError("采集参数或已发布配置无效，请核对后重试。", 422, "invalid_parameters") from None

@@ -99,7 +99,7 @@ Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
 - `design/`：设计令牌与 AppShell 规范。
 - `docs/`：评估、契约和交付说明。
 - `artifacts/`：测试证据、回滚点和联调记录，不放密码、API Key 或 access token。
-- `launcher/`：Windows WPF 主程序源码；业务逻辑不在此重复实现。
+- `launcher/`：Windows Electron 主程序源码（WPF仅历史回滚留档）；业务逻辑不在此重复实现。
 - `backend/release-store/`：本机去重版本仓，不提交 Git，也不作为普通构建缓存删除。
 
 ## 开发规则与回滚

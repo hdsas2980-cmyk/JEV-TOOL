@@ -59,12 +59,56 @@ def safe_relative(value):
     return path
 
 
+# Fixed Electron runtime files, never all top-level files. Writable host/module
+# state must remain outside the immutable payload even if a manifest names it.
+ELECTRON_FILES = frozenset({
+    "JEV-DESKTOP.json", "LICENSE", "LICENSES.chromium.html", "chrome_100_percent.pak",
+    "chrome_200_percent.pak", "d3dcompiler_47.dll", "dxcompiler.dll", "electron_wer.dll",
+    "ffmpeg.dll", "icudtl.dat", "resources.pak", "resources/app.asar", "snapshot_blob.bin",
+    "v8_context_snapshot.bin", "version", "vk_swiftshader.dll", "vk_swiftshader_icd.json", "vulkan-1.dll",
+})
+
+
+def electron_file(relative):
+    return relative in ELECTRON_FILES or bool(re.fullmatch(r"locales/[A-Za-z0-9-]+\.pak", relative))
+
+
 def immutable(relative):
     p = safe_relative(relative)
+    if relative in {"initial-data/sqlite.db", "initial-data/manifest.json"}:
+        return True
     # Do not ever extend this to whole bundles: env/DB/locks are writable state.
     if p.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".env", ".log", ".pid", ".lock"} or p.name.startswith(".jev-"):
         return False
-    return str(p) in {"jev-workspace.exe", "Jev.Launcher.exe", "JEV.vbs", "JEV-GUI.txt"} or (len(p.parts) > 1 and p.parts[0] in {"_internal", "frontend", "GUI", "Runtime"})
+    return (electron_file(relative) or str(p) in {"jev-workspace.exe", "Jev.Launcher.exe", "JEV.vbs", "JEV-GUI.txt"}
+            or (len(p.parts) > 1 and p.parts[0] in {"_internal", "frontend", "GUI", "Runtime"}))
+
+
+def validate_desktop(bundle, selected):
+    desktop = {rel for rel, _ in selected if electron_file(rel)}
+    path = bundle / "JEV-DESKTOP.json"
+    if not desktop and not path.exists():
+        return
+    if not path.is_file():
+        raise ReleaseError("Electron组件缺少生命周期声明；拒绝降级为旧启动方式。")
+    declaration = read_json(path, 65536)
+    if (not isinstance(declaration, dict) or declaration.get("format") != "jev-desktop-v1"
+            or declaration.get("ui") != "electron" or type(declaration.get("host_protocol")) is not int
+            or declaration["host_protocol"] != 1 or declaration.get("runtime_lifecycle") != "owned-runtime"
+            or declaration.get("minimum_bootstrap_version") != "0.3.0"):
+        raise ReleaseError("Electron生命周期声明无效。")
+    declared = declaration.get("files")
+    if not isinstance(declared, list) or not 1 <= len(declared) <= 256 or any(not isinstance(rel, str) for rel in declared):
+        raise ReleaseError("Electron文件清单无效。")
+    for rel in declared:
+        safe_relative(rel)
+        if rel != "Jev.Launcher.exe" and not electron_file(rel):
+            raise ReleaseError("Electron清单包含非桌面文件或可变数据。")
+    required = {"JEV-DESKTOP.json", "Jev.Launcher.exe", "resources/app.asar", "resources.pak", "icudtl.dat", "locales/en-US.pak"}
+    if (len(declared) != len({rel.casefold() for rel in declared}) or not required <= set(declared)
+            or set(declared) != desktop | {"Jev.Launcher.exe"}
+            or not all((bundle / rel).is_file() for rel in declared)):
+        raise ReleaseError("Electron组件缺失、重复或与声明不一致；未登记不完整桌面。")
 
 
 def files_in(bundle):
@@ -78,6 +122,7 @@ def files_in(bundle):
             rel = p.relative_to(bundle).as_posix()
             if immutable(rel):
                 result.append((rel, p))
+    validate_desktop(bundle, result)
     return sorted(result)
 
 
@@ -174,7 +219,7 @@ class ReleaseStore:
         if identity(rows) != value.get("content_hash"):
             raise ReleaseError("版本清单内容hash漂移。")
         capabilities = value.get("capabilities", [])
-        if not isinstance(capabilities, list) or any(x not in {"date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy", "username_password_jwt_v1", "dingtalk_collection_store_v1"} for x in capabilities):
+        if not isinstance(capabilities, list) or any(x not in {"date_parameters", "form_requests", "http_audit_rankings", "multiple_queries", "array_parameters", "gateway_access_policy", "username_password_jwt_v1", "dingtalk_collection_store_v1", "collection_source_metadata_v1", "mqtt_collection_qos1_v1", "collection_mqtt_retirement_v1", "database_collection_polling_v1", "collection_legacy_handover_v1", "collection_task_retirement_v1", "collection_editor_checkpoint_v1", "collection_credential_rotation_v1", "collection_adapter_pinning_v1", "collection_object_authorization_v1", "collection_verified_mssql_tls_v1", "collection_principal_audit_archive_v1", "collection_sqlite_source_v1", "collection_target_database_v1", "collection_mapping_defaults_v1", "collection_dingtalk_request_policy_v1", "collection_attendance_retirement_v1", "collection_daily_schedule_v1", "collection_target_business_key_v1", "collection_public_invocation_v1", "collection_sql_source_v1", "collection_target_backup_v1", "storage_current_profile_v1", "configuration_seed_v1"} for x in capabilities):
             raise ReleaseError("版本能力声明无效。")
         if (value.get("metadata_hash") or capabilities) and value.get("metadata_hash") != identity(
             {k: v for k, v in value.items() if k != "metadata_hash"}
@@ -249,6 +294,9 @@ class ReleaseStore:
         if metadata.is_file() and expected.get("BUILD-IDENTITY.json", {}).get("sha256") != digest(metadata):
             raise ReleaseError("来源构建身份校验失败，不能伪造受管协议。")
         build = read_json(metadata) if metadata.is_file() else {}
+        if "configuration_seed_v1" in build.get("capabilities", []):
+            from .seed import validate_seed
+            validate_seed(bundle)
         manifest = {"format": "jev-release-v1", "release_id": release_id, "label": label or release_id,
                     "registered_at": stamp(), "source_bundle": str(bundle), "files": rows,
                     "content_hash": identity(rows), "logical_bytes": sum(r["bytes"] for r in rows),
@@ -261,10 +309,13 @@ class ReleaseStore:
         staging.mkdir()
         try:
             for row, (_, source) in zip(rows, selected):
-                obj = None if self.installed else self._object(source, row["sha256"], row["bytes"])
+                obj = None if self.installed or row["bytes"] == 0 else self._object(source, row["sha256"], row["bytes"])
                 target = staging / "payload" / row["path"]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if self.installed:
+                if row["bytes"] == 0:
+                    # Empty marker files save no content space but can exhaust NTFS links.
+                    target.write_bytes(b"")
+                elif self.installed:
                     shutil.copyfile(source, target)
                 else:
                     os.link(obj, target)  # Developer history shares immutable objects.
@@ -296,6 +347,8 @@ class ReleaseStore:
             p = no_links(source / row["path"])
             if p.stat().st_size != row["bytes"] or digest(p) != row["sha256"]:
                 raise ReleaseError("来源已变化，不能压实：" + row["path"])
+            if row["bytes"] == 0:
+                continue  # Keep zero-byte placeholders independent; no bytes to deduplicate.
             obj = no_links(self.root / "objects" / row["sha256"][:2] / row["sha256"])
             if not os.path.samefile(p, obj):
                 changes.append((row, p, obj))

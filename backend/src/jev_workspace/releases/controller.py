@@ -120,6 +120,11 @@ class ReleaseController:
                 if cache_source.is_file():
                     import_database(cache_source, data / "cache.db")
                     adopted.append({"name": "cache.db", "sha256": digest(cache_source)})
+            if not test_only and not (data / "sqlite.db").exists() and "configuration_seed_v1" in manifest.get("capabilities", []):
+                from .seed import snapshot, validate_seed
+                seed = validate_seed(self.store.payload(release_id))
+                snapshot(seed, data / "sqlite.db")
+                adopted.append({"name": "sqlite.db", "sha256": digest(seed), "origin": "configuration_seed"})
             profile = {"format": "jev-profile-v1", "name": name, "release_id": release_id,
                        "content_hash": manifest["content_hash"], "data_contract": 1,
                        "host": "127.0.0.1", "port": port, "test_only": bool(test_only),
@@ -239,47 +244,17 @@ class ReleaseController:
 
     def validate_data_compatibility(self, profile, manifest):
         """Read-only semantic guard: old code cannot safely edit newer endpoint types."""
-        import sqlite3
-
-        from ..db_drivers import sqlite_connect
         root = self.data(profile)
         capabilities = set(manifest.get("capabilities", []))
         if (root / ".auth" / "identity.json").exists() and "username_password_jwt_v1" not in capabilities:
             raise ReleaseError("当前数据已升级JWT身份；目标版本不支持。请使用升级前完整程序和数据快照回滚。")
         if (root / "JEV_SC.db").exists() and "dingtalk_collection_store_v1" not in capabilities:
             raise ReleaseError("当前数据包含独立采集记录库；目标版本不支持，拒绝盲目回退。")
-        path = no_links(root / "gateway" / "gateway.sqlite3")
-        if not path.exists():
-            return
-        required = set()
-        try:
-            with sqlite_connect(path.as_uri() + "?mode=ro", uri=True, timeout=.3) as db:
-                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_objects'").fetchone():
-                    raise ReleaseError("网关数据结构未知，不能确认目标代码兼容性。")
-                for row in db.execute("SELECT kind,payload FROM gateway_objects"):
-                    kind, payload = row
-                    value = json.loads(payload)
-                    if kind == "endpoints":
-                        if value.get("multiple_queries", False):
-                            required.add("multiple_queries")
-                        if value.get("request_format", "json") == "form":
-                            required.add("form_requests")
-                        if any(str(p.get("type", "")).startswith("array_") for p in value.get("parameters", [])):
-                            required.add("array_parameters")
-                        if any(p.get("type") == "date" for p in value.get("parameters", [])):
-                            required.add("date_parameters")
-                    else:
-                        limited_app = kind == "apps" and value.get("rate_limit_per_minute", 0) > 0
-                        configured_policy = kind == "settings" and value.get("id") == "access-policy" and (
-                            value.get("enabled", False)
-                            or value.get("allow_cidrs")
-                            or value.get("deny_cidrs")
-                        )
-                        if limited_app or configured_policy:
-                            required.add("gateway_access_policy")
-        except (sqlite3.Error, ValueError, TypeError, AttributeError) as exc:
-            raise ReleaseError("无法只读确认网关数据兼容性；拒绝启动/回退。") from exc
-        missing = sorted(required - set(manifest.get("capabilities", [])))
+        from .data_compatibility import required_capabilities
+        env_path = no_links(root / "jev.env")
+        saved = env_values(env_path) if env_path.exists() else {}
+        required = required_capabilities(root, saved)
+        missing = sorted(required - capabilities)
         if missing:
             raise ReleaseError("目标版本不支持当前数据能力：" + ", ".join(missing) + "；配置未更改，禁止盲目回退。")
 
