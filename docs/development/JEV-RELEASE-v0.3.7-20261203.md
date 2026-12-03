@@ -42,4 +42,8 @@
 - 程序未签名（unsigned）；工程回归不等于真实业务验收。
 - 本地私有候选：`backend/dist/candidates/release-20261203-173947/jev-workspace`；公开冻结程序：`backend/dist/release-20261203-173947/jev-workspace`；远程资产：`backend/dist/release-20261203-173947-remote`。
 - 回滚基线：保留v0.3.6 / release-20261130-173533，以及用户当前164115实例。回退程序不回退数据库；需要回退数据时应使用明确匹配的私有备份，不使用公开种子覆盖正在使用的库。
-- 远程发布尚待上传校验，成功后补记发布提交与资产核验。
+- **已公开发布**：2026-12-03 17:54:34 +08:00（09:54:34Z），GitHub标题 `JEV 0.3.7`，tag `v0.3.7`，已设为Latest。
+- 发布提交/tag指向：`fb6076e549e33fd8a9463727eabb80e51fe2ee8f`；源码、测试及规则已推送main。Git未包含数据库、凭据、样本、来源侧审计、Delphi或原型目录。
+- 11项远程资产的GitHub服务器SHA256/大小全部与本地一致；发布前先上传为draft并验收，未覆盖旧版本资产。
+- 发布后以无Authorization的匿名请求下载Latest清单、core组件、引导exe及完整包，hash全部一致；从实际下载core中再次确认12任务、历史执行记录0。
+- 本地`backend/dist/RELEASES.json`及README已更新，保留v0.3.6回滚指针及原目录。发布后补录仅改文档，不改变冻结程序源码hash。
