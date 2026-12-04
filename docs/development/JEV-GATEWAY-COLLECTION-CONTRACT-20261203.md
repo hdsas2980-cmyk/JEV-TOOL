@@ -10,11 +10,11 @@
 - 网关关停阻止公共入口，但不影响内部采集计划、Web管理和GUI恢复。
 
 ## 触发
-POST /g/modules/collection/tasks/{task_id}/runs
+POST /g/modules/collection/run
 Content-Type: application/json
 
 ```json
-{"version": 1, "request_id": "nx-document-unique-request-0001"}
+{"task_id": "已发布任务ID", "version": 1, "request_id": "nx-document-unique-request-0001"}
 ```
 
 HTTP 200返回`run`和`replayed`。受理不等于成功，必须查`run.status`。
@@ -23,8 +23,8 @@ HTTP 200返回`run`和`replayed`。受理不等于成功，必须查`run.status`
 原请求被拒绝也保留回执，不因重试自动执行；修改配置后需明确新请求号。
 
 ## 状态
-GET /g/modules/collection/runs/{run_id}
-无额外query参数。
+GET /g/modules/collection/status?run_id={run_id}
+仅接受 run_id 查询参数，禁止重复参数。
 
 状态包括reserved/queued/running/cancelling/completed/cancelled/failed/rejected/interrupted。
 completed才表明执行完成；interrupted表示结果需核对，不能理解为没有写入。
@@ -38,3 +38,6 @@ completed才表明执行完成；interrupted表示结果需核对，不能理解
 
 ## 待闭环
 回执可视查询/留存维护、整体配对恢复、OCR与集成模块动作迁移、候选安装回归。不可用本接口局部通过替代这些验收。
+
+## 2026-12-03 固定路径修订
+旧中段拼接地址不再支持；外部调用方必须同步调整。触发任务标识 task_id 放入 JSON，查询 run_id 放入 Query；JWT、版本和幂等编号保持原约束。

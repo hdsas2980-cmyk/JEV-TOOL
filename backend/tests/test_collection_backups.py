@@ -73,12 +73,12 @@ def test_backup_api_requires_cookie_csrf_and_confirmation(admin):
     resources=Resources(admin.app.state.kingdee_service.store)
     resources.save_resource(0,"targets","a",{"name":"test","database":"Facts"})
     resources.target_store(admin.app.state.settings.root,"a").initialize()
-    response=admin.get('/v1/collection/targets/a/backup')
+    response=admin.get('/v1/collection/targets/backup?identifier=a')
     assert response.status_code==200
     token=admin.headers.pop('X-JEV-CSRF')
-    assert admin.post('/v1/collection/targets/a/backup',json={"expected_revision":1,"confirm":True}).status_code==403
+    assert admin.post('/v1/collection/targets/backup?identifier=a',json={"expected_revision":1,"confirm":True}).status_code==403
     admin.headers['X-JEV-CSRF']=token
-    assert admin.post('/v1/collection/targets/a/backup',json={"expected_revision":1}).status_code==422
-    response=admin.post('/v1/collection/targets/a/backup',json={"expected_revision":1,"confirm":True})
+    assert admin.post('/v1/collection/targets/backup?identifier=a',json={"expected_revision":1}).status_code==422
+    response=admin.post('/v1/collection/targets/backup?identifier=a',json={"expected_revision":1,"confirm":True})
     assert response.status_code==200,response.text
     assert response.json()["verified"] and "path" not in response.json()

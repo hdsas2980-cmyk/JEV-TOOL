@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import TextIO
 
-ACTIONS = frozenset({"settings", "data-status", "status"})
+ACTIONS = frozenset({"settings", "module-settings", "data-status", "status"})
 REQUEST_LIMIT = 4096
 RESPONSE_LIMIT = 2 * 1024 * 1024
 

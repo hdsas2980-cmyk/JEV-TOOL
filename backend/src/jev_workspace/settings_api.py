@@ -174,17 +174,14 @@ def settings_view(request: Request):
     return module_view(state.kingdee_service.store, getattr(state, "module_effective", {}))
 
 
-@router.get("/v1/workspace/settings")
+@router.get("/v1/workspace/settings", deprecated=True)
 def get_settings(request: Request):
-    return settings_view(request)
+    raise HTTPException(410, "运行参数已移至本机 JEV 控制台；Web 不再读写运行参数。")
 
 
-@router.put("/v1/workspace/settings")
+@router.put("/v1/workspace/settings", deprecated=True)
 def update_settings(request: Request, payload: SettingsUpdate):
-    from .module_settings import save_modules
-    result = save_modules(request.app.state.kingdee_service.store, payload,
-                          config_file=request.app.state.settings.config_file)
-    return {**settings_view(request), **result}
+    raise HTTPException(410, "运行参数已移至本机 JEV 控制台，请打开运行参数菜单。")
 
 
 def validate_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):

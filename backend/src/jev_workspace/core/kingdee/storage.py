@@ -35,6 +35,7 @@ class KingdeeStore:
         *,
         engine: str = "sqlite",
         external_config: dict[str, str] | None = None,
+        initialize: bool = True,
     ) -> None:
         if engine == "sqlite":
             self.engine = require_repository_engine("kingdee", engine)
@@ -44,17 +45,23 @@ class KingdeeStore:
             self.engine = require_repository_engine("kingdee", engine)
         self.dml = KingdeeDmlPlan(self.engine)
         self.path = str(path)
-        if self.engine == "sqlite" and self.path != ":memory:":
+        if initialize and self.engine == "sqlite" and self.path != ":memory:":
             Path(self.path).expanduser().resolve().parent.mkdir(
                 parents=True, exist_ok=True
             )
         if self.engine == "sqlite":
-            self._connection = sqlite_connect(self.path, check_same_thread=False)
+            if initialize:
+                self._connection = sqlite_connect(self.path, check_same_thread=False)
+            else:
+                # Desktop metadata access must never create or migrate a database.
+                uri = Path(self.path).resolve().as_uri() + "?mode=rw"
+                self._connection = sqlite_connect(uri, uri=True, check_same_thread=False)
             self._connection.row_factory = sqlite3.Row
         else:
             self._connection = external_repository_connection(external_config or {})
         self._lock = threading.RLock()
-        self._initialize()
+        if initialize or self.engine != "sqlite":
+            self._initialize()
 
     def _initialize(self) -> None:
         if self.engine != "sqlite":

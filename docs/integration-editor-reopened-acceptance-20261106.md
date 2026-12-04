@@ -127,7 +127,7 @@
 - 未认证状态下浏览器实际加载最新候选，1280×720 工作台外壳截图核对通过基本布局观察；未认证管理页不会显示任务数据。由于登录需要在浏览器中提交 JEV 管理员口令，本轮没有擅自继续提交，因此任务列表与五步编辑器的最新候选浏览器复验仍待用户明确授权。此前 API 与单测不能替代此项。
 - 最新隔离目录仅停止服务，未删除，以保留可复查证据。
 ## 2026-11-06 第四轮：全任务目标必填差异复核
-- 最新候选 122518 在隔离端口8876启动为PID 30488；逐项请求8个既有任务的 `target-fields` 实时接口，均来自当前账套 `6a742ffe5bfb44` 的 `Kingdee.QueryBusinessInfo`，无读取错误，所有任务仍为停用状态。
+- 最新候选 122518 在隔离端口8876启动为PID 30488；逐项请求8个既有任务的 `target-fields` 实时接口，均来自当前账套 `[已脱敏的环境绑定]` 的 `Kingdee.QueryBusinessInfo`，无读取错误，所有任务仍为停用状态。
 - 最新有效必填缺项：物料缺 `Model.SubHeadEntity.FErpClsID`、`Model.SubHeadEntity.FCategoryID.FNumber`；采购入库缺 `Model.FPurchaseOrgId.FNumber`、`Model.FInStockFin.FSettleOrgId.FNumber`；采购订单缺 `Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber`。物料 `Model.FMaterialGroup` 不再作为必填缺项；目录明示它是旧标量路径，正确路径为 `Model.FMaterialGroup.FNumber`，现有任务已映射有效路径。
 - 最新任务差异机器证据：`artifacts/integration-editor-reopened-20261106/live-all-task-gaps-latest.json`。已同步修正先前报告中的过期物料分组缺项文案；不过原打包状态清单的静态字段核验记录仍需与本文件中的即时金蝶字段目录区分阅读。
 - 为避免后台多开候选服务，PID 30488 已正常停止；8766仍由原PID 16444监听。该候选目录和隔离运行数据保留。

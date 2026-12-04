@@ -1,3 +1,4 @@
+@import './shared/dialog-system.css';
 @import url("/src/tokens.css");
 
 * { box-sizing: border-box; }
@@ -1561,3 +1562,6 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 @media (max-width: 560px) { .login-page { padding: 20px 16px; } .login-brand > span:last-child { display: none; } .login-page .auth-card { padding: 24px; } }
 
 .with-action-icon{display:inline-flex;align-items:center;justify-content:center;gap:5px}.with-action-icon .ui-icon{flex-shrink:0}
+
+/* Account actions are not a business-module navigation entry. */
+.account-menu{position:relative}.account-menu summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}.account-menu-items{position:absolute;right:0;top:calc(100% + 6px);z-index:150;min-width:210px;padding:6px;border:1px solid #dce2ec;border-radius:8px;background:#fff;box-shadow:0 8px 24px #0f172a20}.account-menu-items button{display:block;width:100%;padding:9px 12px;background:none;border:0;text-align:left;cursor:pointer;border-radius:5px}.account-menu-items button:hover{background:#f1f5f9}

@@ -7,7 +7,7 @@ import {createReceiptNavigator} from './receipt-navigation.js';
 function archiveReceipt(value,onSaved){
  const {dialog,setBusy}=dialogShell('归档接口回执','<form class="collection-form"><p class="wide">仅添加整理标记，永久保留回执与防重键，不清除运行记录、不重新执行。</p><label class="wide">归档备注<textarea name="note" maxlength="200" required placeholder="填写核对结论，不要录入密码或业务明细"></textarea></label>'+(value.target_review_required?'<label class="wide"><input type="checkbox" name="target_reviewed" required>我已核对目标数据，理解中断状态不能证明未写入</label>':'')+'<label class="wide"><input type="checkbox" name="confirm" required>确认归档，不删除防重记录</label><output class="wide" role="status"></output><footer class="wide"><button type="button" class="button secondary" data-close>返回详情</button><button type="submit" class="button primary">确认归档</button></footer></form>');
  const form=dialog.querySelector('form'),output=form.querySelector('output');
- form.onsubmit=async event=>{event.preventDefault();if(!form.reportValidity())return;setBusy(true);try{await request('/v1/collection/public-receipts/'+value.run.id+'/archive',{method:'POST',body:JSON.stringify({fingerprint:value.fingerprint,confirm:form.elements.confirm.checked,note:form.elements.note.value,target_reviewed:!!form.elements.target_reviewed?.checked})});dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
+ form.onsubmit=async event=>{event.preventDefault();if(!form.reportValidity())return;setBusy(true);try{await request('/v1/collection/public-receipts/archive?run_id='+encodeURIComponent(value.run.id),{method:'POST',body:JSON.stringify({fingerprint:value.fingerprint,confirm:form.elements.confirm.checked,note:form.elements.note.value,target_reviewed:!!form.elements.target_reviewed?.checked})});dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
 }
 export async function openCollectionReceipts(){
  const {dialog}=dialogShell('采集接口回执','<section data-receipt-content></section><output role="status"></output>');
@@ -16,7 +16,7 @@ export async function openCollectionReceipts(){
  dialog.addEventListener('input',()=>{dialog.dataset.dirty='false';});dialog.addEventListener('change',()=>{dialog.dataset.dirty='false';});
  const navigation=createReceiptNavigator(async location=>{
   output.textContent='正在读取回执…';
-  if(location.mode==='detail')return request('/v1/collection/public-receipts/'+location.id);
+  if(location.mode==='detail')return request('/v1/collection/public-receipts/item?run_id='+encodeURIComponent(location.id));
   const query=new URLSearchParams();for(const key of ['after','run_id'])if(location[key])query.set(key,location[key]);
   return request('/v1/collection/public-receipts'+(query.size?'?'+query:''));
  },(value,location,back)=>{

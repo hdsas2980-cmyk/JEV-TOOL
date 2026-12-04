@@ -18,14 +18,14 @@ def module(gateway, monkeypatch):
     monkeypatch.setattr(Resources, "application_client", lambda *a, **k: Source())
     CollectionStore(service.root, {}).initialize()
     service.publish(3, task)
-    return gateway, service, task, "/g/modules/collection/tasks/" + task + "/runs"
+    return gateway, service, task, "/g/modules/collection/run"
 
 
 def test_gateway_published_trigger_and_durable_status(module):
     client, service, task, path = module
     catalog = client.get("/v1/gateway/actions").json()
     assert catalog["enabled"] and len([item for item in catalog["items"] if item["module"] == "collection"]) == 2
-    body = {"version": 1, "request_id": "gateway-request-0001"}
+    body = {"task_id": task, "version": 1, "request_id": "gateway-request-0001"}
     first = client.post(path, json=body)
     assert first.status_code == 200, first.text
     assert first.headers["X-JEV-Trace"]
@@ -33,7 +33,7 @@ def test_gateway_published_trigger_and_durable_status(module):
     assert replay.json()["replayed"]
     assert first.json()["run"]["id"] == replay.json()["run"]["id"]
     service._pool.shutdown(wait=True)
-    status = client.get("/g/modules/collection/runs/" + first.json()["run"]["id"])
+    status = client.get("/g/modules/collection/status?run_id=" + first.json()["run"]["id"])
     assert status.status_code == 200 and status.json()["run"]["status"] == "completed"
     assert len(service.runs()) == 1
 
@@ -79,12 +79,12 @@ def test_delegated_identity_requires_task_source_target_and_current_permissions(
     principals.save(0, "operator", body, admin, create=True)
     token, _ = client.app.state.auth.login("collection:operator", "SyntheticAa1!", "test")
     headers={"Authorization":"Bearer " + token}
-    request={"version":1,"request_id":"gateway-request-0001"}
+    request={"task_id":task,"version":1,"request_id":"gateway-request-0001"}
     response=client.post(path,json=request,headers=headers)
     assert response.status_code == 200, response.text
     service._pool.shutdown(wait=True)
     run_id=response.json()["run"]["id"]
-    assert client.get('/g/modules/collection/runs/'+run_id,headers=headers).status_code==200
+    assert client.get('/g/modules/collection/status?run_id='+run_id,headers=headers).status_code==200
     # Revoke target permission without changing the login. Idempotency cannot bypass it.
     body["grants"]=grants[:-1]
     body.pop("password");body.pop("password_confirmation")
@@ -114,7 +114,7 @@ def test_gateway_ip_policy_also_applies_to_module_actions(module):
 
 def test_gateway_rate_limit_applies_to_receipt_retries_without_duplicate_work(module):
     client, service, _, path = module
-    body={"version":1,"request_id":"gateway-request-0001"}
+    body={"task_id":module[2],"version":1,"request_id":"gateway-request-0001"}
     gateway=client.app.state.gateway_host.service()
     gateway.access.clock=lambda:1.0
     for _ in range(10):

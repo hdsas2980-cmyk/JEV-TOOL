@@ -25,15 +25,15 @@ for(const [module,definition] of Object.entries(modules))for(const [context,labe
 }
 test('legacy aliases, invalid route and prototype keys normalize safely',()=>{
   assert.deepEqual(parseRoute(''),{module:'home',context:'overview'});
-  assert.deepEqual(parseRoute('#print'),{module:'system',context:'overview'});
-  assert.deepEqual(parseRoute('#interfaces'),{module:'system',context:'overview'});
+  assert.deepEqual(parseRoute('#print'),{module:'system',context:'security'});
+  assert.deepEqual(parseRoute('#interfaces'),{module:'system',context:'security'});
   for(const hash of ['#missing/bad','#__proto__','#constructor'])assert.equal(parseRoute(hash).module,'home');
   assert.deepEqual(parseRoute('#execution'),{module:'execution',context:'tasks'});
 });
 test('task identity and publication version survive refresh without leaking unrelated params',()=>{
   const route={module:'execution',context:'records',task:'物料/1?x&y',version:16};
   assert.deepEqual(parseRoute(routeHash(route)),route);
-  assert.deepEqual(parseRoute('#system/settings?password=secret&task=ignored&version=-1'),{module:'system',context:'settings'});
+  assert.deepEqual(parseRoute('#system/settings?password=secret&task=ignored&version=-1'),{module:'system',context:'security'});
   assert.deepEqual(normalizeRoute({...route,context:'tasks'}),{module:'execution',context:'tasks'});
 });
 test('gateway editor supports durable route and direct-link return fallback',()=>{
@@ -55,9 +55,9 @@ test('same route does not refetch or append duplicate history',()=>{
   assert.equal(nav.navigate({module:'integration',context:'tasks'}),false);assert.equal(calls,0);assert.equal(win.history.length,1);
 });
 test('dirty cancel preserves address, content and both history directions',()=>{
-  const win=browser();let dirty=false;const nav=createNavigation({window:win,canLeave:()=>!dirty});nav.navigate({module:'system',context:'settings'});
-  dirty=true;assert.equal(nav.navigate({module:'execution'}),false);nav.back();assert.equal(win.location.hash,'#system/settings');assert.equal(nav.route.module,'system');
-  dirty=false;nav.back();assert.equal(nav.route.module,'home');win.history.forward();assert.equal(nav.route.context,'settings');
+  const win=browser();let dirty=false;const nav=createNavigation({window:win,canLeave:()=>!dirty});nav.navigate({module:'system',context:'security'});
+  dirty=true;assert.equal(nav.navigate({module:'execution'}),false);nav.back();assert.equal(win.location.hash,'#system/security');assert.equal(nav.route.module,'system');
+  dirty=false;nav.back();assert.equal(nav.route.module,'home');win.history.forward();assert.equal(nav.route.context,'security');
 });
 test('browser Back closes top modal before changing the underlying route',()=>{
   const win=browser();let modal=true;const nav=createNavigation({window:win,consumeOverlay:()=>{if(!modal)return false;modal=false;return true;}});

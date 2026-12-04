@@ -1,5 +1,5 @@
 const api=window.jevDesktop;
-const content=document.querySelector('#content'),names={status:'服务状态',settings:'系统设置',data:'数据管理'};
+const content=document.querySelector('#content'),names={status:'服务状态',settings:'系统设置',runtime:'运行参数',data:'数据管理'};
 const state={page:'status',epoch:0,snapshots:{},dirty:false,busy:false,queued:null,secretTimers:[],importPreview:null,legacyPreview:null,legacyRestore:null,legacyAlignment:null};
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eye='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -14,7 +14,7 @@ function ask(title,text,label='确认'){
 }
 function hideSecrets(){for(const input of content.querySelectorAll('input[data-secret]'))input.type='password';for(const timer of state.secretTimers)clearTimeout(timer);state.secretTimers=[];}
 window.addEventListener('blur',hideSecrets);
-function read(page){if(page==='status')return Promise.all([api.status(),api.hostInfo()]).then(([service,host])=>({service,host}));if(page==='settings')return api.settings().then(settings=>({settings}));return Promise.all([api.settings(),api.dataStatus()]).then(([settings,data])=>({settings,data}));}
+function read(page){if(page==='runtime')return api.moduleSettings().then(settings=>({settings}));if(page==='status')return Promise.all([api.status(),api.hostInfo()]).then(([service,host])=>({service,host}));if(page==='settings')return api.settings().then(settings=>({settings}));return Promise.all([api.settings(),api.dataStatus()]).then(([settings,data])=>({settings,data}));}
 async function navigate(page,{refresh=false}={}){
  if(!Object.hasOwn(names,page))return;
  if(state.busy){state.queued=page;return;}
@@ -47,6 +47,8 @@ function render({service,host,settings,data}){
   `<div class="tiles"><div class="tile"><small>访问地址</small><strong>${esc(service.url||'—')}</strong></div><div class="tile"><small>进程 PID</small><strong>${esc(service.pid||'—')}</strong></div><div class="tile"><small>运行模式</small><strong>${service.profile?.test_only?'开发模式':'生产模式'}</strong></div></div>`+
   card('本机安装',`<dl class="detail-grid"><dt>版本</dt><dd>${esc(service.profile?.release_id||'本机安装')}</dd><dt>数据目录</dt><dd>${esc(host.root)}</dd></dl><div class="actions">${button('打开工作台','open-workspace','primary',service.status!=='running'?'disabled':'')}${button('查看日志目录','open-logs')}</div>`)+
   card('启动与退出',`<div class="check-row"><input id="startup" type="checkbox" ${host.startupEnabled?'checked':''} ${!host.startupAllowed?'disabled':''}><label for="startup">登录 Windows 后自动启动 JEV 和服务</label></div><p class="caption">关闭窗口收起到托盘；选择“退出 JEV”会先停止服务。${!host.startupAllowed?' 当前为开发验证，不修改系统自启项。':''}</p>`);
+ }else if(state.page==='runtime'){
+  content.innerHTML=card('运行参数',`<p class="caption">保存在核心数据库 · 保存后重启服务生效。任务、来源和目标在工作台管理。</p>`)+settings.groups.map(group=>{const items=settings.items.filter(item=>item.group===group.key);return items.length?card(esc(group.label),`<div class="form-grid">${items.map(settingField).join('')}</div>`):'';}).join('')+`<div class="form-footer"><span class="caption" data-dirty>配置版本 ${esc(settings.revision.slice(0,12))}</span>${button('保存运行参数','save-module-settings','primary')}</div>`;
  }else if(state.page==='settings'){
   const items=settings.items.filter(item=>item.group!=='data');
   content.innerHTML=card('服务与部署',`<div class="check-row"><input id="lan-access" type="checkbox" ${items.find(i=>i.key==='JEV_HOST')?.value==='0.0.0.0'?'checked':''}><label for="lan-access">允许局域网访问</label><span class="caption">保存并重启生效；不自动修改防火墙</span></div><div class="form-grid">${items.map(settingField).join('')}</div><div class="form-footer"><span class="caption" data-dirty>配置由 Python 统一校验与保存</span>${button('保存设置','save-settings','primary')}</div>`)+
@@ -85,8 +87,9 @@ content.addEventListener('change',async event=>{if(state.page!=='status'&&config
 content.addEventListener('click',async event=>{
  const element=event.target.closest('[data-action]');if(!element||element.disabled)return;const action=element.dataset.action;
  if(action==='reload')return navigate(state.page,{refresh:true});
- if(action==='eye'){const input=document.getElementById(element.dataset.input);if(input.type==='text'){input.type='password';return;}try{if(input.dataset.key&&!input.value){const result=await api.revealSecret({key:input.dataset.key,expected_revision:state.snapshots[state.page].settings.revision});input.value=result.value??'';}input.type='text';state.secretTimers.push(setTimeout(()=>input.type='password',30000));}catch(error){toast(error.message,true);}return;}
+ if(action==='eye'){const input=document.getElementById(element.dataset.input);if(input.type==='text'){input.type='password';return;}try{if(state.page!=='runtime'&&input.dataset.key&&!input.value){const result=await api.revealSecret({key:input.dataset.key,expected_revision:state.snapshots[state.page].settings.revision});input.value=result.value??'';}input.type='text';state.secretTimers.push(setTimeout(()=>input.type='password',30000));}catch(error){toast(error.message,true);}return;}
  if(action==='open-workspace'||action==='open-logs')return operation(()=>action==='open-workspace'?api.openWorkspace():api.openLogs(),'已打开',false);
+ if(action==='save-module-settings')return operation(()=>api.saveModuleSettings(values()),'运行参数已保存，重启服务后生效');
  if(action==='save-settings'){if(accountDirty()){toast('账户信息尚未提交，请先完成密码重置或清除该区修改；服务参数未保存。',true);return;}return operation(()=>api.saveSettings(values()),'设置已保存，重启服务后生效');}
  if(action==='test-database')return operation(()=>api.testDatabase(values()),'连接测试通过',false);
  if(action==='reset-password'){

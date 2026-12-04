@@ -3,7 +3,7 @@ import {isAbsolute} from 'node:path';
 import {helperEnvironment} from './read-session.mjs';
 
 // Imported only by the Electron main process. No executable/root/action from IPC.
-const payloadActions=new Set(['save-settings','accept-settings','reveal-secret','data-verify','data-test','data-import-preview','data-import','data-legacy-retire','data-legacy-restore','data-legacy-restore-preview','data-legacy-resume','data-legacy-align-preview','data-legacy-align','data-legacy-unalign-preview','data-legacy-unalign','auth-reset']);
+const payloadActions=new Set(['save-module-settings','save-settings','accept-settings','reveal-secret','data-verify','data-test','data-import-preview','data-import','data-legacy-retire','data-legacy-restore','data-legacy-restore-preview','data-legacy-resume','data-legacy-align-preview','data-legacy-align','data-legacy-unalign-preview','data-legacy-unalign','auth-reset']);
 const plainActions=new Set(['start','stop','data-backup','data-migrate','data-preflight','data-legacy-preview','data-external-migrate','data-external-rollback']);
 const outputLimit=2*1024*1024;
 export class DesktopCommands {

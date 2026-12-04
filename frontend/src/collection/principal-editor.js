@@ -26,7 +26,7 @@ export async function openPrincipalEditor(data,item,onSaved) {
    if(!await confirmAction({title:item?'更新账户授权':'创建采集账户',message:(definition.enabled?'账户将启用。':'账户保持停用。')+' 请核对对象范围；保存后旧令牌立即失效。',confirmText:'确认保存',cancelText:'继续检查',tone:'warning'}))return;
    setBusy(true);output.textContent='正在保存…';output.dataset.tone='neutral';
    const body={expected_revision:data.principals.revision,definition,...(!item?{id:form.elements.id.value}:{})};
-   await request('/v1/collection/principals'+(item?'/'+encodeURIComponent(item.id):''),{method:item?'PUT':'POST',body:JSON.stringify(body)});
+   await request('/v1/collection/principals'+(item?'/item?identifier='+encodeURIComponent(item.id):''),{method:item?'PUT':'POST',body:JSON.stringify(body)});
    dialog.dataset.dirty='false';dialog.close();onSaved();
   }catch(error){output.dataset.tone='error';output.textContent=error.message+' 修改已保留，密码已清空；修订冲突时请关闭并刷新后重新编辑。';}
   finally{if(definition){delete definition.password;delete definition.password_confirmation;}clearSecrets();pending=false;if(dialog.isConnected)setBusy(false);}
@@ -35,5 +35,5 @@ export async function openPrincipalEditor(data,item,onSaved) {
 export async function archivePrincipal(data,id,onSaved) {
  const item=data?.principals?.items?.find(v=>v.id===id);if(!item||item.archived)return;
  if(!await confirmAction({title:'归档采集账户',message:item.username+'：撤销登录与授权，账户标识不可复用。已有数据和任务不会删除，计划下次检查时拒绝该身份。',confirmText:'归档账户',cancelText:'返回',tone:'warning'}))return;
- await request('/v1/collection/principals/'+encodeURIComponent(id)+'/archive',{method:'POST',body:JSON.stringify({expected_revision:data.principals.revision,confirm:true})});onSaved();
+ await request('/v1/collection/principals/archive?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:data.principals.revision,confirm:true})});onSaved();
 }

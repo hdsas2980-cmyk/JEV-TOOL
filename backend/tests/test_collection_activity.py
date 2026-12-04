@@ -84,8 +84,8 @@ def test_legacy_queued_jobs_block_maintenance_until_completion():
 
 def test_web_initialize_busy_revision_and_idempotent_guards(admin):
     body = {"expected_revision": 0, "definition": {"name": "本地库", "engine": "sqlite"}}
-    assert admin.put("/v1/collection/targets/local", json=body).status_code == 200
-    url = "/v1/collection/targets/local/initialize"
+    assert admin.put("/v1/collection/targets/item?identifier=local", json=body).status_code == 200
+    url = "/v1/collection/targets/initialize?identifier=local"
     confirmed = {"expected_revision": 1, "confirm": True}
     with activity.work():
         assert admin.post(url, json=confirmed).status_code == 409
@@ -96,7 +96,7 @@ def test_web_initialize_busy_revision_and_idempotent_guards(admin):
     assert first.json()["legacy_target_changed"] is False
     assert admin.post(url, json=confirmed).status_code == 200
     with activity.maintenance():
-        assert admin.put("/v1/collection/targets/other", json=body | {"expected_revision": 1}).status_code == 409
+        assert admin.put("/v1/collection/targets/item?identifier=other", json=body | {"expected_revision": 1}).status_code == 409
 
 
 def test_legacy_and_new_collectors_cannot_overlap_but_metadata_can_be_saved():

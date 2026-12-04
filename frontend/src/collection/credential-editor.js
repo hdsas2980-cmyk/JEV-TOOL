@@ -7,13 +7,13 @@ export async function openCredentialManagement(kind,id,onSaved,historyOnly=false
  const {dialog,setBusy}=dialogShell(historyOnly?'凭据轮换记录':'轮换采集凭据','<form class="collection-form"><div class="wide" data-overview></div><div class="wide" data-edit></div><output class="wide" role="status">正在读取当前修订…</output><div class="wide" data-history></div><footer class="wide"><button class="button secondary" type="button" data-newer hidden>较新记录</button><button class="button secondary" type="button" data-older hidden>较早记录</button><button class="button primary" type="submit" hidden>确认轮换</button></footer></form>');
  dialog.classList.add('collection-credential-dialog');
  const form=dialog.querySelector('form'),output=form.querySelector('output'),submit=form.querySelector('[type=submit]'),edit=form.querySelector('[data-edit]');
- const endpoint='/v1/collection/resources/'+encodeURIComponent(kind)+'/'+encodeURIComponent(id)+'/credentials';
+ const endpoint='/v1/collection/resources/credentials?kind='+encodeURIComponent(kind)+'&identifier='+encodeURIComponent(id);
  const controller=new AbortController();let current=null,pending=false,sequence=0;
  dialog.addEventListener('close',()=>{controller.abort();form.querySelectorAll('input[type=password],input[data-secret]').forEach(n=>{n.value='';});},{once:true});
  const load=async(offset=0)=>{
   const epoch=++sequence;form.querySelectorAll('[data-newer],[data-older]').forEach(n=>{n.disabled=true;});
   output.dataset.tone='neutral';output.textContent='正在读取当前修订…';
-  try {const value=await request(endpoint+'?history_offset='+offset,{signal:controller.signal});if(!dialog.isConnected||epoch!==sequence)return;current=value;
+  try {const value=await request(endpoint+'&history_offset='+offset,{signal:controller.signal});if(!dialog.isConnected||epoch!==sequence)return;current=value;
    form.querySelector('[data-overview]').innerHTML=credentialOverview(value);form.querySelector('[data-history]').innerHTML=credentialHistory(value);
    submit.hidden=historyOnly||!value.can_rotate;
    if(!historyOnly&&value.can_rotate){
@@ -34,7 +34,7 @@ export async function openCredentialManagement(kind,id,onSaved,historyOnly=false
   if(!await confirmAction({title:'替换已保存凭据',message:current.name+'：引用此配置的后续执行将使用新凭据。不会验证连通性，不会自动恢复计划。',confirmText:'替换凭据',cancelText:'继续检查',tone:'warning'}))return;
   pending=true;const body={expected_revision:current.revision,resource_revision:current.resource_revision,secret:form.elements.secret.value,secret_confirmation:form.elements.secret_confirmation.value,reason:form.elements.reason.value,confirm:true,acknowledged_run_ids:current.interrupted_runs.map(r=>r.id)};
   setBusy(true);output.dataset.tone='neutral';output.textContent='正在保存凭据修订…';
-  try {await request(endpoint+'/rotate',{method:'POST',body:JSON.stringify(body)});historyOnly=true;dialog.querySelector('h2').textContent='凭据轮换记录';dialog.dataset.dirty='false';await load();output.dataset.tone='success';output.textContent='凭据已替换，未验证网络、未恢复计划。请返回列表单独进行连接或授权测试。';onSaved();}
+  try {await request(endpoint.replace('/credentials?', '/credentials/rotate?'),{method:'POST',body:JSON.stringify(body)});historyOnly=true;dialog.querySelector('h2').textContent='凭据轮换记录';dialog.dataset.dirty='false';await load();output.dataset.tone='success';output.textContent='凭据已替换，未验证网络、未恢复计划。请返回列表单独进行连接或授权测试。';onSaved();}
   catch(error){output.dataset.tone='error';output.textContent=error.message+' 新凭据输入已清空；配置冲突时请关闭后重新打开。';}
   finally{body.secret='';body.secret_confirmation='';form.querySelectorAll('[data-secret]').forEach(n=>{n.value='';});pending=false;setBusy(false);}
  };

@@ -17,7 +17,7 @@ from threading import Thread
 from .desktop_session import _unique_object, _write
 
 LAUNCHER_MUTEX = "Global\\JEV.Launcher.SingleHost.v1"
-ACTIONS = frozenset({"status", "settings", "data-status", "start", "stop", "save-settings",
+ACTIONS = frozenset({"status", "settings", "module-settings", "data-status", "start", "stop", "save-settings", "save-module-settings",
     "accept-settings", "reveal-secret", "auth-reset", "data-test", "data-backup", "data-verify",
     "data-preflight", "data-legacy-preview", "data-migrate", "data-external-migrate", "data-external-rollback",
     "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"})
@@ -267,7 +267,7 @@ def serve(root, source, destination, *, controller=None, lease_factory=acquire_d
                     raise ValueError()
                 last_identifier = identifier
                 action = request["action"]
-                payload_actions = {"save-settings", "accept-settings", "reveal-secret", "auth-reset", "data-test", "data-verify", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}
+                payload_actions = {"save-settings", "save-module-settings", "accept-settings", "reveal-secret", "auth-reset", "data-test", "data-verify", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}
                 if isinstance(action, str) and action in payload_actions:
                     if not isinstance(request.get("payload"), dict):
                         raise ValueError()
@@ -285,10 +285,10 @@ def serve(root, source, destination, *, controller=None, lease_factory=acquire_d
                 response = {"id":identifier,"ok":True,"result":result}
                 if len(json.dumps(response, ensure_ascii=False, allow_nan=False).encode()) > 2*1024*1024:
                     raise ValueError()
-            except Exception:
+            except Exception:  # noqa: BLE001 - IPC must redact driver and credential details
                 response = {"id":identifier,"ok":False,"error":"操作未完成，请核对配置、权限和服务状态。"}
             _write(destination, response)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed without leaking host internals
         _write(destination, {"id":0,"ok":False,"error":"无法取得主机控制权或初始化失败，请先停止并退出旧JEV，核对安装目录。"})
         return 2
     finally:

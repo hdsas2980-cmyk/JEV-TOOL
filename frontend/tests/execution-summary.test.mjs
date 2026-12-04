@@ -8,7 +8,9 @@ test('集成服务和集成执行同时可见且保留原配置入口', async ()
   const definitions = await readFile(new URL('../src/navigation.js', import.meta.url), 'utf8');
   assert.match(definitions, /title: '集成服务'/);
   assert.match(definitions, /title: '集成执行'/);
-  assert.doesNotMatch(definitions, /hidden: true/);
+  const {modules}=await import('../src/navigation.js');
+  assert.ok(!modules.integration.hidden&&!modules.execution.hidden);
+  assert.ok(modules.system.hidden);
   for (const label of ['API接口', '来源链接', '目标链接', '任务列表', '联调留痕']) assert.ok(definitions.includes(label));
   assert.ok(main.includes('executionSourceSummary(task)'));
   assert.ok(main.includes('executionTargetSummary(task)'));

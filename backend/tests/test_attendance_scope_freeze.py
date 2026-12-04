@@ -18,9 +18,10 @@ def test_retired_external_routes_not_available_even_to_admin(admin,path):
 
 @pytest.mark.parametrize('key',RETIRED)
 def test_retired_parameters_not_shown_or_accepted(admin,key):
-    view=admin.get('/v1/workspace/settings').json()
+    from jev_workspace.module_settings import module_view
+    view=module_view(admin.app.state.kingdee_service.store)
     assert all(item['key']!=key for item in view['items'])
-    assert admin.put('/v1/workspace/settings',json={'expected_revision':view['revision'],'values':{key:'unused'}}).status_code==422
+    assert admin.put('/v1/workspace/settings',json={'expected_revision':view['revision'],'values':{key:'unused'}}).status_code==410
 
 
 def test_old_values_cannot_reactivate_delivery(tmp_path,monkeypatch):

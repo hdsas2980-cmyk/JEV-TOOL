@@ -58,7 +58,7 @@ def test_all_aliases_share_ip_policy_and_fail_closed_without_body_execution(busi
     response = client.request(item["method"], legacy(item))
     assert response.status_code == 503 and response.json()["code"] == "gateway_disabled"
     assert client.get("/v1/workspace/ocr/status").status_code == 200
-    assert client.get("/v1/workspace/settings").status_code == 200
+    assert client.get("/v1/workspace/settings").status_code == 410
     assert not calls
 
 
@@ -125,7 +125,7 @@ def test_optional_gateway_load_failure_cannot_restore_unprotected_legacy_routes(
             assert response.status_code == 503 and response.json()["code"] == "gateway_unavailable"
         assert client.get("/v1/workspace/status").status_code == 200
         assert client.get("/v1/workspace/ocr/templates").status_code == 200
-        assert client.get("/v1/workspace/settings").status_code == 200
+        assert client.get("/v1/workspace/settings").status_code == 410
 
 
 def test_database_gateway_setting_wins_after_restart_without_env_reenable(tmp_path):
@@ -134,9 +134,11 @@ def test_database_gateway_setting_wins_after_restart_without_env_reenable(tmp_pa
     with TestClient(app) as client:
         login = client.post("/v1/auth/login", json={"username": "admin", "password": PASSWORD})
         client.headers["Authorization"] = "Bearer " + login.json()["access_token"]
-        view = client.get("/v1/workspace/settings").json()
-        result = client.put("/v1/workspace/settings", json={"expected_revision": view["revision"], "values": {"JEV_GATEWAY_ENABLED": "false"}})
-        assert result.status_code == 200 and result.json()["restart_required"]
+        from jev_workspace.module_settings import module_view, save_modules
+        from jev_workspace.settings_api import SettingsUpdate
+        view = module_view(app.state.kingdee_service.store)
+        result = save_modules(app.state.kingdee_service.store, SettingsUpdate(expected_revision=view["revision"], values={"JEV_GATEWAY_ENABLED":"false"}), config_file=settings.config_file)
+        assert result["restart_required"]
         assert client.get("/v1/ocr/status").status_code == 200
     # An enabled startup seed cannot silently override the saved database choice.
     with TestClient(create_app(settings)) as client:

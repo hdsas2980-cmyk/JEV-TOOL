@@ -1,4 +1,4 @@
-"""Web-owned module configuration in the existing unified repository.
+"""Desktop-maintained runtime module configuration in the existing unified repository.
 
 Env values are a one-time migration input, never a second editable owner.
 The record uses the repository's transactional compare-and-put on all engines.
@@ -9,12 +9,19 @@ import hashlib
 import json
 import os
 from dataclasses import replace
+from pathlib import Path
 
 from fastapi import HTTPException
 
 from .collection.activity import collection_work
 from .core.kingdee.source_reader import protect_secret
-from .settings_api import EDITABLE_MODULE_SPECS, MODULE_GROUPS, MODULE_SPECS, read_config, validate_values
+from .settings_api import (
+    EDITABLE_MODULE_SPECS,
+    MODULE_GROUPS,
+    MODULE_SPECS,
+    read_config,
+    validate_values,
+)
 
 RECORD = "workspace-module-settings-v1"
 LEGACY_ALIASES = {"JEV_DINGTALK_APP_KEY": ("DINGTALK_CLIENT_ID", "DINGTALK_APP_KEY"),
@@ -147,3 +154,29 @@ def activate_modules(store, settings):
     return replace(settings, warmup_ocr=values["JEV_OCR_WARMUP"] == "true",
                    gateway_enabled=values["JEV_GATEWAY_ENABLED"] == "true",
                    gateway_allow_writes=values["JEV_GATEWAY_ALLOW_WRITES"] == "true"), values
+
+
+def desktop_modules(root, payload=None):
+    """Local-only UI adapter; same DB record, schema and CAS as the Runtime."""
+    from .core.kingdee.storage import KingdeeStore
+    from .settings_api import SettingsUpdate, configuration_lock
+    root = Path(root).resolve()
+    with configuration_lock(root / "jev.env"):
+        _, saved = read_config(root / "jev.env")
+        engine = saved.get("JEV_STORAGE_ENGINE", "sqlite").strip().lower()
+        if engine not in {"sqlite", "mssql", "mysql"}:
+            raise ValueError("核心数据库类型无效。")
+        if engine == "sqlite":
+            database = root / "sqlite.db"
+            if not database.is_file():
+                raise ValueError("核心数据库不存在；请先完成初始化或恢复数据库。")
+            store = KingdeeStore(database, initialize=False)
+        else:
+            store = KingdeeStore(":external:", engine=engine,
+                external_config={**saved, "JEV_STORAGE_TARGET": engine}, initialize=False)
+        try:
+            result = {} if payload is None else save_modules(store,
+                SettingsUpdate.model_validate(payload), config_file=root / "jev.env")
+            return {**module_view(store), **result}
+        finally:
+            store.close()

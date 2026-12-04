@@ -1,5 +1,7 @@
 import {moduleActionsPanel,moduleActionDocs,moduleActionReference} from './module-actions.js';
-import { bindDialogEscape } from '../dialog-exit.js';
+import {makeDialogWindow} from '../ui.js';
+import {confirmAction} from '../component-library.js';
+import dialogStyles from '../shared/dialog-system.css?inline';
 import {arrayTypes, isArrayType, arrayHint, arrayExample, arrayContract} from './arrays.js';
 import {queryResultHtml, responseContract, resultSelection} from './g6.js';
 import {httpRequest, requestEncoding, rankingTables} from './g5.js';
@@ -19,7 +21,7 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   container.replaceChildren(host);
   container.scrollTop=0;
   const root = host.attachShadow({mode:'open'});
-  root.innerHTML = `<style>${styles}</style><main class="workspace"><div class="loading"><span class="spinner"></span><p>正在加载网关工作区…</p></div></main>`;
+  root.innerHTML = `<style>${styles}\n${dialogStyles}</style><main class="workspace"><div class="loading"><span class="spinner"></span><p>正在加载网关工作区…</p></div></main>`;
   const main = root.querySelector('main');
   const abort = new AbortController();
   const state = {context, data:null, search:'', group:'', status:'', page:1, selected:new Set(), logFilters:{scope:"http"}, logPage:1, draft:null, dirty:false, busy:false, expanded:false, result:null, resultSet:0, resultView:'table', tables:[], columns:Object.create(null), disposed:false, logs:[]};
@@ -298,13 +300,15 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   function modal(title,body,{wide=false,saveLabel='保存',onSave=null}={}) {
     const parent=[...root.querySelectorAll('dialog[open]')].at(-1), opener=root.activeElement;
     if(parent)parent.inert=true;
-    const dialog=document.createElement('dialog');dialog.className=`dialog ${wide?'wide':''}`;dialog.setAttribute('aria-label',title);bindDialogEscape(dialog);
+    const dialog=document.createElement('dialog');dialog.className=`dialog ${wide?'wide':''}`;dialog.setAttribute('aria-label',title);makeDialogWindow(dialog,{handle:'.dialog-head',size:wide?'large':'medium'});
     dialog.innerHTML=`<form><header class="dialog-head"><h2>${title}</h2><button type="button" class="btn quiet small" data-close aria-label="关闭">${icon('close')}</button></header><div class="dialog-body">${body}<p class="inline-error" data-modal-error role="alert" style="margin-top:12px"></p></div><footer class="dialog-footer"><button type="button" class="btn" data-close>${onSave?'取消':'关闭'}</button>${onSave?`<button type="submit" class="btn primary">${saveLabel}</button>`:''}</footer></form>`;
     let saving=false,dirty=false;
     const close=()=>{dialog.close();};
-    const cancel=()=>{
+    let confirming=false;
+    const cancel=async()=>{
+      if(confirming)return;
       if(saving){dialog.querySelector('[data-modal-error]').textContent='正在提交，请等待结果后再关闭。';return;}
-      if(dirty&&!window.confirm('有未保存的修改，确定关闭并丢弃吗？'))return;
+      if(dirty){confirming=true;try{if(!await confirmAction({title:'放弃未保存修改',message:'当前编辑内容尚未保存。关闭后将丢弃这些修改。',confirmText:'放弃修改',cancelText:'继续编辑'}))return;}finally{confirming=false;}}
       close();
     };
     dialog.addEventListener('close',()=>{dialog.remove();if(parent?.isConnected)parent.inert=false;if(opener?.isConnected)opener.focus({preventScroll:true});},{once:true});

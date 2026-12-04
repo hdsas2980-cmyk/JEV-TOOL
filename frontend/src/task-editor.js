@@ -134,7 +134,7 @@ async function refreshTargetMetadata(persist=false){
 }
 function ensure(){
   if(dialog)return;
-  dialog=document.createElement('dialog');dialog.id='task-editor-dialog';dialog.className='task-editor-dialog';makeDialogWindow(dialog);dialog.setAttribute('aria-labelledby','editor-title');
+  dialog=document.createElement('dialog');dialog.id='task-editor-dialog';dialog.className='task-editor-dialog';makeDialogWindow(dialog,{kind:'wizard',size:'large'});dialog.setAttribute('aria-labelledby','editor-title');
   document.body.append(dialog);
   dialog.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
   dialog.addEventListener('click',event=>handleClick(event).catch(error=>feedback(error.message,true)));

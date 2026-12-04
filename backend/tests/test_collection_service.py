@@ -169,18 +169,18 @@ def test_web_publish_and_manual_run_with_source_double(admin, monkeypatch):
     import jev_workspace.collection.catalog as catalog_module
     monkeypatch.setitem(catalog_module.CATALOG[0], "can_publish", True)
     monkeypatch.setattr(Resources, "application_client", lambda *a, **k: Source())
-    assert admin.put("/v1/collection/applications/app", json={"expected_revision": 0,
+    assert admin.put("/v1/collection/applications/item?identifier=app", json={"expected_revision": 0,
         "definition": {"name": "fixture", "app_key": Source.app_key, "app_secret": "TEST_SECRET"}}).status_code == 200
-    assert admin.put("/v1/collection/targets/local", json={"expected_revision": 1,
+    assert admin.put("/v1/collection/targets/item?identifier=local", json={"expected_revision": 1,
         "definition": {"name": "local", "engine": "sqlite"}}).status_code == 200
     created = admin.post("/v1/collection/tasks", json={"expected_revision": 2, "definition": definition()})
     assert created.status_code == 201, created.text
     identifier = created.json()["item"]["id"]
-    assert admin.post("/v1/collection/targets/local/initialize", json={"expected_revision": 3, "confirm": True}).status_code == 200
-    published = admin.post(f"/v1/collection/tasks/{identifier}/publish", json={"expected_revision": 3})
+    assert admin.post("/v1/collection/targets/initialize?identifier=local", json={"expected_revision": 3, "confirm": True}).status_code == 200
+    published = admin.post(f"/v1/collection/tasks/publish?identifier={identifier}", json={"expected_revision": 3})
     assert published.status_code == 200, published.text
     assert admin.get("/v1/collection/runs").json()["items"] == []
-    started = admin.post(f"/v1/collection/tasks/{identifier}/run", json={"version": 1})
+    started = admin.post(f"/v1/collection/tasks/run?identifier={identifier}", json={"version": 1})
     assert started.status_code == 202, started.text
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:

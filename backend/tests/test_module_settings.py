@@ -52,9 +52,10 @@ def test_cross_connection_cas_and_secret_blank_preservation(tmp_path):
 @pytest.mark.parametrize('key',['JEV_HOST','JEV_PORT','JEV_ADMIN_PASSWORD','JEV_API_KEY','JEV_DEPLOYMENT_PROFILE','JEV_DEV_AUTO_LOGIN','JEV_STORAGE_TARGET','JEV_BACKUP_ENABLED'])
 def test_web_rejects_host_configuration(admin,app,key):
     before=app.state.settings.config_file.read_bytes()
-    payload=admin.get('/v1/workspace/settings').json()
+    assert admin.get('/v1/workspace/settings').status_code == 410
+    payload={'revision':'0'*64}
     response=admin.put('/v1/workspace/settings',json={'expected_revision':payload['revision'],'values':{key:'changed'}})
-    assert response.status_code==422
+    assert response.status_code==410
     assert app.state.settings.config_file.read_bytes()==before
 
 

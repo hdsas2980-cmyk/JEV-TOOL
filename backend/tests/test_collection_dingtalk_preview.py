@@ -122,7 +122,7 @@ def test_revision_change_discards_result(resources, source, monkeypatch):
 
 
 def test_api_authenticated_csrf_and_no_configuration_write(admin, source):
-    assert admin.put("/v1/collection/applications/office", json={"expected_revision": 0, "definition": {"name": "Test", "app_key": "key", "app_secret": "secret"}}).status_code == 200
+    assert admin.put("/v1/collection/applications/item?identifier=office", json={"expected_revision": 0, "definition": {"name": "Test", "app_key": "key", "app_secret": "secret"}}).status_code == 200
     before = admin.get("/v1/collection/resources").json()
     result = admin.post("/v1/collection/preview/dingtalk", json=BODY)
     assert result.status_code == 200, result.text

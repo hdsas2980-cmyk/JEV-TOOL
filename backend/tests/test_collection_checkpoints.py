@@ -139,8 +139,8 @@ def test_checkpoint_api_auth_csrf_cas_conversion(admin):
     listed=admin.get('/v1/collection/tasks').json()
     assert listed['items']==[] and listed['checkpoints']==[cp]
     assert admin.get('/v1/collection/runs').json()['items']==[]
-    assert admin.post('/v1/collection/tasks/'+cp['id']+'/publish',json={'expected_revision':1}).status_code==422
-    assert admin.put('/v1/collection/checkpoints/'+cp['id'],json=body).status_code==409
+    assert admin.post('/v1/collection/tasks/publish?identifier=' + cp['id'],json={'expected_revision':1}).status_code==422
+    assert admin.put('/v1/collection/checkpoints/item?identifier='+cp['id'],json=body).status_code==409
     result=admin.post('/v1/collection/tasks',json={'expected_revision':1,'definition':definition(),'checkpoint_id':cp['id']})
     assert result.status_code==201,result.text
     assert admin.get('/v1/collection/tasks').json()['checkpoints']==[]
@@ -156,7 +156,7 @@ def test_checkpoint_anonymous_denied(client):
 def test_source_contract_validation_no_network_or_storage(admin):
     source=definition()['source']
     assert admin.post('/v1/collection/source-contract',json={'expected_revision':0,'source':source,'confirm':True}).status_code==422
-    assert admin.put('/v1/collection/applications/app',json={'expected_revision':0,'definition':{'name':'app','app_key':'key','app_secret':'synthetic'}}).status_code==200
+    assert admin.put('/v1/collection/applications/item?identifier=app',json={'expected_revision':0,'definition':{'name':'app','app_key':'key','app_secret':'synthetic'}}).status_code==200
     before=admin.get('/v1/collection/tasks').json()
     result=admin.post('/v1/collection/source-contract',json={'expected_revision':1,'source':source,'confirm':True})
     assert result.status_code==200,result.text

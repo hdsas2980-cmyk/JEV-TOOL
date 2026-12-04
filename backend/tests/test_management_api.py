@@ -309,25 +309,35 @@ def test_single_instance_across_processes(tmp_path):
 
 
 def test_settings_no_legacy_edit_owner_and_restart_semantics(admin, app):
-    payload = admin.get("/v1/workspace/settings").json()
+    from jev_workspace.module_settings import module_view, save_modules
+    from jev_workspace.settings_api import SettingsUpdate
+    from fastapi import HTTPException
+    store = app.state.kingdee_service.store
+    payload = module_view(store)
     assert not any(i["key"].startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_")) for i in payload["items"])
     before = app.state.settings.config_file.read_bytes()
-    first = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"],
-        "values": {"JEV_OCR_THREADS": "3"}})
-    assert first.status_code == 200 and first.json()["restart_required"]
-    stale = admin.put("/v1/workspace/settings", json={"expected_revision": payload["revision"],
-        "values": {"JEV_OCR_THREADS": "4"}})
-    assert stale.status_code == 409
+    request = SettingsUpdate(expected_revision=payload["revision"], values={"JEV_OCR_THREADS":"3"})
+    first = save_modules(store, request, config_file=app.state.settings.config_file)
+    assert first["restart_required"]
+    with pytest.raises(HTTPException) as error:
+        save_modules(store, request, config_file=app.state.settings.config_file)
+    assert error.value.status_code == 409
     assert app.state.settings.config_file.read_bytes() == before
+    assert admin.get("/v1/workspace/settings").status_code == 410
 
 
 def test_settings_rejects_unknown_out_of_range_and_injection(admin):
-    revision = admin.get("/v1/workspace/settings").json()["revision"]
+    from jev_workspace.module_settings import module_view, save_modules
+    from jev_workspace.settings_api import SettingsUpdate
+    from fastapi import HTTPException
+    store = admin.app.state.kingdee_service.store
+    revision = module_view(store)["revision"]
     for values in ({"JEV_TOKEN_TTL_SECONDS": "1"}, {"JEV_ADMIN_PASSWORD_HASH": "not allowed"},
                    {"JEV_DINGTALK_APP_SECRET": "bad\nJEV_HOST=evil"}, {"JEV_COOKIE_SECURE": "yes"}):
-        response = admin.put("/v1/workspace/settings", json={"expected_revision": revision, "values": values})
-        assert response.status_code == 422
-        assert admin.get("/v1/workspace/settings").json()["revision"] == revision
+        with pytest.raises(HTTPException) as error:
+            save_modules(store, SettingsUpdate(expected_revision=revision,values=values), config_file=admin.app.state.settings.config_file)
+        assert error.value.status_code == 422
+        assert module_view(store)["revision"] == revision
 
 
 def test_missing_credentials_and_pending_confirmation_do_not_create_a_gate(admin, config):

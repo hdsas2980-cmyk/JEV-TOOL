@@ -20,6 +20,12 @@ export async function run(window,reportPath,control){
   await until(`!!document.querySelector('#field-JEV_HOST')`);
   check('labels above fields',await js(`document.querySelector('label[for="field-JEV_HOST"]').nextElementSibling.id==='field-JEV_HOST'`));
   await snapshot('electron-system-settings');
+  await click('[data-page="runtime"]');await until(`!!document.querySelector('#field-JEV_OCR_WARMUP')`);
+  check('runtime settings owned by desktop',await js(`!document.querySelector('#field-JEV_HOST')&&!!document.querySelector('[data-action="save-module-settings"]')`));
+  await js(`document.querySelector('#field-JEV_OCR_WARMUP').click()`);
+  await click('[data-action="save-module-settings"]');await until(`document.querySelector('#field-JEV_OCR_WARMUP')?.checked&&!document.querySelector('[data-action="save-module-settings"]').disabled`);
+  checks.push('runtime settings save retains value');await snapshot('electron-runtime-settings');
+  await click('[data-page="settings"]');await until(`!!document.querySelector('#field-JEV_PORT')`);
   await js(`document.querySelector('#field-JEV_PORT').value='8877';document.querySelector('#field-JEV_PORT').dispatchEvent(new Event('input',{bubbles:true}));`);
   await click('[data-page="data"]');await until(`document.querySelector('#confirm-dialog').open`);
   await click('[data-dialog="cancel"]');

@@ -4,7 +4,7 @@ import {confirmAction} from '../component-library.js';
 export async function openTargetBackup(identifier){
  const {dialog,setBusy}=dialogShell('备份采集目标库','<div class="collection-form"><p class="wide" data-scope>正在读取备份范围…</p><p class="wide collection-hint" data-note></p><output class="wide" role="status"></output><footer class="wide"><button type="button" class="button secondary" data-close>返回</button><button type="button" class="button primary" data-backup disabled>确认备份</button></footer></div>');
  const output=dialog.querySelector('output'), button=dialog.querySelector('[data-backup]');
- const path='/v1/collection/targets/'+encodeURIComponent(identifier)+'/backup';
+ const path='/v1/collection/targets/backup?identifier='+encodeURIComponent(identifier);
  let scope,pending=false;
  try{
   scope=await request(path);if(!dialog.isConnected)return;

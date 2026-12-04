@@ -26,6 +26,7 @@ export function desktopHandlers({reads,commands,contents}){
   try{return await commands.execute(action,payload);}finally{reads.invalidate();}
  };
  return Object.freeze({
+  'jev:moduleSettings':read('module-settings'),'jev:saveModuleSettings':write('save-module-settings'),
   'jev:status':read('status'),'jev:settings':read('settings'),'jev:dataStatus':read('data-status'),
   'jev:start':write('start'),'jev:stop':write('stop'),
   'jev:saveSettings':write('save-settings'),'jev:acceptSettings':write('accept-settings'),

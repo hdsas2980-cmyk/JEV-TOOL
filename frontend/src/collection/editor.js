@@ -1,3 +1,4 @@
+import {selectDingTalkPeople} from './people-picker.js';
 import {scheduleFields,bindSchedule,scheduleEnableMessage} from './schedule.js';
 import {requestPolicyMarkup,requestPolicyFromValues,fillRequestPolicy} from './dingtalk-policy.js';
 import {tlsFields,tlsDefinition,bindTlsFields,localTlsConfirmation} from './tls-fields.js';
@@ -17,7 +18,7 @@ export function openCollectionDraft(data,item,onSaved,checkpoint=null) {
   const {dialog,setBusy}=dialogShell(item?'编辑采集草稿':'新建钉钉采集草稿','<form class="collection-form">'+
     field('任务名称','name','required maxlength="100"')+field('应用引用','application_ref','required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]*"')+
     '<p class="wide collection-hint">选择已保存的钉钉应用与目标存储。保存草稿不会发起采集或初始化数据库；发布与执行分别操作。</p>'+
-    '<label>人员范围<select name="people_scope"><option value="all">全部授权范围人员</option><option value="selected">指定人员</option></select></label><label data-users hidden>人员ID（空格或逗号分隔）<textarea name="user_ids"></textarea></label>'+
+    '<label>人员范围<select name="people_scope"><option value="all">全部授权范围人员</option><option value="selected">指定人员</option></select></label><label data-users hidden>指定人员（可从通讯录选择，也可填写ID）<textarea name="user_ids"></textarea><button type="button" class="button secondary" data-select-users>从授权范围选择人员</button></label>'+
     '<label>时间窗口<select name="window"><option value="previous_day">前一天</option><option value="lookback">最近若干天</option><option value="fixed">固定日期补采</option></select></label>'+field('回看天数','lookback_days','type="number" min="1" max="7" value="2"')+
     '<label data-date hidden>开始日期<input type="date" name="date_from"></label><label data-date hidden>结束日期<input type="date" name="date_to"></label>'+
     scheduleFields+
@@ -33,6 +34,7 @@ export function openCollectionDraft(data,item,onSaved,checkpoint=null) {
     input.replaceWith(select);
   }
   if(item){const d=item.draft;for(const [key,value] of Object.entries({...d.source,...d.execution,name:d.name,connection_ref:d.sink.connection_ref,user_ids:d.source.user_ids.join('\n')})){if(form.elements.namedItem(key))form.elements.namedItem(key).value=value??'';}}
+  form.querySelector('[data-select-users]').onclick=()=>{const applicationRef=form.elements.application_ref.value;if(!applicationRef){output.textContent='请先选择钉钉应用。';return;}selectDingTalkPeople({revision:data.resources.revision,applicationRef,multiple:true,onSelect:people=>{if(!dialog.isConnected||form.elements.application_ref.value!==applicationRef)return;form.elements.user_ids.value=people.map(p=>p.id).join('\n');form.elements.user_ids.dispatchEvent(new Event('input',{bubbles:true}));}});};
   const sync=()=>{form.querySelector('[data-users]').hidden=form.elements.people_scope.value!=='selected';form.querySelectorAll('[data-date]').forEach(n=>{n.hidden=form.elements.window.value!=='fixed';});form.elements.lookback_days.closest('label').hidden=form.elements.window.value!=='lookback';};
   form.addEventListener('change',sync);sync();bindSchedule(form,item?.draft.execution);
   form.querySelector('[data-dingtalk-preview]').onclick=()=>{const application=form.elements.application_ref.value;if(!application){output.textContent='请先选择已保存的钉钉应用。';return;}output.textContent='';openDingTalkPreview(data.resources.revision,application);};
@@ -40,8 +42,9 @@ export function openCollectionDraft(data,item,onSaved,checkpoint=null) {
   form.onsubmit=async event=>{event.preventDefault();const definition=draftFromValues(Object.fromEntries(new FormData(form)));setBusy(true);output.textContent='';try{await saveDraft(definition);dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
 }
 export function openDingTalkPreview(revision,applicationRef) {
- const {dialog}=dialogShell('钉钉来源记录预览','<form class="collection-form">'+field('预览人员ID（仅一人）','user_id','required maxlength="128" autocomplete="off"')+field('预览日期（UTC+8）','work_date','type="date" required')+'<p class="wide collection-hint">确认后使用当前应用读取指定人员一天的首批记录，最多5条。不读取通讯录、不翻页、不写入采集库，全部值脱敏显示；不验证目标库或完整数据权限。</p><output class="wide" role="status"></output><footer class="wide"><button class="button primary" type="submit">确认读取样例</button></footer><div class="wide" data-preview-result></div></form>');
+ const {dialog}=dialogShell('钉钉来源记录预览','<form class="collection-form">'+field('预览人员ID（仅一人）','user_id','required maxlength="128" autocomplete="off"')+'<button type="button" class="button secondary" data-select-person>从授权范围选择人员</button>'+field('预览日期（UTC+8）','work_date','type="date" required')+'<p class="wide collection-hint">确认后使用当前应用读取指定人员一天的首批记录，最多5条。考勤预览不读取通讯录、不翻页、不写入采集库；人员选择单独读取部门、姓名和ID。考勤样例全部脱敏显示，不验证目标库或完整数据权限。</p><output class="wide" role="status"></output><div class="wide" data-preview-result></div><footer class="wide"><button class="button primary" type="submit">确认读取样例</button></footer></form>');
  dialog.classList.add('collection-preview-dialog');
+ dialog.querySelector('[data-select-person]').onclick=()=>selectDingTalkPeople({revision,applicationRef,onSelect:people=>{if(!dialog.isConnected)return;const input=dialog.querySelector('[name=user_id]');input.value=people[0].id;input.dispatchEvent(new Event('input',{bubbles:true}));}});
  const form=dialog.querySelector('form'),output=form.querySelector('output'),result=form.querySelector('[data-preview-result]');
  const status=(message,tone='error')=>{output.textContent=message;output.dataset.tone=tone;};
  const controller=new AbortController();let pending=false;
@@ -61,7 +64,7 @@ export async function archiveCollectionDraft(data,id,onSaved) {
   const item=data.tasks.items.find(t=>t.id===id);if(!item)return;
   if(item.schedule_enabled)throw new Error('请先停用计划，再归档任务。');
   if(!await confirmAction({title:'归档采集任务',message:'请确认任务已停止。归档后不能直接编辑或执行；历史发布、进度、采集数据和旧考勤接管状态均保留。',confirmText:'确认归档',tone:'warning'}))return;
-  await request('/v1/collection/tasks/'+encodeURIComponent(id)+'/archive',{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision,confirm:true})});onSaved();
+  await request('/v1/collection/tasks/archive?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision,confirm:true})});onSaved();
 }
 
 export async function openCollectionArchives() {
@@ -88,43 +91,43 @@ export function openCollectionResource(data,kind,item,onSaved) {
  if(target){definition={name:v.name,engine:v.engine,database:v.database};if(v.engine!=='sqlite')Object.assign(definition,{host:v.host,port:Number(v.port||0),username:v.username,...tlsDefinition(v),...(v.password?{password:v.password}:{})});}
  else definition={name:v.name,app_key:v.app_key,root_department_id:v.root_department_id,request_policy:requestPolicyFromValues(v),...(v.app_secret?{app_secret:v.app_secret}:{})};
  }catch(error){form.querySelector('output').textContent=error.message;return;}
- setBusy(true);try{if(definition.tls_mode==='local-encrypted'&&!await confirmAction(localTlsConfirmation))return;await request('/v1/collection/'+kind+'/'+encodeURIComponent(v.id),{method:'PUT',body:JSON.stringify({expected_revision:data.resources.revision,definition})});dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){form.querySelector('output').textContent=error.message;}finally{setBusy(false);}};
+ setBusy(true);try{if(definition.tls_mode==='local-encrypted'&&!await confirmAction(localTlsConfirmation))return;await request('/v1/collection/'+kind+'/item?identifier='+encodeURIComponent(v.id),{method:'PUT',body:JSON.stringify({expected_revision:data.resources.revision,definition})});dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){form.querySelector('output').textContent=error.message;}finally{setBusy(false);}};
 }
 export async function deleteCollectionResource(data,kind,id,onSaved) {
  if(!await confirmAction({title:'删除采集配置',message:'被草稿或发布版本引用时不能删除。仅移除配置，不删除来源或目标数据库。',confirmText:'删除配置',tone:'warning'}))return;
- await request('/v1/collection/resources/'+kind+'/'+encodeURIComponent(id),{method:'DELETE',body:JSON.stringify({expected_revision:data.resources.revision})});onSaved();
+ await request('/v1/collection/resources/item?kind='+encodeURIComponent(kind)+'&identifier='+encodeURIComponent(id),{method:'DELETE',body:JSON.stringify({expected_revision:data.resources.revision})});onSaved();
 }
 export async function previewTargetDDL(id,permissions) {
  const {dialog,setBusy}=dialogShell('采集存储初始化','<div class="collection-form"><p class="wide collection-hint">先预览目标与表结构。初始化仅创建缺失的库表，不覆盖原表，不切换旧考勤存储。</p><pre class="wide" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status">正在读取…</pre><footer class="wide"><button class="button primary" data-initialize disabled>确认初始化</button></footer></div>');
  const output=dialog.querySelector('pre'),button=dialog.querySelector('[data-initialize]');button.hidden=!allows(permissions,'target.ddl','targets',id);
  // Read-only loading must never prevent closing this dialog or navigating back.
- try{const result=await request('/v1/collection/targets/'+encodeURIComponent(id)+'/ddl');if(!dialog.isConnected||!dialog.open)return;
+ try{const result=await request('/v1/collection/targets/ddl?identifier='+encodeURIComponent(id));if(!dialog.isConnected||!dialog.open)return;
  output.textContent=result.target+'\n\n'+result.table_sql+'\n\n'+result.effect;button.disabled=false;
  button.onclick=async()=>{if(!await confirmAction({title:'确认初始化采集库表',message:result.target+'。仅创建缺失结构，不覆盖已有数据；旧计划或采集执行中会拒绝操作。',confirmText:'初始化'}))return;
- setBusy(true);try{const done=await request('/v1/collection/targets/'+encodeURIComponent(id)+'/initialize',{method:'POST',body:JSON.stringify({expected_revision:result.revision,confirm:true})});output.textContent='初始化完成。'+done.target+'；现有 '+done.rows+' 条记录。旧存储配置未改变。';button.hidden=true;}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
+ setBusy(true);try{const done=await request('/v1/collection/targets/initialize?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:result.revision,confirm:true})});output.textContent='初始化完成。'+done.target+'；现有 '+done.rows+' 条记录。旧存储配置未改变。';button.hidden=true;}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
  }catch(error){if(dialog.isConnected)output.textContent=error.message;}
 }
 
 export async function publishCollectionTask(data,id,onSaved) {
  const task=data.tasks.items.find(t=>t.id===id);if(!task)return;
  if(!await confirmAction({title:'发布采集任务',message:task.draft.name+'：生成独立发布版本，不自动执行。已发布版本绑定的应用和目标不能原地更换。',confirmText:'发布'}))return;
- await request('/v1/collection/tasks/'+encodeURIComponent(id)+'/publish',{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision})});onSaved();
+ await request('/v1/collection/tasks/publish?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision})});onSaved();
 }
 export async function runCollectionTask(data,id,onSaved) {
  const task=data.tasks.items.find(t=>t.id===id),release=task?.releases.at(-1);if(!release)return;
  if(!await confirmAction({title:'开始采集',message:collectionRunMessage(release,data.resources),confirmText:'执行已发布版本'}))return;
- await request('/v1/collection/tasks/'+encodeURIComponent(id)+'/run',{method:'POST',body:JSON.stringify({version:release.version})});onSaved();
+ await request('/v1/collection/tasks/run?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({version:release.version})});onSaved();
 }
 export async function cancelCollectionRun(id,onSaved) {
  if(!await confirmAction({title:'停止采集',message:'等待当前网络请求结束后停止，不删除已经写入的采集记录。',confirmText:'停止'}))return;
- await request('/v1/collection/runs/'+encodeURIComponent(id)+'/cancel',{method:'POST'});onSaved();
+ await request('/v1/collection/runs/cancel?identifier='+encodeURIComponent(id),{method:'POST'});onSaved();
 }
 
 export async function scheduleCollectionTask(data,id,onSaved) {
  const task=data.tasks.items.find(t=>t.id===id),release=task?.releases.at(-1);if(!release)return;
  const enabled=!task.schedule_enabled;
  if(!await confirmAction({title:enabled?'启用采集计划':'停用采集计划',message:enabled?scheduleEnableMessage(release.definition.execution):'仅停止后续调度；正在执行的采集请在执行记录中单独停止。',confirmText:enabled?'启用计划':'停用计划'}))return;
- await request('/v1/collection/tasks/'+encodeURIComponent(id)+'/schedule',{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision,version:release.version,enabled})});onSaved();
+ await request('/v1/collection/tasks/schedule?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision,version:release.version,enabled})});onSaved();
 }
 
 
@@ -159,8 +162,8 @@ export async function previewCollectionSchema(data,item) {
  const {dialog,setBusy}=dialogShell('通用目标结构','<div class="collection-form"><p class="wide collection-hint">目标结构来自当前草稿。初始化不发布任务，不启动订阅；现有表不兼容时拒绝，不修改或覆盖原表。</p><pre class="wide collection-ddl" role="status">正在读取…</pre><footer class="wide"><button class="button primary" data-init disabled>确认初始化</button></footer></div>');
  const output=dialog.querySelector('pre'),button=dialog.querySelector('[data-init]');button.hidden=!allows(data.permissions,'target.ddl','targets',id);
  const body={expected_revision:data.tasks.revision,table_schema:schema};
- try{const preview=await request('/v1/collection/targets/'+encodeURIComponent(id)+'/table/preview',{method:'POST',body:JSON.stringify(body)});if(!dialog.isConnected)return;output.textContent=preview.engine+' / '+preview.database+' / '+preview.table+'\n\n'+preview.table_sql+'\n\n'+preview.effect;button.disabled=false;
- button.onclick=async()=>{if(!await confirmAction({title:'初始化通用目标表',message:'在所选目标中创建缺失结构；不覆盖已有表，不触发订阅。',confirmText:'初始化'}))return;setBusy(true);try{await request('/v1/collection/targets/'+encodeURIComponent(id)+'/table/initialize',{method:'POST',body:JSON.stringify({...body,confirm:true})});output.textContent='目标表已就绪，任务尚未启动。';button.hidden=true;}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
+ try{const preview=await request('/v1/collection/targets/table/preview?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify(body)});if(!dialog.isConnected)return;output.textContent=preview.engine+' / '+preview.database+' / '+preview.table+'\n\n'+preview.table_sql+'\n\n'+preview.effect;button.disabled=false;
+ button.onclick=async()=>{if(!await confirmAction({title:'初始化通用目标表',message:'在所选目标中创建缺失结构；不覆盖已有表，不触发订阅。',confirmText:'初始化'}))return;setBusy(true);try{await request('/v1/collection/targets/table/initialize?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({...body,confirm:true})});output.textContent='目标表已就绪，任务尚未启动。';button.hidden=true;}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
  }catch(error){if(dialog.isConnected)output.textContent=error.message;}
 }
 

@@ -3,7 +3,7 @@
     "id": "collection.run",
     "module": "collection",
     "method": "POST",
-    "path": "/g/modules/collection/tasks/{task_id}/runs",
+    "path": "/g/modules/collection/run",
     "title": "触发已发布采集任务",
     "authorization": "管理员或采集账户JWT；任务执行及来源/目标权限",
     "formats": [
@@ -11,12 +11,14 @@
     ],
     "example": {
       "json": {
+        "task_id": "published-task-id",
         "version": 1,
         "request_id": "caller-unique-request-0001"
       }
     },
     "retry": "同次重试保持request_id及版本不变，查询原运行记录；中断后先核对目标",
     "body": {
+      "task_id": "已发布采集任务ID",
       "version": "已发布版本号",
       "request_id": "16至80位唯一请求编号；重试必须保持相同编号"
     }
@@ -25,13 +27,20 @@
     "id": "collection.run_status",
     "module": "collection",
     "method": "GET",
-    "path": "/g/modules/collection/runs/{run_id}",
+    "path": "/g/modules/collection/status",
     "title": "查询采集运行状态",
     "authorization": "管理员或采集账户JWT；非管理员仅查自己发起且有任务读取权限的回执",
     "formats": [
       "query"
     ],
-    "example": {}
+    "query": {
+      "run_id": "触发接口返回的运行ID"
+    },
+    "example": {
+      "query": {
+        "run_id": "0123456789abcdef0123456789abcdef"
+      }
+    }
   },
   {
     "id": "ocr.status",

@@ -98,9 +98,9 @@ def test_api_save_conflict_and_publish_gate(admin):
     assert first.status_code == 201, first.text
     identifier = first.json()["item"]["id"]
     assert admin.post("/v1/collection/tasks", json={"expected_revision": 0, "definition": ding()}).status_code == 409
-    assert admin.post(f"/v1/collection/tasks/{identifier}/publish", json={"expected_revision": 1}).status_code == 422
+    assert admin.post(f"/v1/collection/tasks/publish?identifier={identifier}", json={"expected_revision": 1}).status_code == 422
     assert admin.get("/v1/collection/tasks").json()["revision"] == 1
-    assert admin.put("/v1/collection/tasks/unknown", json={"expected_revision": 1, "definition": ding()}).status_code == 404
+    assert admin.put("/v1/collection/tasks/item?identifier=unknown", json={"expected_revision": 1, "definition": ding()}).status_code == 404
 
 
 

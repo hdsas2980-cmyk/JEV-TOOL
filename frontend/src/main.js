@@ -41,7 +41,6 @@ const state = {
   ocrResult: null,
   loadSequence: 0,
   apiExample: null,
-  settingsOpenGroup: 'system',
   integrationLogTask: '',
   executionTask: '',
   executionTaskVersion: null,
@@ -145,7 +144,7 @@ function renderSidebar() {
   if (contextTitleNode) contextTitleNode.textContent = contextTitle;
   const session = $('#session-controls');
   if (session) session.innerHTML = state.session.authenticated
-    ? '<span class="session-label"><i class="status-dot status-dot-success"></i>'+escapeHtml(state.session.role==='collection'?state.session.username:'管理员已登录')+'</span><button type="button" class="header-button" data-action="logout">退出</button>'
+    ? '<details class="account-menu"><summary class="header-button"><i class="status-dot status-dot-success"></i>'+escapeHtml(state.session.username||'管理员')+' ▾</summary><div class="account-menu-items">'+(state.session.role==='collection'?'':'<button type="button" data-module="system" data-context="security">管理安全与认证说明</button>')+'<button type="button" data-action="logout">退出登录</button></div></details>'
     : `<button type="button" class="header-button header-button-primary" data-action="login">登录管理面</button>`;
 }
 function compactPageHeading(title, subtitle = '') {
@@ -188,27 +187,8 @@ function renderApiDocs(module, extraContent = '') {
   return pageFrame('API接口', doc.intro, '<div class="api-doc-layout"><article class="panel api-overview"><div class="panel-heading"><h2>调用流程</h2><span class="tag tag-muted">接口目录</span></div><p class="panel-copy">' + escapeHtml(doc.flow) + '</p><div class="api-auth-note"><strong>鉴权与数据边界</strong><span>' + escapeHtml(doc.auth) + '</span></div></article>' + grouped + extraContent + '</div>', '', 'api-doc-page');
 }
 
-function renderSettings() {
-  if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
-  const data = state.data || {}; const items = Array.isArray(data.items) ? data.items : [];
-  if (!items.length) return pageFrame('运行参数', '', renderEmpty('暂无可维护参数', '未读取到参数配置。'));
-  const groupMeta = data.groups || [];
-  const itemHtml = (item) => {
-    const value = item.kind === 'secret' ? '' : (item.value ?? item.effective_value ?? '');
-    const input = item.kind === 'boolean'
-      ? '<select data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '"' + (item.read_only ? ' disabled' : '') + '><option value="true" ' + (String(value) === 'true' ? 'selected' : '') + '>启用</option><option value="false" ' + (String(value) === 'false' ? 'selected' : '') + '>停用</option></select>'
-      : '<input data-setting-key="' + escapeHtml(item.key) + '" aria-label="' + escapeHtml(item.label || item.key) + '" type="' + (item.kind === 'secret' ? 'password' : ['integer', 'number'].includes(item.kind) ? 'number' : 'text') + '" value="' + escapeHtml(value) + '"' + (item.read_only ? ' readonly title="'+escapeHtml(item.owner_label || '受管安装绑定的地址和端口')+'"' : '') + (item.kind === 'secret' ? ' placeholder="留空保持原值"' : '') + (item.kind === 'number' ? ' step="any"' : '') + (item.minimum !== undefined ? ' min="' + item.minimum + '"' : '') + (item.maximum !== undefined ? ' max="' + item.maximum + '"' : '') + '>';
-    const flags = [(item.reentry_required ? '凭据不可用，请重新输入' : item.configured ? '已配置' : '未配置'), (item.read_only ? (item.owner_label || '安装绑定') : item.restart_required ? '重启生效' : '')].filter(Boolean);
-    return '<label class="setting-row"><span class="setting-identity"><span class="setting-title"><strong>' + escapeHtml(item.label || item.key) + '</strong><code>' + escapeHtml(item.key) + '</code></span><span class="setting-flags">' + flags.map((flag) => '<small>' + escapeHtml(flag) + '</small>').join('') + '</span></span>' + input + '</label>';
-  };
-  const groups = groupMeta.map(({key, label}) => [key, label, '', items.filter((item) => item.group === key)]).filter(([, , , rows]) => rows.length);
-  const cards = groups.map(([key, label, description, rows]) => '<details class="settings-group-card" data-settings-group="' + escapeHtml(key) + '"' + (state.settingsOpenGroup === key ? ' open' : '') + '><summary class="settings-group-head"><span class="settings-group-copy"><h2>' + escapeHtml(label) + '</h2><small>' + escapeHtml(description) + '</small></span><span class="settings-group-meta"><span>' + rows.length + ' 项</span><i class="settings-group-chevron" aria-hidden="true"></i></span></summary><div class="settings-group-body">' + rows.map(itemHtml).join('') + '</div></details>').join('');
-  const revision = data.revision ? String(data.revision).slice(0, 12) : '—';
-  return pageFrame('模块参数', '保存在业务数据库 · 修改后重启服务生效', '<form id="system-settings-form" class="settings-form"><div class="settings-meta"><span>配置版本 <code>' + escapeHtml(revision) + '</code></span><span>主机、登录及 API Key 请在本机 JEV 控制台设置</span></div><div class="settings-card-grid">' + cards + '</div><div class="settings-actions"><button class="button primary" type="submit">保存参数</button><span class="muted">密钥留空表示不修改</span></div></form>');
-}
 function renderSystem() {
-  if (state.context === 'settings') return renderSettings();
-  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>凭据</dt><dd>用户名和密码</dd></div><div><dt>会话</dt><dd>JWT · HttpOnly会话恢复</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>模块调用鉴权</h2><span class="tag tag-muted">Bearer JWT</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>登录凭据</dt><dd>用户名和密码</dd></div><div><dt>调用令牌</dt><dd>JWT</dd></div></dl><p class="panel-copy security-note">所有部署模式均需登录。密码仅在本机控制台重置；重置后旧令牌立即失效。</p></article></div>`);
+  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>凭据</dt><dd>用户名和密码</dd></div><div><dt>会话</dt><dd>JWT · HttpOnly会话恢复</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>模块调用鉴权</h2><span class="tag tag-muted">Bearer JWT</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>登录凭据</dt><dd>用户名和密码</dd></div><div><dt>调用令牌</dt><dd>JWT</dd></div></dl><p class="panel-copy security-note">所有部署模式均需登录。密码仅在本机控制台重置；重置后旧令牌立即失效。运行参数请在本机控制台的“运行参数”菜单维护。</p></article></div>` + renderApiDocs('system'));
   return renderApiDocs('system');
 }
 function renderLogTable(data, module) {
@@ -421,7 +401,7 @@ async function loadModule({background=false}={}) {
       gatewayView = view; view.ready.then(() => { if (gatewayView === view) restorePageView(); }); setStatus('网关工作区', '独立模块，异常不影响其他工具'); return;
     }
     if (module === 'home') { data = await request(`/v1/workspace/dashboard?hours=${state.dashboardHours}`); state.dashboardStale = false; }
-    if (module === 'system') data = context === 'settings' ? await api.settings() : null;
+    if (module === 'system') data = null;
     if (module === 'ocr') {
       if (context === 'templates') data = await api.ocr.templates(true);
       else if (context === 'logs') data = {calls: await api.ocr.logs(), templates: await api.ocr.templateLogs()};
@@ -611,7 +591,7 @@ async function handleAction(action, source = null) {
   if (action === 'collection-database-new') return openDatabaseDraft(editorData(state.data),null,reloadCurrentPage());
   if (action === 'collection-database-copy') {const original=state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId);if(original)return openDatabaseDraft(editorData(state.data),{draft:{...original.draft,name:original.draft.name+'（副本）'},releases:[]},reloadCurrentPage());return;}
   if (action === 'collection-database-progress') return openDatabaseProgress(state.data,state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId),reloadCurrentPage());
-  if (action === 'collection-database-test') {source.disabled=true;try{const result=await request('/v1/collection/databases/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,'success');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-database-test') {source.disabled=true;try{const result=await request('/v1/collection/databases/test?identifier='+encodeURIComponent(source.dataset.id),{method:'POST'});toast(result.message,'success');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
   if (action === 'collection-retired-cleanup') return openRetiredCollectionCleanup(reloadCurrentPage());
   if (action === 'collection-table-ddl') return previewCollectionSchema(state.data,state.data?.tasks?.items?.find(t=>t.id===source.dataset.collectionId));
   if (action === 'collection-credential-audit') return openCredentialAudit(source.dataset.kind);
@@ -621,8 +601,8 @@ async function handleAction(action, source = null) {
   if (action === 'collection-resource-delete') return deleteCollectionResource(state.data,source.dataset.kind,source.dataset.id,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'collection-target-backup') return openTargetBackup(source.dataset.id);
   if (action === 'collection-target-ddl') return previewTargetDDL(source.dataset.id,state.data.permissions);
-  if (action === 'collection-application-test') {source.disabled=true;try{const result=await request('/v1/collection/applications/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,result.authorized?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
-  if (action === 'collection-target-test') {source.disabled=true;try{const result=await request('/v1/collection/targets/'+encodeURIComponent(source.dataset.id)+'/test',{method:'POST'});toast(result.message,result.connected?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-application-test') {source.disabled=true;try{const result=await request('/v1/collection/applications/test?identifier='+encodeURIComponent(source.dataset.id),{method:'POST'});toast(result.message,result.authorized?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
+  if (action === 'collection-target-test') {source.disabled=true;try{const result=await request('/v1/collection/targets/test?identifier='+encodeURIComponent(source.dataset.id),{method:'POST'});toast(result.message,result.connected?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
   if (action === 'collection-schedule') return scheduleCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'collection-publish') return publishCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'collection-run') return runCollectionTask(state.data,source.dataset.collectionId,()=>navigation.navigate({module:'collection',context:'runs'})).catch(error=>toast(error.message,'error'));
@@ -639,7 +619,7 @@ async function handleAction(action, source = null) {
   }
   if (action === 'collection-checkpoint-delete') {
     if(!await confirmAction({title:'删除编辑暂存',message:'仅删除这份未完成配置，不修改任务、发布版本或采集数据。',confirmText:'删除暂存',tone:'warning'}))return;
-    await request('/v1/collection/checkpoints/'+encodeURIComponent(source.dataset.collectionId),{method:'DELETE',body:JSON.stringify({expected_revision:state.data.tasks.revision})});return reloadCurrentPage()();
+    await request('/v1/collection/checkpoints/item?identifier='+encodeURIComponent(source.dataset.collectionId),{method:'DELETE',body:JSON.stringify({expected_revision:state.data.tasks.revision})});return reloadCurrentPage()();
   }
   if (action === 'collection-new') return openCollectionDraft(editorData(state.data),null,reloadCurrentPage());
   if (action === 'collection-edit') {const item=state.data?.tasks?.items?.find(t=>t.id===source?.dataset.collectionId);if(item)return item.draft.source.kind==='database.reader'?openDatabaseDraft(editorData(state.data),item,reloadCurrentPage()):openCollectionDraft(editorData(state.data),item,reloadCurrentPage());return;}
@@ -653,33 +633,15 @@ async function handleAction(action, source = null) {
   if (action === 'ocr-template-edit') { const item = (state.data?.items || []).find((row) => row.id === source?.dataset?.templateId); if (item) return openOcrTemplateEditor(item, reloadCurrentPage()); }
 }
 
-document.addEventListener('toggle', (event) => {
-  const card = event.target;
-  if (!(card instanceof HTMLDetailsElement) || !card.matches('[data-settings-group]')) return;
-  const key = card.dataset.settingsGroup;
-  if (card.open) {
-    state.settingsOpenGroup = key;
-    document.querySelectorAll('[data-settings-group][open]').forEach((other) => {
-      if (other !== card) other.open = false;
-    });
-  } else if (state.settingsOpenGroup === key) {
-    state.settingsOpenGroup = null;
-  }
-}, true);
-
-
 document.addEventListener('submit', (event) => {
   if (event.target.id === 'ocr-form') { handleOcrSubmit(event); return; }
   if (event.target.id === 'execution-evidence-form') { event.preventDefault(); const form = event.target; const taskId = form.elements.task_id.value; const payload = {task_version: Number(form.elements.task_version.value), kind: form.elements.kind.value, status: form.elements.status.value, title: form.elements.title.value.trim(), detail: form.elements.detail.value.trim()}; if(pageSaving)return; setPageSaving(form,true); api.integration.addExecutionEvidence(taskId, payload).then(() => { pageDirty=false; toast('联调留痕已追加', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')).finally(()=>{setPageSaving(form,false);}); }
 });
-document.addEventListener('submit', (event) => {
-  if (event.target.id === 'system-settings-form') { event.preventDefault(); const form=event.target; const values = {}; form.querySelectorAll('[data-setting-key]:not([disabled]):not([readonly])').forEach((node) => { values[node.dataset.settingKey] = node.value; }); const revision = state.data?.revision; if(pageSaving)return; setPageSaving(form,true); api.saveSettings(revision, values).then((result) => { pageDirty=false; toast(result.message || '设置已保存，重启后生效', 'success'); loadModule(); }).catch((error) => toast(error.message, 'error')).finally(()=>{setPageSaving(form,false);}); return; }
-});
 document.addEventListener('input', event => {
-  if (event.target.closest('#system-settings-form, #execution-evidence-form')) pageDirty = true;
+  if (event.target.closest('#execution-evidence-form')) pageDirty = true;
 });
 document.addEventListener('change', event => {
-  if (event.target.closest('#system-settings-form, #execution-evidence-form')) pageDirty = true;
+  if (event.target.closest('#execution-evidence-form')) pageDirty = true;
 });
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-action=refresh], [data-action=logout]') && !canLeavePage()) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -744,3 +706,7 @@ setInterval(() => {
 
 
 
+
+// Account menu follows ordinary menu dismissal, without affecting page edits.
+document.addEventListener('click',event=>{if(!event.target.closest('.account-menu'))document.querySelectorAll('.account-menu[open]').forEach(menu=>{menu.open=false;});});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=event.target.closest('.account-menu[open]');if(menu){menu.open=false;menu.querySelector('summary')?.focus();event.preventDefault();}}});

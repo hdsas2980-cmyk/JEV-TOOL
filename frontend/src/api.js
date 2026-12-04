@@ -97,8 +97,6 @@ export async function logout() {
 
 export const api = {
   status: () => request('/v1/workspace/status'),
-  settings: () => request('/v1/workspace/settings'),
-  saveSettings: (expected_revision, values) => request('/v1/workspace/settings', {method: 'PUT', body: JSON.stringify({expected_revision, values})}),
   session: getSession,
   login,
   logout,

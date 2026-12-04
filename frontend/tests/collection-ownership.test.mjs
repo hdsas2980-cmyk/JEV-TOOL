@@ -18,5 +18,5 @@ test('retired legacy collector has no executable Web entry',()=>{
  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
  assert.doesNotMatch(main,/renderAttendanceSync|api\.attendance/);
  assert.doesNotMatch(main,/本机控制台“采集”中管理/);
- assert.match(main,/\[data-setting-key\]:not\(\[disabled\]\):not\(\[readonly\]\)/);
+ assert.doesNotMatch(main,/function renderSettings|id="system-settings-form"/);
 });

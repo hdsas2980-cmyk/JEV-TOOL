@@ -1,3 +1,4 @@
+import {createDialogClose} from './shared/dialog-close.js';
 import { makeDialogWindow } from './ui.js';
 import { notify } from './component-library.js';
 import {clone,esc,expressionText,confirmationRows,confirmationText,applyConfirmationReview} from './editor-model.js';
@@ -9,8 +10,10 @@ function reviewDialog(parent,title,body,apply){
     const resume=suspendParent(parent),dlg=document.createElement('dialog');dlg.className='review-dialog';makeDialogWindow(dlg);dlg.setAttribute('aria-label',title);
     dlg.innerHTML=`<div class="review-shell"><header class="editor-head"><h2>${esc(title)}</h2><button type="button" class="icon-close" data-close aria-label="关闭">${icon('close')}</button></header><div class="review-content">${body}</div><footer class="editor-foot"><span class="editor-feedback" role="status"></span><div class="editor-actions"><button type="button" class="button secondary" data-close>取消</button><button type="button" class="button primary" data-apply>应用到草稿</button></div></footer></div>`;
     let done=false;const finish=value=>{if(done)return;done=true;dlg.close();dlg.remove();resume();resolve(value);};
-    dlg.addEventListener('cancel',e=>{e.preventDefault();finish(null);});
-    dlg.addEventListener('click',async e=>{if(e.target.closest('[data-close]'))finish(null);if(e.target.closest('[data-apply]')){try{finish(await apply(dlg));notify('已应用到草稿；尚未保存任务配置。','success');}catch(error){dlg.querySelector('[role="status"]').textContent=error.message;notify(error.message,'error');}}});
+    const dismiss=createDialogClose(dlg,{finish:()=>finish(null)});
+    dlg.addEventListener('input',()=>{dlg.dataset.dirty='true';});dlg.addEventListener('change',()=>{dlg.dataset.dirty='true';});
+    dlg.addEventListener('cancel',e=>{e.preventDefault();void dismiss();});
+    dlg.addEventListener('click',async e=>{if(e.target.closest('[data-close]'))void dismiss();if(e.target.closest('[data-apply]')){try{finish(await apply(dlg));notify('已应用到草稿；尚未保存任务配置。','success');}catch(error){dlg.querySelector('[role="status"]').textContent=error.message;notify(error.message,'error');}}});
     document.body.append(dlg);dlg.showModal();
   });
 }

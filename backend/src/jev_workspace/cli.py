@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--release-content-hash", help="受管发布内容hash")
     parser.add_argument("--release-store", type=Path, help="本机去重版本仓；不启动业务服务")
     parser.add_argument("--release-control", help="JSON控制请求；WPF与脚本共享此入口")
-    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import", "data-legacy-preview", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"), help="本机GUI控制入口")
+    parser.add_argument("--desktop-control", choices=("status", "start", "stop", "settings", "module-settings", "save-module-settings", "save-settings", "accept-settings", "reveal-secret", "data-status", "data-backup", "data-migrate", "data-verify", "data-test", "data-preflight", "data-external-migrate", "data-external-rollback", "data-import-preview", "data-import", "data-legacy-preview", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"), help="本机GUI控制入口")
     parser.add_argument("--desktop-read-session", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--desktop-host-session", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

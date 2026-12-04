@@ -99,7 +99,7 @@ def test_lan_requires_explicit_production_and_remains_authenticated(tmp_path):
         assert client.get("/v1/workspace/settings").status_code == 401
         assert client.post("/v1/auth/tokens").status_code == 410
         token = client.post("/v1/auth/login", json={"username": "admin", "password": PASSWORD}).json()["access_token"]
-        assert client.get("/v1/workspace/settings", headers={"Authorization": "Bearer "+token}).status_code == 200
+        assert client.get("/v1/workspace/settings", headers={"Authorization": "Bearer "+token}).status_code == 410
 
 
 def test_gateway_password_change_enforces_policy_and_revokes_compact_scope(tmp_path):

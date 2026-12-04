@@ -155,7 +155,7 @@ def test_admin_api_and_old_history_after_transfer(admin):
     resources = Resources(store)
     target_id = next(iter(resources.read()['targets']))
     resources.target_store(app.state.settings.root, target_id).initialize()
-    assert admin.post(f'/v1/collection/tasks/{task}/publish',json={'expected_revision':result.json()['revision']}).status_code==200
+    assert admin.post(f'/v1/collection/tasks/publish?identifier={task}',json={'expected_revision':result.json()['revision']}).status_code==200
     p=admin.get('/v1/collection/legacy/handover').json()
     assert p['can_transfer'],p
     body={'expected_revision':p['expected_revision'],'fingerprint':p['fingerprint'],'confirm':True}
@@ -175,7 +175,7 @@ def test_admin_api_and_old_history_after_transfer(admin):
     assert admin.get('/v1/attendance/people').status_code == 404
     assert admin.post('/v1/attendance/sync/people').status_code == 404
     assert admin.post('/v1/collection/legacy/handover',json=body).status_code==409
-    scheduled=admin.post(f'/v1/collection/tasks/{task}/schedule',json={'expected_revision':result.json()['revision'],'version':1,'enabled':True})
+    scheduled=admin.post(f'/v1/collection/tasks/schedule?identifier={task}',json={'expected_revision':result.json()['revision'],'version':1,'enabled':True})
     assert scheduled.status_code==200,scheduled.text
-    assert admin.post(f'/v1/collection/tasks/{task}/schedule',json={'expected_revision':scheduled.json()['revision'],'version':1,'enabled':False}).status_code==200
+    assert admin.post(f'/v1/collection/tasks/schedule?identifier={task}',json={'expected_revision':scheduled.json()['revision'],'version':1,'enabled':False}).status_code==200
 

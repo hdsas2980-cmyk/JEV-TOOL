@@ -83,3 +83,6 @@ desktop.ini
 
 # Electron dependency tree is local; only manifests and sources are versioned.
 /launcher/Jev.Desktop/node_modules/
+
+# Private data retained when historical program copies are removed
+/backend/retained-data/

@@ -117,3 +117,5 @@
 .collection-backup-targets input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;padding:0;margin:0}
 .collection-backup-targets label>span{min-width:0;overflow-wrap:anywhere}
 .collection-backup-dialog .data-table .button{white-space:nowrap}
+
+.collection-form .source-acknowledgement,.collection-form .person-option{display:flex;flex-direction:row;align-items:flex-start;gap:10px;min-height:32px;font-size:13px;line-height:1.6}.collection-form .source-acknowledgement{padding:12px;background:#f0f9f6;border:1px solid #b7e2d3;border-radius:6px;color:#334155}.collection-form .source-acknowledgement input,.collection-form .person-option input{width:16px;height:16px;flex:0 0 16px;margin-top:3px;accent-color:#059669}.source-acknowledgement span{display:block;flex:1}.people-list{max-height:280px;overflow:auto}.person-option small{color:#64748b}

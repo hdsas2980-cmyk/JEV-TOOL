@@ -53,9 +53,31 @@ export function toggleDialogMaximized(dialog, force) {
   return false;
 }
 
-export function makeDialogWindow(dialog,{handle='.editor-head'}={}){
+export function makeDialogWindow(dialog,{handle='.editor-head',kind='ordinary',size='medium'}={}){
   if(!dialog || dialog.dataset.windowReady==='true') return dialog;
   dialog.dataset.windowReady='true';
+  dialog.classList.add('jev-dialog');dialog.dataset.dialogKind=kind;dialog.dataset.dialogSize=size;
+  const decorate=()=>{
+    const head=dialog.querySelector(handle);if(!head)return;
+    head.classList.add('jev-dialog-head');
+    for(const extra of head.querySelectorAll('[data-connection-action="collapse"]'))extra.hidden=true;
+    const heading=head.querySelector('h2');if(heading&&!dialog.getAttribute('aria-label')&&!dialog.getAttribute('aria-labelledby'))dialog.setAttribute('aria-label',heading.textContent);
+    if(!head.querySelector('[data-maximize],[data-action="maximize"],[data-connection-action="maximize"],[data-dialog-expand]')){
+      const expand=document.createElement('button');expand.type='button';expand.className='icon-close';expand.dataset.dialogExpand='true';
+      expand.onclick=()=>{toggleDialogMaximized(dialog);syncExpand();};
+      const close=head.querySelector('.icon-close,[data-close]');(close?.parentElement||head).insertBefore(expand,close||null);
+    }
+    syncExpand();
+  };
+  const syncExpand=()=>{for(const button of dialog.querySelectorAll('[data-dialog-expand]')){const expanded=dialog.classList.contains('maximized');button.setAttribute('aria-label',expanded?'还原窗口':'最大化窗口');button.title=button.getAttribute('aria-label');button.innerHTML=icon(expanded?'minimize':'expand',18);}};
+  // Some modules render their content after constructing the window. Decorate at
+  // each show, without replacing their business handlers or unsaved-edit policy.
+  const observer=new MutationObserver(()=>{const head=dialog.querySelector(handle);if(head&&!head.classList.contains('jev-dialog-head'))decorate();});observer.observe(dialog,{childList:true,subtree:true});
+  const show=dialog.showModal.bind(dialog);let opener;
+  dialog.showModal=()=>{decorate();opener=dialog.getRootNode().activeElement||document.activeElement;show();const input=[...dialog.querySelectorAll('input:not([type=hidden]),select,textarea')].find(node=>!node.disabled&&node.getClientRects().length);input?.focus({preventScroll:true});};
+  dialog.addEventListener('close',()=>{if(opener?.isConnected&&!opener.inert)opener.focus({preventScroll:true});});
+  dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom){dialog.querySelector(handle)?.focus?.();}}});
+
   bindDialogEscape(dialog);
   dialog.addEventListener('show',()=>{
     if(dialog.dataset.left && !dialog.classList.contains('maximized')){
@@ -103,7 +125,7 @@ export function openPicker({title,items=[],value='',empty='当前目录没有可
   return new Promise(resolve=>{
     const resume=suspendParent(parent), dlg=document.createElement('dialog');
     dlg.className='choice-dialog';
-    makeDialogWindow(dlg); dlg.setAttribute('aria-label',title);
+    makeDialogWindow(dlg,{size:'small'}); dlg.setAttribute('aria-label',title);
     let selected=String(value); let done=false;
     dlg.innerHTML=`<div class="choice-shell"><header class="editor-head"><h2>${esc(title)}</h2><button type="button" class="icon-close" data-close aria-label="关闭选择器">${icon('close')}</button></header><div class="choice-search"><label>${icon('search')}<input type="search" aria-label="检索可选项" placeholder="搜索名称、编码或说明"></label><span class="muted" data-count></span></div><div class="choice-results" role="listbox" aria-label="可选项"></div><footer class="editor-foot"><span class="muted">单击选中，双击或确认应用</span><div class="editor-actions">${allowEmpty?'<button type="button" class="button secondary" data-clear>清除选择</button>':''}<button type="button" class="button secondary" data-close>取消</button><button type="button" class="button primary" data-apply>确认选择</button></div></footer></div>`;
     const finish=result=>{if(done)return;done=true;dlg.close();dlg.remove();resume();resolve(result);};

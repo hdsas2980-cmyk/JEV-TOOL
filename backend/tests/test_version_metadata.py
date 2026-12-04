@@ -11,4 +11,5 @@ def test_python_project_and_windows_versions_match():
     assert f'version = "{__version__}"' in pyproject
     assert f"filevers={WINDOWS_VERSION}".replace(" ", "") in version_file.replace(" ", "")
     assert f"StringStruct('ProductVersion', '{__version__}')" in version_file
+    assert f"StringStruct('FileVersion', '{__version__}.0')" in version_file
     assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)

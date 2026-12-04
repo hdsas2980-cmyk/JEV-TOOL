@@ -23,7 +23,7 @@ This file is the mandatory working agreement for future automated or human maint
 - Prefer dense, content-first layouts consistent with the existing JEV shell. Avoid demo copy, AI-flavored explanatory text, oversized whitespace, and redundant descriptions.
 - Every drill-in page or record detail must have a visible and tested return path. Scan sibling pages whenever one navigation defect is found.
 - Passwords and connection secrets use a label above an input and an explicit show/hide control inside or beside the input.
-- Launcher owns host-level configuration (host, port, deployment, JWT lifetime, storage connection and backup policy) in `jev.env`; local identity/reset belongs to `.auth`. Web owns module configuration (attendance, collection, OCR, gateway, integration tasks) in the unified core database. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
+- Launcher owns host-level configuration (host, port, deployment, JWT lifetime, storage connection and backup policy) in `jev.env`; local identity/reset belongs to `.auth`. GUI Runtime Parameters owns MODULE_SPECS runtime switches in the unified core database through Python. Web owns business tasks, collection applications/connections, OCR templates and gateway endpoint configuration. Retired attendance has no editable owner. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
 - Installed startup is local-first and must not wait for the network. First installation downloads components; subsequent updates require an explicit action.
 - End-user installs retain one current program and at most one rollback program, with independent persistent data. The developer release/object store is not the user installation layout. Migrate existing installs only after backup, identity verification and successful health checks.
 - Task editing and task publication are separate actions. Repeated saves must not create published versions.
@@ -83,7 +83,7 @@ This file is the mandatory working agreement for future automated or human maint
 - Supported Windows startup must allow only one JEV version per host, independent of install directory and port. Check processes and listening ports; fail closed on unverified ownership. Never kill by executable name or kill unrelated port owners.
 - Forced termination requires explicit confirmation and exact PID, image, creation-time and open-handle verification. Normal conflict resolution asks the operator to stop/exit the old GUI; do not infer its data directory and issue control commands to it.
 - Navigation reads must not lock menu switching. Discard stale completions, coalesce outstanding reads and keep write/maintenance and unsaved-edit protections.
-- GUI navigation remains Service Status / System Settings / Data Management. Data Management owns the JEV core database only, not collection targets.
+- GUI navigation is Service Status / System Settings / Runtime Parameters / Data Management. Data Management owns the JEV core database only, not collection targets.
 - Generic collection is metadata-driven, entirely Web-managed, Python adapters plus shared database drivers. Do not add a Java service or copy DataLink's distributed infrastructure.
 - The 2026-12-01 user confirmation authorizes implementing the R2 collection plan in stages. Keep legacy attendance routes and NX table contracts compatible. No silent migration, deletion of historical records, automatic activation of drafts, or production service replacement.
 
@@ -121,3 +121,15 @@ This file is the mandatory working agreement for future automated or human maint
 - `.auth`, cache/history artifacts and environment secrets are not implicitly authorized for publication by the sqlite.db requirement. Keep raw private snapshots and release evidence outside Git and public assets.
 
 - Public seed disclosure approved by the user on 2026-12-03: ship sanitized configuration sqlite.db (retain task/mapping/connection entries and collection editor checkpoints, remove credentials/private bindings/history). Keep the original snapshot local. Require explicit connection rebinding and publication before execution; never seed over an existing installation.
+
+## Console and collection UX contract (2026-12-03)
+
+- Web has no System Settings business menu. Account dropdown owns management security and authentication API reference. Runtime Parameters is a dedicated Electron page using Python metadata, validation and compare-and-put, with the existing core DB as authority; do not duplicate these values in env or expose another Web editor. Old settings HTTP endpoints return authenticated 410 migration instructions.
+- Collection APIs use fixed paths: external run is POST /g/modules/collection/run with task_id/version/request_id in JSON; status is GET /g/modules/collection/status with run_id in query. Management resource IDs/kind are named query fields, never middle path segments. Reject duplicate selectors before authorization and execution; keep object authorization and CSRF. Update examples and consumers with route changes.
+- DingTalk personnel selection must be explicit, department-paged and transient. Only return name/id needed for selection, never phones, raw provider payloads, credentials or address-book persistence. Clearly distinguish directory selection from redacted attendance preview and from full business acceptance.
+- Dialogs use the shared ordinary/wizard window contract (header, dimensions, controls, scroll/footer, keyboard/focus); module-owned validation and step semantics remain. Preserve dirty-edit confirmations, safe write-in-flight close protection and read cancellation. Gateway shadow DOM imports the same dialog styles.
+
+## v0.3.8 retention authorization (2026-12-04)
+
+- The user authorized local historical program cleanup after publishing v0.3.8, retaining the full WPF candidate release-20261202-114244. Keep Git history and existing GitHub Releases.
+- Archive original databases, identity, configuration and evidence under ignored backend/retained-data before removing old program trees; verify hashes and reject live processes/reparse paths. Retire only old test profiles, preserving their state. Use the release-store prune API for unreferenced program objects; never delete the store wholesale.

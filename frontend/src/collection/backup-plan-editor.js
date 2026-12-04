@@ -38,7 +38,7 @@ export async function openCollectionBackupPlan(onSaved=()=>{}){
  };
  async function inspectPair(id){
   const {dialog:details}=dialogShell('配对备份校验','<section data-pair-result>正在校验本组所有文件及配置身份…</section><output role="status"></output><footer><button type="button" class="button secondary" data-close>返回备份计划</button></footer>');details.classList.add('collection-audit-dialog');
-  try{const value=await request('/v1/collection/backup-pairs/'+encodeURIComponent(id)+'/verify',{method:'POST'});if(details.isConnected)details.querySelector('[data-pair-result]').innerHTML=backupPairDetails(value);}catch(error){if(details.isConnected){details.querySelector('[data-pair-result]').textContent='本组未通过校验，不能据此恢复。';details.querySelector('output').textContent=error.message;}}
+  try{const value=await request('/v1/collection/backup-pairs/verify?identifier='+encodeURIComponent(id),{method:'POST'});if(details.isConnected)details.querySelector('[data-pair-result]').innerHTML=backupPairDetails(value);}catch(error){if(details.isConnected){details.querySelector('[data-pair-result]').textContent='本组未通过校验，不能据此恢复。';details.querySelector('output').textContent=error.message;}}
  }
  dialog.addEventListener('close',()=>{closed=true;epoch++;clearTimeout(timer);},{once:true});
  await refresh(true);

@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('jevDesktop',Object.freeze({
  },
  refresh:()=>ipcRenderer.invoke('jev:refreshSnapshot'),
  status:()=>ipcRenderer.invoke('jev:status'),
+ moduleSettings:()=>ipcRenderer.invoke('jev:moduleSettings'),
+ saveModuleSettings:payload=>ipcRenderer.invoke('jev:saveModuleSettings',payload),
  settings:()=>ipcRenderer.invoke('jev:settings'),
  dataStatus:()=>ipcRenderer.invoke('jev:dataStatus'),
  start:()=>ipcRenderer.invoke('jev:start'),

@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {isAbsolute} from 'node:path';
 
-const actions=new Set(['settings','data-status','status']);
+const actions=new Set(['settings','module-settings','data-status','status']);
 const limit=2*1024*1024;
 export function helperEnvironment(env) {
   return Object.fromEntries(Object.entries(env).filter(([name])=>!/^(JEV_|NX_|DINGTALK_|PYTHON)/i.test(name)));

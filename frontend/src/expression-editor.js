@@ -1,3 +1,4 @@
+import {createDialogClose} from './shared/dialog-close.js';
 import { api } from './api.js';
 import { notify } from './component-library.js';
 import { esc } from './editor-model.js';
@@ -63,11 +64,13 @@ export function mountExpression(root,{text='',fields=[],variables=[],functions=[
 export async function openExpression(options){
   const {parent,title='编辑填充表达式'}=options, resume=suspendParent(parent);
   return new Promise(resolve=>{
-    const dlg=document.createElement('dialog');dlg.className='expression-dialog';makeDialogWindow(dlg);dlg.setAttribute('aria-label',title);
+    const dlg=document.createElement('dialog');dlg.className='expression-dialog';makeDialogWindow(dlg,{size:'large'});dlg.setAttribute('aria-label',title);
     dlg.innerHTML=`<div class="expression-dialog-shell"><header class="editor-head"><h2>${esc(title)}</h2><button class="icon-close" type="button" data-cancel aria-label="关闭表达式编辑器">${icon('close')}</button></header><div class="expression-host"></div><footer class="editor-foot"><span>只修改当前填充表达式；取消保留原值</span><div class="editor-actions"><button class="button secondary" type="button" data-cancel>取消</button><button class="button primary" type="button" data-apply>解析并应用</button></div></footer></div>`;
-    document.body.append(dlg);let result=null;const controller=mountExpression(dlg.querySelector('.expression-host'),{...options,onParsed:node=>{result=node;}});
-    const close=value=>{controller.dispose();dlg.close();dlg.remove();resume();resolve(value);};
-    dlg.addEventListener('cancel',e=>{e.preventDefault();close(null);});
-    dlg.addEventListener('click',async e=>{if(e.target.closest('[data-cancel]'))close(null);if(e.target.closest('[data-apply]')){const b=e.target.closest('button');b.disabled=true;try{await controller.parse();if(result)close(result);}catch{}finally{b.disabled=false;}}});dlg.showModal();
+    document.body.append(dlg);let result=null;const controller=mountExpression(dlg.querySelector('.expression-host'),{...options,onChange:text=>{dlg.dataset.dirty=String(text!==(options.text||''));options.onChange?.(text);},onParsed:node=>{result=node;}});
+    let closed=false;
+    const close=value=>{if(closed)return;closed=true;controller.dispose();dlg.close();dlg.remove();resume();resolve(value);};
+    const dismiss=createDialogClose(dlg,{finish:()=>close(null)});
+    dlg.addEventListener('cancel',e=>{e.preventDefault();void dismiss();});
+    dlg.addEventListener('click',async e=>{if(e.target.closest('[data-cancel]'))void dismiss();if(e.target.closest('[data-apply]')){const b=e.target.closest('button');b.disabled=true;try{await controller.parse();if(result)close(result);}catch{}finally{b.disabled=false;}}});dlg.showModal();
   });
 }

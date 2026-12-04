@@ -55,18 +55,18 @@ def test_referenced_target_cannot_be_deleted(repository):
 
 def test_resources_api_and_initialization_gate(admin):
     body = {"expected_revision": 0, "definition": {"name": "本地库", "engine": "sqlite"}}
-    result = admin.put("/v1/collection/targets/local", json=body)
+    result = admin.put("/v1/collection/targets/item?identifier=local", json=body)
     assert result.status_code == 200, result.text
     assert admin.get("/v1/collection/resources").json()["revision"] == 1
-    assert admin.get("/v1/collection/targets/local/ddl").status_code == 200
-    assert admin.post("/v1/collection/targets/local/test").json()["connected"]
-    assert admin.post("/v1/collection/targets/local/initialize", json={"expected_revision": 1}).status_code == 422
-    assert admin.post("/v1/collection/targets/local/initialize", json={"expected_revision": 1, "confirm": True}).status_code == 200
-    assert admin.request("DELETE", "/v1/collection/resources/targets/local", json={"expected_revision": 1}).status_code == 200
+    assert admin.get("/v1/collection/targets/ddl?identifier=local").status_code == 200
+    assert admin.post("/v1/collection/targets/test?identifier=local").json()["connected"]
+    assert admin.post("/v1/collection/targets/initialize?identifier=local", json={"expected_revision": 1}).status_code == 422
+    assert admin.post("/v1/collection/targets/initialize?identifier=local", json={"expected_revision": 1, "confirm": True}).status_code == 200
+    assert admin.request("DELETE", "/v1/collection/resources/item?kind=targets&identifier=local", json={"expected_revision": 1}).status_code == 200
 
 
 def test_resource_validation_does_not_echo_secret(admin):
-    response = admin.put("/v1/collection/applications/app", json={"expected_revision": 0,
+    response = admin.put("/v1/collection/applications/item?identifier=app", json={"expected_revision": 0,
         "definition": {"name": "x", "app_key": "key", "app_secret": "SENSITIVE", "base_url": "http://invalid"}})
     assert response.status_code == 422
     assert "SENSITIVE" not in response.text

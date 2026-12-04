@@ -188,25 +188,25 @@ def test_real_external_target_roundtrip_atomicity_and_schema_preservation(tmp_pa
 
 def test_generic_ddl_api_requires_revision_confirmation_and_preserves_dingtalk(admin):
     profile = {"expected_revision": 0, "definition": {"name": "本地测试", "engine": "sqlite"}}
-    assert admin.put("/v1/collection/targets/local", json=profile).status_code == 200
+    assert admin.put("/v1/collection/targets/item?identifier=local", json=profile).status_code == 200
     body = {"expected_revision": 1, "table_schema": schema()}
     root = admin.app.state.settings.root
     existed = (root / "JEV_SC.db").exists()
     before = (root / "JEV_SC.db").read_bytes() if existed else None
-    preview = admin.post("/v1/collection/targets/local/table/preview", json=body)
+    preview = admin.post("/v1/collection/targets/table/preview?identifier=local", json=body)
     assert preview.status_code == 200, preview.text
     assert ((root / "JEV_SC.db").read_bytes() if (root / "JEV_SC.db").exists() else None) == before
-    assert admin.post("/v1/collection/targets/local/table/initialize", json=body).status_code == 422
+    assert admin.post("/v1/collection/targets/table/initialize?identifier=local", json=body).status_code == 422
     body["confirm"] = True
-    response = admin.post("/v1/collection/targets/local/table/initialize", json=body)
+    response = admin.post("/v1/collection/targets/table/initialize?identifier=local", json=body)
     assert response.status_code == 200, response.text
     assert not response.json()["legacy_target_changed"]
     with closing(sqlite_connect(root / "JEV_SC.db")) as db:
         assert db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='Telemetry'").fetchall() == [("Telemetry",)]
     body["expected_revision"] = 0
-    assert admin.post("/v1/collection/targets/local/table/initialize", json=body).status_code == 409
+    assert admin.post("/v1/collection/targets/table/initialize?identifier=local", json=body).status_code == 409
     body["expected_revision"] = 1
     body["table_schema"]["table"] = "DingDingAttendanceRecordTable"
-    assert admin.post("/v1/collection/targets/local/table/initialize", json=body).status_code == 422
+    assert admin.post("/v1/collection/targets/table/initialize?identifier=local", json=body).status_code == 422
     admin.headers.pop("X-JEV-CSRF")
-    assert admin.post("/v1/collection/targets/local/table/initialize", json=body).status_code == 403
+    assert admin.post("/v1/collection/targets/table/initialize?identifier=local", json=body).status_code == 403

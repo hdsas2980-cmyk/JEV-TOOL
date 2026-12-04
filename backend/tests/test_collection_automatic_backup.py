@@ -251,7 +251,7 @@ def test_real_api_async_pair_completion_verify_and_reopen_status(admin):
     assert run['status'] == 'completed', run
     shown = admin.get(url).json()
     assert not shown['running'] and shown['runs'][0]['id'] == started.json()['id']
-    verified = admin.post('/v1/collection/backup-pairs/'+run['result']['id']+'/verify')
+    verified = admin.post('/v1/collection/backup-pairs/verify?identifier=' + run['result']['id'])
     assert verified.status_code == 200 and verified.json()['verified']
     assert not shown['policy']['enabled']
     assert admin.get('/v1/collection/runs').json()['items'] == []
@@ -288,7 +288,7 @@ def test_backup_api_rejects_anonymous_delegated_and_gateway_accounts(admin):
     for method,path,body in [('GET','/backup-plan',None),('PUT','/backup-plan',{'expected_revision':0,'definition':{}}),
                              ('POST','/backup-plan/enable',{'expected_revision':0,'enabled':True,'confirm':True}),
                              ('POST','/backup-plan/run',{'expected_revision':0,'confirm':True}),
-                             ('POST','/backup-pairs/20261203T040000Z-1234abcd/verify',None)]:
+                             ('POST','/backup-pairs/verify?identifier=20261203T040000Z-1234abcd',None)]:
         assert admin.request(method,'/v1/collection'+path,headers=headers,json=body).status_code == 403
     assert admin.post('/v1/collection/backup-plan/run',json={'expected_revision':0,'confirm':True,'target_ids':['injected']}).status_code == 422
 

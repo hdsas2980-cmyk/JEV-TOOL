@@ -79,16 +79,16 @@ def test_lists_filter_tasks_runs_resources_and_schedule_metadata(domain):
 
 
 @pytest.mark.parametrize("path,method", [
-    ("/applications/app-a", "put"), ("/targets/target-a", "put"), ("/databases/db", "put"),
-    ("/resources/applications/app-a", "delete"), ("/applications/app-a/test", "post"), ("/targets/target-a/test", "post"),
-    ("/targets/target-a/ddl", "get"), ("/targets/target-a/initialize", "post"),
-    ("/targets/target-a/table/initialize", "post"), ("/targets/target-a/table/preview", "post"),
-    ("/databases/db/test", "post"), ("/databases/db/tables", "get"), ("/databases/db/describe", "post"),
-     ("/runs/run-a/cancel", "post"),
-    ("/resources/applications/app-a/credentials", "get"), ("/resources/applications/app-a/credentials/rotate", "post"),
+    ("/applications/item?identifier=app-a", "put"), ("/targets/item?identifier=target-a", "put"), ("/databases/item?identifier=db", "put"),
+    ("/resources/item?kind=applications&identifier=app-a", "delete"), ("/applications/test?identifier=app-a", "post"), ("/targets/test?identifier=target-a", "post"),
+    ("/targets/ddl?identifier=target-a", "get"), ("/targets/initialize?identifier=target-a", "post"),
+    ("/targets/table/initialize?identifier=target-a", "post"), ("/targets/table/preview?identifier=target-a", "post"),
+    ("/databases/test?identifier=db", "post"), ("/databases/tables?identifier=db", "get"), ("/databases/describe?identifier=db", "post"),
+     ("/runs/cancel?identifier=run-a", "post"),
+    ("/resources/credentials?kind=applications&identifier=app-a", "get"), ("/resources/credentials/rotate?kind=applications&identifier=app-a", "post"),
     ("/legacy/preview", "get"), ("/legacy/import", "post"), ("/legacy/handover", "get"), ("/legacy/handover", "post"),
     ("/credential-audit", "get"), ("/principals", "get"), ("/principals", "post"),
-    ("/principals/operator", "put"), ("/principals/operator/archive", "post"),
+    ("/principals/item?identifier=operator", "put"), ("/principals/archive?identifier=operator", "post"),
 ])
 def test_no_grants_denies_before_resource_validation_or_side_effect(domain, path, method):
     client, resources, principals, _ = domain
@@ -120,9 +120,9 @@ def test_publish_and_run_require_source_and_target_use_in_addition_to_task_grant
     monkeypatch.setattr(client.app.state.collection_service, "publish", unexpected)
     monkeypatch.setattr(client.app.state.collection_service, "start", unexpected)
     for tail, body in (("publish", {"expected_revision": resources.read()["revision"]}), ("run", {"version": 1})):
-        response = client.post(f"/v1/collection/tasks/{task}/{tail}", json=body, headers=headers)
+        response = client.post(f"/v1/collection/tasks/{tail}?identifier={task}", json=body, headers=headers)
         assert response.status_code == 403
-    assert client.post(f"/v1/collection/tasks/{tasks[1]}/run", json={"version": 1}, headers=headers).status_code == 403
+    assert client.post(f"/v1/collection/tasks/run?identifier={tasks[1]}", json={"version": 1}, headers=headers).status_code == 403
 
 
 def test_authorized_publisher_passes_only_its_specific_references(domain, monkeypatch):
@@ -131,10 +131,10 @@ def test_authorized_publisher_passes_only_its_specific_references(domain, monkey
                               grants("source.use", "applications", "app-a"), grants("target.use", "targets", "target-a")])
     calls = []
     monkeypatch.setattr(client.app.state.collection_service, "publish", lambda revision, identifier, **kwargs: calls.append(identifier) or {"ok": True})
-    response = client.post(f"/v1/collection/tasks/{tasks[0]}/publish", headers=headers, json={"expected_revision": resources.read()["revision"]})
+    response = client.post(f"/v1/collection/tasks/publish?identifier={tasks[0]}", headers=headers, json={"expected_revision": resources.read()["revision"]})
     assert response.status_code == 200, response.text
     assert calls == [tasks[0]]
-    assert client.post(f"/v1/collection/tasks/{tasks[0]}/run", headers=headers, json={"version": 1}).status_code == 403
+    assert client.post(f"/v1/collection/tasks/run?identifier={tasks[0]}", headers=headers, json={"version": 1}).status_code == 403
 
 
 def test_create_requires_explicit_all_task_edit_and_cannot_bind_hidden_source(domain):
@@ -165,11 +165,11 @@ def test_checkpoint_ownership_and_partial_references_are_checked(domain):
     assert client.get("/v1/collection/tasks", headers=second).json()["checkpoints"] == []
     for method in ("put", "delete"):
         body = {"expected_revision": resources.read()["revision"]} | ({"editor": editor} if method == "put" else {})
-        assert client.request(method, "/v1/collection/checkpoints/" + identifier, headers=second, json=body).status_code == 403
+        assert client.request(method, "/v1/collection/checkpoints/item?identifier=" + identifier, headers=second, json=body).status_code == 403
     bad = editor | {"values": {"application_ref": "app-b"}}
-    assert client.put("/v1/collection/checkpoints/" + identifier, headers=first, json={"expected_revision": resources.read()["revision"], "editor": bad}).status_code == 403
+    assert client.put("/v1/collection/checkpoints/item?identifier=" + identifier, headers=first, json={"expected_revision": resources.read()["revision"], "editor": bad}).status_code == 403
     legacy = resources.save_checkpoint(resources.read()["revision"], editor)["item"]
-    assert client.request("delete", "/v1/collection/checkpoints/" + legacy["id"], headers=first, json={"expected_revision": resources.read()["revision"]}).status_code == 403
+    assert client.request("delete", "/v1/collection/checkpoints/item?identifier=" + legacy["id"], headers=first, json={"expected_revision": resources.read()["revision"]}).status_code == 403
 
 
 def test_ddl_requires_explicit_ddl_and_target_use(domain, monkeypatch):
@@ -178,7 +178,7 @@ def test_ddl_requires_explicit_ddl_and_target_use(domain, monkeypatch):
     before = resources.read()
     target_file = client.app.state.settings.root / "JEV_SC.db"
     before_bytes = target_file.read_bytes() if target_file.exists() else None
-    response = client.post("/v1/collection/targets/target-a/initialize", headers=headers, json={"expected_revision": before["revision"], "confirm": True})
+    response = client.post("/v1/collection/targets/initialize?identifier=target-a", headers=headers, json={"expected_revision": before["revision"], "confirm": True})
     assert response.status_code == 403
     assert resources.read() == before
     assert (target_file.read_bytes() if target_file.exists() else None) == before_bytes
@@ -187,7 +187,7 @@ def test_ddl_requires_explicit_ddl_and_target_use(domain, monkeypatch):
 def test_source_manager_cannot_leak_unreadable_tasks_through_rotation_preview(domain):
     client, _, _, tasks = domain
     headers = account(domain, [grants("source.manage", "applications", "app-a")])
-    response = client.get("/v1/collection/resources/applications/app-a/credentials", headers=headers)
+    response = client.get("/v1/collection/resources/credentials?kind=applications&identifier=app-a", headers=headers)
     assert response.status_code == 403
     assert tasks[0] not in response.text and "Private task" not in response.text
 
@@ -204,8 +204,8 @@ def test_admin_provisioning_csrf_cas_and_no_automatic_privileges(domain):
     assert response.json()["item"]["grants"] == []
     assert PASSWORD not in response.text and "password_hash" not in response.text
     assert client.post("/v1/collection/principals", json=body, headers=csrf).status_code == 409
-    assert client.post("/v1/collection/principals/new-user/archive", json={"expected_revision": 1}, headers=csrf).status_code == 422
-    assert client.post("/v1/collection/principals/new-user/archive", json={"expected_revision": 1, "confirm": True}, headers=csrf).status_code == 200
+    assert client.post("/v1/collection/principals/archive?identifier=new-user", json={"expected_revision": 1}, headers=csrf).status_code == 422
+    assert client.post("/v1/collection/principals/archive?identifier=new-user", json={"expected_revision": 1, "confirm": True}, headers=csrf).status_code == 200
     assert principals.account("collection:new-user") is None
 
 
@@ -217,7 +217,7 @@ def test_cookie_auth_uses_same_origin_csrf_and_header_never_falls_back(domain):
     assert client.get("/v1/collection/permissions").status_code == 200
     assert client.get("/v1/collection/permissions", headers={"Authorization": "Bearer invalid"}).status_code == 401
     assert client.get("/v1/collection/permissions", headers={"Origin": "http://evil.invalid"}).status_code == 403
-    response = client.put("/v1/collection/applications/app-new", json={})
+    response = client.put("/v1/collection/applications/item?identifier=app-new", json={})
     assert response.status_code == 403 and "CSRF" in response.text
 
 
@@ -262,4 +262,17 @@ def test_target_backups_require_admin_not_merely_target_usage(domain):
     client, _, _, _ = domain
     headers=account(domain)
     for method in ("get", "post"):
-        assert getattr(client,method)("/v1/collection/targets/target-a/backup",headers=headers).status_code==403
+        assert getattr(client,method)("/v1/collection/targets/backup?identifier=target-a",headers=headers).status_code==403
+
+
+def test_personnel_discovery_uses_application_grant_not_admin_proxy(domain, monkeypatch):
+    from jev_workspace.collection import api
+    client, resources, _, _ = domain
+    calls = []
+    monkeypatch.setattr(api, "discover", lambda repository, body: calls.append(body.application_ref) or {"items": []})
+    headers = account(domain, [grants("source.use", "applications", "app-a")])
+    body = {"expected_revision": resources.read()["revision"], "application_ref": "app-b", "confirm": True}
+    assert client.post("/v1/collection/people/dingtalk", headers=headers, json=body).status_code == 403
+    assert not calls
+    assert client.post("/v1/collection/people/dingtalk", headers=headers, json=body | {"application_ref": "app-a"}).status_code == 200
+    assert calls == ["app-a"]

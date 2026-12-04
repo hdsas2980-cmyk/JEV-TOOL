@@ -14,8 +14,8 @@
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| POST | /g/modules/collection/tasks/{task_id}/runs | 触发已发布采集版本 |
-| GET | /g/modules/collection/runs/{run_id} | 查询持久运行回执 |
+| POST | /g/modules/collection/run | 触发已发布采集版本 |
+| GET | /g/modules/collection/status?run_id={run_id} | 查询持久运行回执 |
 | GET | /g/modules/ocr/status | 查询OCR引擎状态 |
 | GET | /g/modules/ocr/templates | 获取可用模板ID |
 | POST | /g/modules/ocr/recognitions | 按模板识别图片 |
@@ -117,3 +117,6 @@ OCR管理统一使用`/v1/workspace/ocr/...`，同步迁移Web内部请求与管
 - Web438、Electron Node43通过；lint/build通过，大chunk与Starlette弃用提示保留。浏览器10项说明打开/取消/焦点返回、8项兼容提示通过。
 - 未生成新候选、未覆盖旧包、未发布。S4持久回执可视维护与S3/S5/S6其余门禁继续跟踪。
 - 证据：backend/dist/evidence/unified-20261202/gateway-compat-final-report.json、gateway-compat-full.xml、gateway-compat-external.xml、gateway-compat-external-cleanup.json、gateway-compat-ui.json。
+
+## 2026-12-03 固定路径修订
+旧中段拼接地址不再支持；外部调用方必须同步调整。触发任务标识 task_id 放入 JSON，查询 run_id 放入 Query；JWT、版本和幂等编号保持原约束。

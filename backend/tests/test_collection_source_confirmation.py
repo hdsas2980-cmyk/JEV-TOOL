@@ -86,7 +86,7 @@ def test_explicit_consent_revision_and_capacity():
 
 def test_api_confirmed_save_and_expired_receipt_cannot_downgrade(admin):
     source = {"kind": "dingtalk.attendance", "application_ref": "app"}
-    assert admin.put("/v1/collection/applications/app", json={"expected_revision": 0,
+    assert admin.put("/v1/collection/applications/item?identifier=app", json={"expected_revision": 0,
         "definition": {"name": "app", "app_key": "key", "app_secret": "synthetic"}}).status_code == 200
     response = admin.post("/v1/collection/source-contract", json={"expected_revision": 1, "source": source, "confirm": True})
     assert response.status_code == 200, response.text

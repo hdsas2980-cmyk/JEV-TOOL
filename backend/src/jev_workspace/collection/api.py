@@ -14,7 +14,7 @@ from .authorization import (
     visible,
 )
 from .backup_scheduler import BackupDefinition
-from .catalog import catalog, capability, task_supported
+from .catalog import capability, catalog, task_supported
 from .checkpoints import EditorCheckpoint
 from .contracts import (
     Contract,
@@ -28,6 +28,7 @@ from .credentials import Kind, Rotation, audit_page
 from .database_preview import DatabasePreviewRequest
 from .database_preview import preview as preview_database
 from .database_source import DatabaseConnection
+from .dingtalk_people import PeopleRequest, discover
 from .dingtalk_preview import PreviewRequest
 from .dingtalk_preview import preview as preview_dingtalk
 from .principals import PrincipalDefinition, PrincipalId
@@ -94,7 +95,7 @@ def create_task(request: Request, body: SaveDraft):
     return operation(lambda: save_confirmed_draft(request, body))
 
 
-@router.put("/tasks/{identifier}")
+@router.put("/tasks/item")
 def save_task(request: Request, identifier: str, body: SaveDraft):
     if identifier not in repo(request).read()["tasks"]:
         raise HTTPException(404, "任务不存在。")
@@ -120,22 +121,22 @@ def create_checkpoint(request: Request, body: SaveCheckpoint):
     return operation(lambda: repo(request).save_checkpoint(body.expected_revision, body.editor, owner=identity(request).username if identity(request).role == "collection" else None))
 
 
-@router.put("/checkpoints/{identifier}")
+@router.put("/checkpoints/item")
 def update_checkpoint(request: Request, identifier: str, body: SaveCheckpoint):
     return operation(lambda: repo(request).save_checkpoint(body.expected_revision, body.editor, identifier, owner=identity(request).username if identity(request).role == "collection" else None))
 
 
-@router.delete("/checkpoints/{identifier}")
+@router.delete("/checkpoints/item")
 def delete_checkpoint(request: Request, identifier: str, body: Revision):
     return operation(lambda: repo(request).delete_checkpoint(body.expected_revision, identifier))
 
 
-@router.post("/tasks/{identifier}/publish")
+@router.post("/tasks/publish")
 def publish_task(request: Request, identifier: str, body: Revision):
     return operation(lambda: request.app.state.collection_service.publish(body.expected_revision, identifier, actor=identity(request)))
 
 
-@router.delete("/tasks/{identifier}")
+@router.delete("/tasks/item")
 def archive_task(request: Request, identifier: str, body: Revision):
     return operation(lambda: request.app.state.collection_service.archive(body.expected_revision, identifier))
 
@@ -144,7 +145,7 @@ class ArchiveTask(Revision):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.post("/tasks/{identifier}/archive")
+@router.post("/tasks/archive")
 def retire_task(request: Request, identifier: str, body: ArchiveTask):
     if not body.confirm:
         raise HTTPException(422, "请明确确认归档任务；历史版本、进度和采集数据均保留。")
@@ -161,6 +162,11 @@ class ConfirmSource(Revision):
 def confirm_source(request: Request, body: ConfirmSource):
     return operation(lambda: request.app.state.collection_service.source_confirmations.confirm(
         resource_repo(request), body.source, body.expected_revision, acknowledged=body.confirm))
+
+
+@router.post("/people/dingtalk")
+def discover_dingtalk_people(request: Request, body: PeopleRequest):
+    return operation(lambda: discover(resource_repo(request), body))
 
 
 @router.post("/preview/dingtalk")
@@ -205,7 +211,7 @@ def list_resources(request: Request):
             for key, value in result.items()}
 
 
-@router.put("/applications/{identifier}")
+@router.put("/applications/item")
 def save_application(request: Request, identifier: str, body: SaveApplication):
     # FastAPI path parameters must obey the same identifier rules as task references.
     try:
@@ -215,7 +221,7 @@ def save_application(request: Request, identifier: str, body: SaveApplication):
     return operation(lambda: resource_repo(request).save_resource(body.expected_revision, "applications", identifier, body.definition))
 
 
-@router.put("/targets/{identifier}")
+@router.put("/targets/item")
 def save_target(request: Request, identifier: str, body: SaveTarget):
     try:
         TypeAdapter(Ref).validate_python(identifier)
@@ -224,25 +230,25 @@ def save_target(request: Request, identifier: str, body: SaveTarget):
     return operation(lambda: resource_repo(request).save_resource(body.expected_revision, "targets", identifier, body.definition))
 
 
-@router.delete("/resources/{kind}/{identifier}")
+@router.delete("/resources/item")
 def delete_resource(request: Request, kind: str, identifier: str, body: Revision):
     if kind not in {"applications", "targets", "databases"}:
         raise HTTPException(404, "配置类型不存在。")
     return operation(lambda: resource_repo(request).delete_resource(body.expected_revision, kind, identifier))
 
 
-@router.post("/targets/{identifier}/test")
+@router.post("/targets/test")
 @collection_work
 def test_target(request: Request, identifier: str):
     return operation(lambda: resource_repo(request).target_store(request.app.state.settings.root, identifier).test())
 
 
-@router.get("/targets/{identifier}/ddl")
+@router.get("/targets/ddl")
 def preview_ddl(request: Request, identifier: str):
     return operation(lambda: resource_repo(request).ddl_preview(request.app.state.settings.root, identifier))
 
 
-@router.post("/targets/{identifier}/initialize")
+@router.post("/targets/initialize")
 def initialize_target(request: Request, identifier: str, body: InitializeTarget):
     if not body.confirm:
         raise HTTPException(422, "请先预览并确认建库建表。")
@@ -264,7 +270,7 @@ class RunTask(Contract):
     version: int = Field(ge=1, strict=True)
 
 
-@router.post("/tasks/{identifier}/run", status_code=202)
+@router.post("/tasks/run", status_code=202)
 def run_task(request: Request, identifier: str, body: RunTask):
     return operation(lambda: request.app.state.collection_service.start(identifier, body.version, actor=identity(request)))
 
@@ -274,12 +280,12 @@ def list_runs(request: Request):
     return {"items": [r for r in request.app.state.collection_service.runs() if visible(request, "tasks", r["task_id"])]}
 
 
-@router.post("/runs/{identifier}/cancel")
+@router.post("/runs/cancel")
 def cancel_run(request: Request, identifier: str):
     return operation(lambda: request.app.state.collection_service.cancel(identifier))
 
 
-@router.post("/applications/{identifier}/test")
+@router.post("/applications/test")
 def test_application(request: Request, identifier: str):
     return operation(lambda: resource_repo(request).test_application(identifier))
 
@@ -289,7 +295,7 @@ class ScheduleTask(Revision):
     enabled: bool = Field(strict=True)
 
 
-@router.post("/tasks/{identifier}/schedule")
+@router.post("/tasks/schedule")
 def schedule_task(request: Request, identifier: str, body: ScheduleTask):
     return operation(lambda: request.app.state.collection_service.set_schedule(
         body.expected_revision, identifier, body.version, body.enabled, actor=identity(request)))
@@ -324,7 +330,7 @@ class InitializeTable(TableRequest):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.post("/targets/{identifier}/table/preview")
+@router.post("/targets/table/preview")
 def preview_generic_table(request: Request, identifier: str, body: TableRequest):
     def preview():
         resource = resource_repo(request)
@@ -335,7 +341,7 @@ def preview_generic_table(request: Request, identifier: str, body: TableRequest)
     return operation(preview)
 
 
-@router.post("/targets/{identifier}/table/initialize")
+@router.post("/targets/table/initialize")
 def initialize_generic_table(request: Request, identifier: str, body: InitializeTable):
     if not body.confirm:
         raise HTTPException(422, "请先预览并明确确认通用目标建表。")
@@ -363,7 +369,7 @@ class SaveDatabase(Revision):
     definition: DatabaseConnection
 
 
-@router.put("/databases/{identifier}")
+@router.put("/databases/item")
 def save_database(request: Request, identifier: str, body: SaveDatabase):
     try:
         TypeAdapter(Ref).validate_python(identifier)
@@ -372,13 +378,13 @@ def save_database(request: Request, identifier: str, body: SaveDatabase):
     return operation(lambda: resource_repo(request).save_resource(body.expected_revision, "databases", identifier, body.definition))
 
 
-@router.post("/databases/{identifier}/test")
+@router.post("/databases/test")
 @collection_work
 def test_database(request: Request, identifier: str):
     return operation(lambda: resource_repo(request).database_reader(identifier).test())
 
 
-@router.get("/databases/{identifier}/tables")
+@router.get("/databases/tables")
 @collection_work
 def database_tables(request: Request, identifier: str):
     return operation(lambda: resource_repo(request).database_reader(identifier).tables())
@@ -389,7 +395,7 @@ class DescribeTable(Contract):
     table: Identifier
 
 
-@router.post("/databases/{identifier}/describe")
+@router.post("/databases/describe")
 @collection_work
 def database_description(request: Request, identifier: str, body: DescribeTable):
     return operation(lambda: resource_repo(request).database_reader(identifier).describe(body.namespace, body.table))
@@ -400,7 +406,7 @@ class DescribeQuery(Revision):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.post("/databases/{identifier}/query/describe")
+@router.post("/databases/query/describe")
 @collection_work
 def database_query_description(request: Request, identifier: str, body: DescribeQuery):
     def discover():
@@ -417,7 +423,7 @@ def database_query_description(request: Request, identifier: str, body: Describe
     return operation(discover)
 
 
-@router.get("/tasks/{identifier}/progress")
+@router.get("/tasks/progress")
 def database_progress(request: Request, identifier: str):
     return operation(lambda: request.app.state.collection_service.database_progress(identifier))
 
@@ -427,7 +433,7 @@ class ResetProgress(Revision):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.post("/tasks/{identifier}/progress/reset")
+@router.post("/tasks/progress/reset")
 def reset_database_progress(request: Request, identifier: str, body: ResetProgress):
     return operation(lambda: request.app.state.collection_service.reset_database_progress(
         identifier, body.expected_revision, body.progress_revision, body.confirm))
@@ -450,12 +456,12 @@ def transfer_legacy_handover(request: Request, body: ImportLegacy):
     return operation(lambda: legacy_handover(request).transfer(body.expected_revision, body.fingerprint, body.confirm))
 
 
-@router.get("/resources/{kind}/{identifier}/credentials")
+@router.get("/resources/credentials")
 def credential_preview(request: Request, kind: Kind, identifier: Ref, history_offset: int = Query(default=0, ge=0, le=10000)):
     return operation(lambda: request.app.state.collection_service.credential_preview(kind, identifier, history_offset=history_offset))
 
 
-@router.post("/resources/{kind}/{identifier}/credentials/rotate")
+@router.post("/resources/credentials/rotate")
 def rotate_credential(request: Request, kind: Kind, identifier: Ref, body: Rotation, identity: Annotated[Session, Depends(require_collection)]):
     return operation(lambda: request.app.state.collection_service.rotate_credential(kind, identifier, body, identity.username))
 
@@ -491,7 +497,7 @@ def create_principal(request: Request, body: CreatePrincipal, actor: Annotated[S
     return operation(lambda: policy(request).save(body.expected_revision, body.id, body.definition, actor, create=True))
 
 
-@router.put("/principals/{identifier}")
+@router.put("/principals/item")
 def update_principal(request: Request, identifier: PrincipalId, body: SavePrincipal, actor: Annotated[Session, Depends(require_admin)]):
     return operation(lambda: policy(request).save(body.expected_revision, identifier, body.definition, actor))
 
@@ -500,7 +506,7 @@ class ArchivePrincipal(Revision):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.post("/principals/{identifier}/archive")
+@router.post("/principals/archive")
 def archive_principal(request: Request, identifier: PrincipalId, body: ArchivePrincipal, actor: Annotated[Session, Depends(require_admin)]):
     if not body.confirm:
         raise HTTPException(422, "请确认归档账户，已有令牌将失效，账户标识不再复用。")
@@ -555,13 +561,13 @@ class BackupTarget(Revision):
     confirm: bool = Field(default=False, strict=True)
 
 
-@router.get("/targets/{identifier}/backup")
+@router.get("/targets/backup")
 def preview_target_backup(request: Request, identifier: Ref):
     from .backups import preview
     return operation(lambda: preview(resource_repo(request), identifier))
 
 
-@router.post("/targets/{identifier}/backup")
+@router.post("/targets/backup")
 def backup_target(request: Request, identifier: Ref, body: BackupTarget):
     from .backups import create
     return operation(lambda: create(repo(request).store, request.app.state.settings.root,
@@ -583,13 +589,13 @@ def list_public_receipts(request: Request, actor: Annotated[Session, Depends(req
     return operation(lambda: page(request.app.state.collection_service, actor, after=after, run_id=run_id))
 
 
-@router.get("/public-receipts/{run_id}")
+@router.get("/public-receipts/item")
 def public_receipt_detail(request: Request, run_id: str, actor: Annotated[Session, Depends(require_admin)]):
     from .receipt_management import detail
     return operation(lambda: detail(request.app.state.collection_service, actor, run_id))
 
 
-@router.post("/public-receipts/{run_id}/archive")
+@router.post("/public-receipts/archive")
 def archive_public_receipt(request: Request, run_id: str, body: ArchivePublicReceipt,
                            actor: Annotated[Session, Depends(require_admin)]):
     from .receipt_management import archive
@@ -630,6 +636,6 @@ def run_collection_backup_plan(request: Request, body: RunBackupPlan, actor: Ann
     return operation(lambda: request.app.state.collection_service.backups.start(body.expected_revision, body.confirm, actor))
 
 
-@router.post('/backup-pairs/{identifier}/verify')
+@router.post('/backup-pairs/verify')
 def verify_collection_backup_pair(request: Request, identifier: str, actor: Annotated[Session, Depends(require_admin)]):
     return operation(lambda: request.app.state.collection_service.backups.verify(identifier, actor))

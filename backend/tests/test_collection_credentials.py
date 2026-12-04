@@ -205,41 +205,41 @@ def test_history_pagination_and_retention_are_explicit(domain):
 
 
 def test_api_jwt_csrf_revision_and_secrets_never_echo(admin):
-    response=admin.put('/v1/collection/applications/app',json={'expected_revision':0,'definition':{'name':'app','app_key':'key','app_secret':OLD}})
+    response=admin.put('/v1/collection/applications/item?identifier=app',json={'expected_revision':0,'definition':{'name':'app','app_key':'key','app_secret':OLD}})
     assert response.status_code==200
-    url='/v1/collection/resources/applications/app/credentials'
+    url='/v1/collection/resources/credentials?kind=applications&identifier=app'
     assert admin.get(url).json()['can_rotate']
     payload={'expected_revision':1,'resource_revision':1,'secret':NEW,'secret_confirmation':NEW,'reason':'operator','confirm':True}
-    response=admin.post(url+'/rotate',json=payload)
+    response=admin.post(url.replace('/credentials?', '/credentials/rotate?'),json=payload)
     assert response.status_code==200,response.text
     assert NEW not in response.text and OLD not in response.text and 'protected_secret' not in response.text
     assert response.json()['item']['event']['actor']=='admin'
-    response=admin.post(url+'/rotate',json=payload|{'host':NEW})
+    response=admin.post(url.replace('/credentials?', '/credentials/rotate?'),json=payload|{'host':NEW})
     assert response.status_code==422 and NEW not in response.text
-    assert admin.post(url+'/rotate',json=payload).status_code==409
+    assert admin.post(url.replace('/credentials?', '/credentials/rotate?'),json=payload).status_code==409
     del admin.headers['X-JEV-CSRF']
-    assert admin.post(url+'/rotate',json=payload).status_code==403
-    assert admin.get(url+'?history_offset=-1').status_code==422
+    assert admin.post(url.replace('/credentials?', '/credentials/rotate?'),json=payload).status_code==403
+    assert admin.get(url+'&history_offset=-1').status_code==422
 
 
 def test_api_anonymous_rejected(client):
-    url='/v1/collection/resources/applications/app/credentials'
+    url='/v1/collection/resources/credentials?kind=applications&identifier=app'
     assert client.get(url).status_code==401
-    assert client.post(url+'/rotate',json={}).status_code==401
+    assert client.post(url.replace('/credentials?', '/credentials/rotate?'),json={}).status_code==401
 
 def test_deleted_resource_audit_remains_accessible_and_cannot_reuse_id(admin):
-    url='/v1/collection/resources/databases/source/credentials'
+    url='/v1/collection/resources/credentials?kind=databases&identifier=source'
     profile={'name':'reader','engine':'mssql','host':'127.0.0.1','database':'Synthetic','username':'reader','password':OLD}
-    assert admin.put('/v1/collection/databases/source',json={'expected_revision':0,'definition':profile}).status_code==200
+    assert admin.put('/v1/collection/databases/item?identifier=source',json={'expected_revision':0,'definition':profile}).status_code==200
     payload={'expected_revision':1,'resource_revision':1,'secret':NEW,'secret_confirmation':NEW,'reason':'revoked','confirm':True}
-    assert admin.post(url+'/rotate',json=payload).status_code==200
-    assert admin.request('DELETE','/v1/collection/resources/databases/source',json={'expected_revision':2}).status_code==200
+    assert admin.post(url.replace('/credentials?', '/credentials/rotate?'),json=payload).status_code==200
+    assert admin.request('DELETE','/v1/collection/resources/item?kind=databases&identifier=source',json={'expected_revision':2}).status_code==200
     result=admin.get('/v1/collection/credential-audit?kind=databases').json()
     assert result['history_count']==1 and result['history'][0]['resource_id']=='source'
     assert result['history'][0]['reason']=='revoked'
     assert NEW not in json.dumps(result) and OLD not in json.dumps(result)
     assert admin.get(url).status_code==422
-    assert admin.put('/v1/collection/databases/source',json={'expected_revision':3,'definition':profile}).status_code==422
+    assert admin.put('/v1/collection/databases/item?identifier=source',json={'expected_revision':3,'definition':profile}).status_code==422
     assert admin.get('/v1/collection/credential-audit?offset=-1').status_code==422
     assert admin.get('/v1/collection/credential-audit?kind=unsupported').status_code==422
 

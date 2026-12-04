@@ -89,14 +89,14 @@ def test_api_login_csrf_and_admin_only_maintenance(client,admin):
 
     from jev_workspace.collection.principals import Principals
     service=admin.app.state.collection_service;run_id,_=receipt(service.store,1)
-    url='/v1/collection/public-receipts/'+run_id
+    url='/v1/collection/public-receipts/item?run_id='+run_id
     anonymous=TestClient(admin.app)
     try:assert anonymous.get(url).status_code==401
     finally:anonymous.close()
     found=admin.get(url);assert found.status_code==200
     body={'fingerprint':found.json()['fingerprint'],'confirm':True,'note':'checked'}
     csrf=admin.headers.pop('X-JEV-CSRF')
-    try:assert admin.post(url+'/archive',json=body).status_code==403
+    try:assert admin.post(url.replace('/item?', '/archive?'),json=body).status_code==403
     finally:admin.headers['X-JEV-CSRF']=csrf
     principals=Principals(service.store)
     principals.save(0,'operator',{'name':'operator','enabled':True,'password':'TestAa123!','password_confirmation':'TestAa123!','grants':[]},ADMIN,create=True)
@@ -104,8 +104,8 @@ def test_api_login_csrf_and_admin_only_maintenance(client,admin):
     token,_=admin.app.state.auth.login('collection:operator','TestAa123!','operator')
     headers={'Authorization':'Bearer '+token}
     for path in ['/v1/collection/public-receipts',url]:assert admin.get(path,headers=headers).status_code==403
-    assert admin.post(url+'/archive',headers=headers,json=body).status_code==403
-    assert admin.post(url+'/archive',json=body).status_code==200
+    assert admin.post(url.replace('/item?', '/archive?'),headers=headers,json=body).status_code==403
+    assert admin.post(url.replace('/item?', '/archive?'),json=body).status_code==200
     assert admin.get('/v1/collection/public-receipts?run_id='+run_id).json()['items'][0]['archive']['note']=='checked'
 
 
@@ -126,7 +126,7 @@ def test_corrupted_receipt_is_not_partially_returned_or_archived(admin):
     service=admin.app.state.collection_service
     service.store.put_setting(PREFIX+'0'*32,{'run':None})
     assert admin.get('/v1/collection/public-receipts').status_code==422
-    assert admin.get('/v1/collection/public-receipts/'+'0'*32).status_code==422
+    assert admin.get('/v1/collection/public-receipts/item?run_id='+'0'*32).status_code==422
 
 
 def test_settings_page_validates_boundaries_and_gateway_shutdown_does_not_block_management(admin):

@@ -1,5 +1,5 @@
 // Main-process snapshots only. No credentials in browser persistence or logs.
-const actions=new Set(['settings','data-status','status']);
+const actions=new Set(['settings','module-settings','data-status','status']);
 export class NavigationCache {
  #cache=new Map();#pending=new Map();#epoch=0;
  constructor(read,{ttlMs=3000,clock=Date.now}={}){this.read=read;this.ttlMs=ttlMs;this.clock=clock;}

@@ -24,6 +24,9 @@ def dispatch(root: Path, action: str, payload=None):
     root = root.resolve()
     if not (root / "jev.env").is_file():
         raise ValueError("当前安装缺少 jev.env。")
+    if action in {"module-settings", "save-module-settings"}:
+        from .module_settings import desktop_modules
+        return desktop_modules(root, payload if action == "save-module-settings" else None)
     if action == "settings":
         from .security import IdentityStore
         account = IdentityStore(root).view()
@@ -159,7 +162,7 @@ def main(root, action):
     from .releases.store import ReleaseError
     try:
         payload = None
-        if action in {"save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"}:
+        if action in {"save-module-settings", "save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"}:
             raw = sys.stdin.read(65537)
             if len(raw) > 65536:
                 raise ValueError("配置请求过长。")

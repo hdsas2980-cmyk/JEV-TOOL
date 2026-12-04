@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖28个唯一接口（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 28);
+test('覆盖26个唯一接口（运行参数迁至GUI）（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 26);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);

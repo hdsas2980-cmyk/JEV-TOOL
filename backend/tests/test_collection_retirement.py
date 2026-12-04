@@ -125,7 +125,7 @@ def test_api_archive_confirmation_csrf_auth_and_readonly_history(admin):
     resources = admin.app.state.collection_service.resources
     item = resources.save(0, definition())['item']
     identifier = item['id']
-    url = '/v1/collection/tasks/' + identifier + '/archive'
+    url = '/v1/collection/tasks/archive?identifier=' + identifier
     body = {'expected_revision': 1, 'confirm': True}
     anonymous = TestClient(admin.app)
     try:

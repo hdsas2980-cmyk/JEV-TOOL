@@ -121,15 +121,15 @@ def test_view_has_no_false_unique_identity(source):
 
 def test_sqlite_resource_api_without_secret_and_readonly_discovery(admin, source):
     body = {"expected_revision": 0, "definition": source.profile.model_dump(exclude={"password"})}
-    result = admin.put('/v1/collection/databases/local', json=body)
+    result = admin.put('/v1/collection/databases/item?identifier=local', json=body)
     assert result.status_code == 200, result.text
     state = admin.app.state.collection_service.resources.read()
     assert state['databases']['local']['protected_secret'] == ''
     from jev_workspace.collection.credentials import rotatable
     assert not rotatable('databases', state['databases']['local'])
-    result = admin.post('/v1/collection/databases/local/test', json={})
+    result = admin.post('/v1/collection/databases/test?identifier=local', json={})
     assert result.status_code == 200, result.text
-    result = admin.get('/v1/collection/databases/local/tables')
+    result = admin.get('/v1/collection/databases/tables?identifier=local')
     assert result.status_code == 200, result.text
     assert len(result.json()['items']) == 2
 

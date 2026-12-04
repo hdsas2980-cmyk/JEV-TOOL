@@ -32,7 +32,7 @@ DIRECT = {
 }
 SPECIAL = {"create_task", "save_task", "create_checkpoint", "update_checkpoint", "delete_checkpoint",
            "publish_task", "run_task", "schedule_task", "cancel_run", "delete_resource",
-           "confirm_source", "preview_dingtalk_records", "preview_database_records",
+           "confirm_source", "discover_dingtalk_people", "preview_dingtalk_records", "preview_database_records",
            "credential_preview", "rotate_credential"}
 CLASSIFIED = FILTERED | PUBLIC_METADATA | OWNER_ONLY | set(DIRECT) | SPECIAL
 
@@ -89,6 +89,9 @@ def _editor_access(policy, actor, editor):
 
 
 async def require_collection(request: Request):
+    for key in ("identifier", "kind", "run_id"):
+        if len(request.query_params.getlist(key)) > 1:
+            raise HTTPException(422, "资源选择参数不能重复。")
     actor = require_management_session(request, roles=("admin", "collection"))
     request.state.collection_identity = actor
     if actor.role == "admin":
@@ -99,7 +102,7 @@ async def require_collection(request: Request):
     if name in FILTERED | PUBLIC_METADATA:
         return actor
     grant = policy(request)
-    identifier = request.path_params.get("identifier")
+    identifier = request.query_params.get("identifier")
     if name in DIRECT:
         permission, kind = DIRECT[name]
         grant.require(actor, permission, kind, identifier)
@@ -107,7 +110,7 @@ async def require_collection(request: Request):
             grant.require(actor, "target.use", kind, identifier)
         return actor
     state = CollectionRepository(grant.store).read()
-    kind = request.path_params.get("kind")
+    kind = request.query_params.get("kind")
     if name in {"delete_resource", "credential_preview", "rotate_credential"}:
         grant.require(actor, "target.manage" if kind == "targets" else "source.manage", kind, identifier)
         if name != "delete_resource":
@@ -147,7 +150,7 @@ async def require_collection(request: Request):
                 return actor
             definition = task["draft"] if name == "publish_task" else task["releases"][-1]["definition"]
             grant.require_task(actor, permission, identifier, definition)
-        elif name == "preview_dingtalk_records":
+        elif name in {"preview_dingtalk_records", "discover_dingtalk_people"}:
             grant.require(actor, "source.use", "applications", body.get("application_ref"))
         elif name in {"confirm_source", "preview_database_records"}:
             grant.require_source(actor, body.get("source"))

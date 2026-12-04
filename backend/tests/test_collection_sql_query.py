@@ -231,12 +231,12 @@ def test_shared_sql_exports_are_same_objects_not_forked_implementations():
 
 def test_query_discovery_web_requires_confirmation_and_current_resource_revision(admin, reader):
     current = admin.get("/v1/collection/resources").json()
-    saved = admin.put("/v1/collection/databases/query-source", json={"expected_revision": current["revision"],
+    saved = admin.put("/v1/collection/databases/item?identifier=query-source", json={"expected_revision": current["revision"],
         "definition": {"name": "query-source", "engine": "sqlite", "file_path": reader.profile.file_path}})
     assert saved.status_code == 200
     current = admin.get("/v1/collection/resources").json()
     body = {"expected_revision": current["revision"], "query": query(result_columns=[]).model_dump(), "confirm": False}
-    path = "/v1/collection/databases/query-source/query/describe"
+    path = "/v1/collection/databases/query/describe?identifier=query-source"
     assert admin.post(path, json=body).status_code == 422
     body["confirm"] = True
     found = admin.post(path, json=body)
@@ -298,7 +298,7 @@ def test_sql_management_real_save_publish_initialize_run_and_draft_isolation(adm
         ('databases', 'source', reader.profile.model_dump()),
         ('targets', 'target', {'name': 'isolated target', 'engine': 'sqlite', 'database': 'SqlAcceptance'}),
     ):
-        response = admin.put(f'/v1/collection/{kind}/{identifier}', json={
+        response = admin.put(f'/v1/collection/{kind}/item?identifier={identifier}', json={
             'expected_revision': revision(), 'definition': value})
         assert response.status_code == 200, response.text
     task = definition(spec(reader)).model_dump(mode='json')
@@ -315,17 +315,17 @@ def test_sql_management_real_save_publish_initialize_run_and_draft_isolation(adm
     assert not sink.path.exists()
     assert created.json()['item']['releases'] == []
     assert admin.get('/v1/collection/runs').json()['items'] == []
-    endpoint = f'/v1/collection/tasks/{identifier}'
+    endpoint = f'/v1/collection/tasks/item?identifier={identifier}'
     # Publication must never silently initialize the destination.
-    assert admin.post(endpoint + '/publish', json={'expected_revision': revision()}).status_code == 422
+    assert admin.post(endpoint.replace('/item?', '/publish?'), json={'expected_revision': revision()}).status_code == 422
     assert not sink.path.exists()
     body = {'expected_revision': revision(), 'table_schema': task['sink']['table_schema']}
-    assert admin.post('/v1/collection/targets/target/table/preview', json=body).status_code == 200
+    assert admin.post('/v1/collection/targets/table/preview?identifier=target', json=body).status_code == 200
     assert not sink.path.exists()
-    assert admin.post('/v1/collection/targets/target/table/initialize', json=body).status_code == 422
-    initialized = admin.post('/v1/collection/targets/target/table/initialize', json=body | {'confirm': True})
+    assert admin.post('/v1/collection/targets/table/initialize?identifier=target', json=body).status_code == 422
+    initialized = admin.post('/v1/collection/targets/table/initialize?identifier=target', json=body | {'confirm': True})
     assert initialized.status_code == 200, initialized.text
-    published = admin.post(endpoint + '/publish', json={'expected_revision': revision()})
+    published = admin.post(endpoint.replace('/item?', '/publish?'), json={'expected_revision': revision()})
     assert published.status_code == 200, published.text
     assert published.json()['item']['releases'][-1]['version'] == 1
     assert admin.get('/v1/collection/runs').json()['items'] == []
@@ -336,7 +336,7 @@ def test_sql_management_real_save_publish_initialize_run_and_draft_isolation(adm
         saved = admin.put(endpoint, json={'expected_revision': revision(), 'definition': changed})
         assert saved.status_code == 200, saved.text
         assert len(saved.json()['item']['releases']) == 1
-    started = admin.post(endpoint + '/run', json={'version': 1})
+    started = admin.post(endpoint.replace('/item?', '/run?'), json={'version': 1})
     assert started.status_code == 202, started.text
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -351,12 +351,12 @@ def test_sql_management_real_save_publish_initialize_run_and_draft_isolation(adm
     assert current['draft']['source']['query'] == changed['source']['query']
     assert current['releases'][0]['definition']['source']['query'] == task['source']['query']
     # Changing a published SQL source must not silently inherit its old cursor.
-    republish = admin.post(endpoint + '/publish', json={'expected_revision': revision()})
+    republish = admin.post(endpoint.replace('/item?', '/publish?'), json={'expected_revision': revision()})
     assert republish.status_code == 422 and '重新发现' in republish.text
     changed['source'] = spec(reader, SourceQuery.model_validate(changed['source']['query'])).model_dump(mode='json')
     saved = admin.put(endpoint, json={'expected_revision': revision(), 'definition': changed})
     assert saved.status_code == 200, saved.text
-    republish = admin.post(endpoint + '/publish', json={'expected_revision': revision()})
+    republish = admin.post(endpoint.replace('/item?', '/publish?'), json={'expected_revision': revision()})
     assert republish.status_code == 422 and '复制' in republish.text
 
 

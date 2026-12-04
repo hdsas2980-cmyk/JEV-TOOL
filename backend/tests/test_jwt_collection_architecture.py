@@ -24,7 +24,7 @@ def test_login_bearer_cookie_revocation_and_reset(tmp_path):
         token = login(client)
         assert token.count(".") == 2
         assert client.get("/v1/workspace/session").json()["username"] == "admin"
-        assert client.get("/v1/workspace/settings", headers={"Authorization": "Bearer " + token}).status_code == 200
+        assert client.get("/v1/workspace/settings", headers={"Authorization": "Bearer " + token}).status_code == 410
         assert client.post("/v1/auth/tokens", headers={"JEV-API-KEY": "old"}).status_code == 410
         assert client.get("/v1/workspace/settings?access_token=" + token).status_code == 401
         assert client.get("/v1/auth/token-clock", headers={"Authorization": "Bearer " + token}).status_code == 200

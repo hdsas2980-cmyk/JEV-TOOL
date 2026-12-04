@@ -1,7 +1,7 @@
 export const modules = {
   home: {title: '首页', kicker: '运行概览', nav: [['overview', '运行概览']], requiresAuth: true},
   system: {
-    title: '系统设置', kicker: '本机服务', nav: [['overview', 'API接口'], ['security', '管理安全'], ['settings', '运行参数']], requiresAuth: false
+    title: '账户安全', kicker: '登录与认证', nav: [['security', '管理安全']], requiresAuth: true, hidden: true
   },
   ocr: {
     title: 'OCR识别', kicker: '影像识别', nav: [['overview', 'API接口'], ['templates', '模板列表'], ['logs', '日志']], requiresAuth: true
