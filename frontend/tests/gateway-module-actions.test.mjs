@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {moduleActionDocs,moduleActionsPanel,moduleActionReference} from '../src/gateway/module-actions.js';
+import {moduleActionDocs,moduleActionsPanel,moduleActionReference,filterModuleActions,moduleConflictNotice} from '../src/gateway/module-actions.js';
 const execute={id:'integration.execute',module:'integration',method:'POST',title:'执行集成',path:'/g/modules/integration/executions',authorization:'管理员 JWT',formats:['application/json'],body:{task_id:'发布任务',record_id:'来源键'},example:{json:{task_id:'task',record_id:'record'}},retry:'未知状态先查询原命令，禁止重投'};
 test('business catalog shows actual authority and document entry without SQL editing',()=>{
- const html=moduleActionsPanel([execute]);assert.match(html,/集成 · 执行集成/);assert.match(html,/管理员 JWT/);assert.match(html,/data-act="module-doc"/);assert.doesNotMatch(html,/data-act="edit-api"/);
+ const html=moduleActionsPanel([execute]);assert.match(html,/module-label">集成/);assert.match(html,/cell-title">执行集成/);assert.match(html,/管理员 JWT/);assert.match(html,/data-act="module-doc"/);assert.doesNotMatch(html,/data-act="edit-api"/);
 });
 test('catalog fields and conflicts are escaped',()=>{
  const html=moduleActionsPanel([{...execute,title:'<script>',authorization:'<img>'}],[{path:'modules/<script>'}]);
@@ -45,3 +45,31 @@ test('Web OCR management does not depend on the external gateway switch',async()
  assert.match(api,/\/v1\/workspace\/ocr\/recognitions/);
  assert.doesNotMatch(api,/['"`]\/v1\/ocr\//);
 });
+
+ test('module catalog filters by module and trimmed case-insensitive name, method or path',()=>{
+ const ocr={...execute,id:'ocr.recognize',module:'ocr',title:'身份证识别',path:'/g/modules/ocr/recognitions'};
+ assert.deepEqual(filterModuleActions([execute,ocr],{module:'ocr'}),[ocr]);
+ assert.deepEqual(filterModuleActions([execute,ocr],{search:'  INTEGRATION  '}),[execute]);
+ assert.equal(filterModuleActions([execute,ocr],{search:'post'}).length,2);
+ assert.equal(filterModuleActions([execute,ocr],{module:'ocr',search:'集成'}).length,0);
+ const empty=moduleActionsPanel([execute],[],{search:'<none>'});
+ assert.match(empty,/没有匹配的模块接口/);assert.match(empty,/清除筛选/);assert.match(empty,/&lt;none&gt;/);
+ assert.match(moduleActionsPanel(),/暂无模块接口/);
+ });
+ test('SQL page is independent of the business directory and still warns about reserved conflicts',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const source=await readFile(new URL('../src/gateway/workspace.js',import.meta.url),'utf8');
+ const sql=source.slice(source.indexOf('function renderList()'),source.indexOf('function renderSources()'));
+ assert.doesNotMatch(sql,/moduleActionsPanel|renderModuleActions|统一查看模块|上方模块接口/);
+ assert.match(sql,/moduleConflictNotice/);assert.match(sql,/创建 SQL API/);assert.match(sql,/group-filter/);
+ assert.match(source,/context==='modules'\)renderModuleActions/);
+ assert.match(source,/id==='search-module'&&event.key==='Enter'/);
+ assert.match(source,/moduleSearch:\$\('#search-module'\)/);
+ assert.match(moduleConflictNotice([{path:'modules/collection/run'}]),/冲突请求不会执行/);
+ assert.equal(moduleConflictNotice(), '');
+ });
+ test('directory is read-only and filter form exposes no business dispatch or SQL editing',()=>{
+ const html=moduleActionsPanel([execute]);
+ assert.match(html,/id="module-filter-form"/);assert.match(html,/aria-label="搜索模块接口"/);
+ assert.match(html,/type="submit"/);assert.doesNotMatch(html,/data-act="(?:new-api|edit-api|execute|toggle-api|delete)/);
+ });

@@ -1,3 +1,4 @@
+import {createUuid} from './identifiers.js';
 export const modules = {
   home: {title: '首页', kicker: '运行概览', nav: [['overview', '运行概览']], requiresAuth: true},
   system: {
@@ -11,7 +12,7 @@ export const modules = {
     title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
   },
   gateway: {
-    title: '网关服务', kicker: '统一对外调用', nav: [['apis', 'API管理'], ['sources', '数据源'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志']], requiresAuth: true
+    title: '网关服务', kicker: '统一对外调用', nav: [['apis', 'SQL API'], ['modules', '模块接口'], ['sources', '数据源'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志']], requiresAuth: true
   },
   execution: {
     title: '集成执行', kicker: '任务运行与联调', nav: [['tasks', '任务状态'], ['records', '执行记录'], ['evidence', '联调留痕']], requiresAuth: true
@@ -73,7 +74,7 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
   const valid = value => value?.jevNavigation === 1 && typeof value.session === 'string' && Number.isInteger(value.index) && value.index >= 0;
   const initial = parseRoute(win.location.hash), saved = win.history.state;
   let current = valid(saved) && routeHash(saved.route) === routeHash(initial) ? {...saved, route: initial} : {
-    jevNavigation: 1, session: win.crypto.randomUUID(), index: 0, route: initial, parent: null, view: {},
+    jevNavigation: 1, session: createUuid(win.crypto), index: 0, route: initial, parent: null, view: {},
   };
   const views = new Map();
   let restoring = false, traversing = false, queued = null;

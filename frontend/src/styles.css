@@ -1,3 +1,4 @@
+@import "../../launcher/Jev.Desktop/ui/help-tip.css";
 @import './shared/dialog-system.css';
 @import url("/src/tokens.css");
 
@@ -102,12 +103,7 @@ h2 { color: var(--color-text-strong); font-size: var(--font-size-lg); line-heigh
 .status-dot { display: inline-block; width: var(--size-dot); height: var(--size-dot); border-radius: 50%; }
 .status-dot-success { background: var(--color-success); }.status-dot-muted { background: var(--color-disabled); }
 
-.auth-dialog { width: min(420px, calc(100vw - 28px)); padding: 0; border: 0; border-radius: var(--radius-lg); box-shadow: var(--shadow-popup); }
-.auth-dialog::backdrop { background: var(--color-scrim); }
-.auth-card { display: grid; gap: var(--space-2); padding: var(--space-5); }
-.auth-card h2 { margin-top: 2px; }
 .field-label { margin-top: var(--space-2); color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-semibold); }
-.auth-card input { width: 100%; height: var(--size-control-lg); padding: 0 var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); }
 .form-error { color: var(--color-danger); font-size: var(--font-size-sm); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
 .toast-region { position: fixed; right: var(--space-4); bottom: calc(var(--layout-status) + var(--space-3)); z-index: var(--z-toast); display: grid; gap: var(--space-2); }
@@ -968,7 +964,6 @@ dialog::backdrop { background: rgba(24,40,62,.42); }
 .expression-dialog .editor-head h2 { overflow: hidden; max-width: calc(100% - 44px); text-overflow: ellipsis; white-space: nowrap; }
 .expression-dialog .expression-host, .expression-dialog .expression-workspace { height: 100%; min-height: 0; }
 .choice-dialog .choice-shell { min-height: 0; }
-.auth-card .eyebrow { display: none; }
 @media (max-width: 900px) {
   .connection-editor-shell { grid-template-rows: var(--layout-dialog-head) minmax(0,1fr) auto; }
   .connection-editor-dialog .connection-layout { grid-template-columns: minmax(0,1fr); }
@@ -1065,7 +1060,8 @@ dialog::backdrop { background: rgba(24,40,62,.42); }
 .editor-foot .editor-actions [data-action="next"] { order: 2; }
 .editor-foot .editor-actions [data-action="discard-draft"] { order: 3; }
 .editor-foot .editor-actions [data-action="save"] { order: 4; }
-.editor-foot .editor-actions [data-action="publish"] { order: 5; }
+.editor-foot .editor-actions [data-action="save-close"] { order: 5; }
+.editor-foot .editor-actions [data-action="publish"] { order: 6; }
 .task-editor-dialog .editor-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .json-preview-dialog { width: min(920px, calc(100vw - 40px)); height: min(760px, calc(100vh - 40px)); padding: 0; border: 0; border-radius: var(--radius-lg); box-shadow: var(--shadow-popup); overflow: hidden; }
 .json-preview-dialog::backdrop { background: var(--color-scrim); }
@@ -1541,27 +1537,74 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 .source-table .table-action + .table-action { margin-left: var(--space-2); }
 .source-table [data-connection-action="delete"] { color: var(--color-danger); }
 
-.auth-password-field{display:flex;gap:8px;align-items:stretch}.auth-password-field input{flex:1;min-width:0}.auth-password-field button{flex:none}
-
-/* Authentication is a page, never a dismissible overlay over private content. */
+/* The authentication page has one owner: login.css. */
 [hidden] { display: none !important; }
-.auth-loading { min-height: 100dvh; display: grid; place-items: center; color: #54675f; }
-.login-page { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; align-items: center; padding: 28px 40px 20px; background: radial-gradient(ellipse at 80% 20%, #e0f4eb 0, transparent 48%), #f5f8f6; }
-.login-brand { display: flex; align-items: center; gap: 12px; color: #213c32; }
-.login-brand > span:last-child { border-left: 1px solid #cbd9d1; padding-left: 12px; color: #63766c; font-size: 13px; }
-.login-page .auth-card { width: min(100%, 420px); justify-self: center; padding: 32px; border: 1px solid #dae5de; border-radius: 16px; background: #fff; box-shadow: 0 16px 50px #183d2310; }
-.login-eyebrow { color: #08794e; font-size: 12px; font-weight: 600; letter-spacing: .1em; }
-.login-page h1 { margin: 8px 0 6px; font-size: 26px; color: #1c3229; }
-.login-page .muted { margin: 0 0 24px; }
-.login-page .field-label { display: block; margin: 16px 0 8px; }
-.login-page input { width: 100%; min-height: 42px; }
-.login-page .login-submit { width: 100%; margin-top: 24px; min-height: 42px; }
-.login-help, .login-footer { color: #6b7d73; font-size: 12px; line-height: 1.8; }
-.login-help { margin: 18px 0 0; }
-.login-footer { text-align: center; }
-@media (max-width: 560px) { .login-page { padding: 20px 16px; } .login-brand > span:last-child { display: none; } .login-page .auth-card { padding: 24px; } }
 
 .with-action-icon{display:inline-flex;align-items:center;justify-content:center;gap:5px}.with-action-icon .ui-icon{flex-shrink:0}
 
 /* Account actions are not a business-module navigation entry. */
 .account-menu{position:relative}.account-menu summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}.account-menu-items{position:absolute;right:0;top:calc(100% + 6px);z-index:150;min-width:210px;padding:6px;border:1px solid #dce2ec;border-radius:8px;background:#fff;box-shadow:0 8px 24px #0f172a20}.account-menu-items button{display:block;width:100%;padding:9px 12px;background:none;border:0;text-align:left;cursor:pointer;border-radius:5px}.account-menu-items button:hover{background:#f1f5f9}
+
+/* Keep stale mappings readable without implying they belong to the selected object. */
+.mapping-single-list .mapping-target-warning { color: var(--color-warning); font: var(--font-size-xs)/1.4 var(--font-ui); white-space: normal; overflow-wrap: anywhere; }
+
+/* Integration mapping directory: secondary to the configured mapping rows. */
+.mapping-catalog-summary { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.mapping-catalog-summary summary { cursor: pointer; color: var(--color-primary); }
+.mapping-catalog-summary p { margin: var(--space-2) 0; }
+.mapping-catalog-options { display: flex; flex-wrap: wrap; gap: var(--space-2); max-height: 180px; overflow: auto; }
+.mapping-catalog-options code { color: var(--color-text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.mapping-default-hint { display: block; color: var(--color-text-muted); font-size: var(--font-size-xs); }
+
+/* Full target directory stays secondary to task mappings. */
+.mapping-catalog-summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.mapping-catalog-summary > p { margin:0; }
+.mapping-catalog-summary > small { flex-basis:100%; color:var(--color-text-secondary); }
+.mapping-table td:nth-child(6) .tag { white-space:nowrap; }
+.choice-item:disabled { cursor:not-allowed; opacity:0.75; }
+
+/* Integration mapping: one toolbar, target-owned definitions, table-first. */
+
+.task-editor-dialog.mapping-step-active .editor-steps { padding:var(--space-2); gap:var(--space-2); }
+.task-editor-dialog.mapping-step-active .editor-step { min-height:42px; padding:6px 12px; }
+.task-editor-dialog.mapping-step-active .editor-step small { display:none; }
+.task-editor-dialog.mapping-step-active .editor-scroll { padding:var(--space-2); display:flex; min-height:0; }
+.mapping-focused { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; padding:var(--space-2); margin:0; }
+.mapping-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-2); padding-bottom:var(--space-2); }
+.mapping-heading { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-3); min-width:0; }
+.mapping-heading h3 { margin:0; font-size:var(--font-size-sm); }
+.mapping-heading > span { font-size:var(--font-size-xs); color:var(--color-text-secondary); }
+.mapping-actions { display:flex; gap:var(--space-2); align-items:center; }
+.mapping-focused .mapping-single-list { flex:1; height:auto; max-height:none; min-height:160px; }
+.mapping-focused .mapping-table { min-width:860px; }
+.mapping-focused .mapping-table td { padding:5px 7px; }
+.mapping-focused .mapping-expression,.mapping-focused .mapping-target { min-height:34px; padding:4px 6px; }
+.mapping-type,.mapping-scope { display:block; }
+.mapping-scope { color:var(--color-text-muted); font-size:var(--font-size-xs); }
+.mapping-row-check,.mapping-conversion { font-size:var(--font-size-xs); margin-top:3px; color:var(--color-text-secondary); }
+.mapping-row-check summary,.mapping-conversion summary { cursor:pointer; }
+.mapping-row-check input { width:auto!important; }
+.mapping-info { padding:var(--space-2) var(--space-3); margin-bottom:var(--space-2); background:var(--color-surface-subtle); border:1px solid var(--color-border); font-size:var(--font-size-xs); }
+.mapping-info p { margin:3px 0; }
+.choice-shell:has(.choice-batch-toolbar) { grid-template-rows:auto auto auto minmax(0,1fr) auto; }
+.choice-batch-toolbar,.choice-filters { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); }
+.choice-batch-toolbar { padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--color-border); }
+.choice-filters { margin-right:auto; }
+.choice-filters [aria-pressed="true"] { color:var(--color-primary); background:var(--color-primary-soft); border-color:var(--color-primary-border); }
+@media(max-width:1100px){.mapping-actions .button { padding:5px 8px; }.mapping-heading{gap:var(--space-2);}}
+.task-editor-dialog.mapping-step-active .editor-body { grid-template-rows:minmax(0,1fr); }
+
+/* Task progress belongs to the shared title bar, including mapping step. */
+dialog.task-editor-dialog.jev-dialog .editor-head { display:grid; grid-template-columns:minmax(100px,1fr) minmax(180px,360px) minmax(100px,1fr); gap:12px; }
+.task-editor-dialog .editor-head .editor-progress { margin:0; padding:0; border:0; background:transparent; min-width:0; grid-template-columns:auto minmax(40px,1fr) auto; gap:8px; font-size:12px; }
+.task-editor-dialog .editor-window-actions { justify-self:end; min-width:0; }
+.task-editor-dialog .editor-body { grid-template-rows:minmax(0,1fr); }
+@media(max-width:900px) {
+ dialog.task-editor-dialog.jev-dialog .editor-head { grid-template-columns:minmax(72px,1fr) minmax(140px,240px) minmax(102px,1fr); gap:8px; }
+ .task-editor-dialog .editor-window-actions > .tag { display:none; }
+ .task-editor-dialog .editor-progress [data-issue-count] { display:none; }
+ .task-editor-dialog .editor-head .editor-progress { grid-template-columns:auto minmax(30px,1fr); font-size:11px; }
+}
+
+/* Keep input baselines aligned whether a field has contextual help or not. */
+.editor-field > span { display:flex; align-items:center; min-height:24px; }

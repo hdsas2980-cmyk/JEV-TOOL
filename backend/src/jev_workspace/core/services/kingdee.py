@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import threading
@@ -328,13 +329,10 @@ class KingdeeService:
 
     def _preview_configuration_result(self, config, **options) -> dict:
         try:
-            from jev_workspace.core.integrations.business_parameters import (
-                apply_business_parameters,
-            )
-
-            config = apply_business_parameters(config)
+            from jev_workspace.target_catalog import prepare_target_configuration
+            config, field_catalog = prepare_target_configuration(self.targets, config)
             binding = self.targets.binding(config)
-            result = self.sources.integration_preview(config, **options)
+            result = self.sources.integration_preview(config, field_catalog=field_catalog, **options)
             result["target_binding"] = binding
             if binding["status"] == "unbound":
                 result.setdefault("warnings", []).append(
@@ -463,7 +461,10 @@ class KingdeeService:
             "source_document_no": normalized["source_document_no"],
             "source_version": normalized["source_version"],
             "mapping_version": normalized["mapping_version"],
-            "payload_json": json_dumps(normalized["data"]),
+            # Preserve explicit mapping/assignment order for the target Save
+            # protocol. Canonical hashes still use json_dumps(sort_keys=True);
+            # transport serialization must not silently reorder dependent fields.
+            "payload_json": json.dumps(normalized["data"], ensure_ascii=False, separators=(",", ":")),
             "push_options_json": json_dumps(normalized.get("push_options") or {}),
             "payload_sha256": self.store.payload_hash(normalized["data"]),
             "status": "received",
@@ -771,7 +772,6 @@ class KingdeeService:
         The caller can choose only a task-owned selector.  Form, account, source SQL,
         mappings and workflow are loaded from the saved configuration and target profile.
         """
-        from jev_workspace.core.integrations.preview import validate_target
 
         automatic_key = idempotency_key is None
         if request_id is None:
@@ -809,12 +809,9 @@ class KingdeeService:
             config_dict = self.configurations.get(task_id)
             if not config_dict:
                 raise KingdeeRequestError("任务不存在，不能触发。")
-            from jev_workspace.core.integrations.business_parameters import (
-                apply_business_parameters,
-            )
             from jev_workspace.core.integrations.configuration import IntegrationConfig
 
-            config = apply_business_parameters(IntegrationConfig.from_dict(config_dict))
+            config = IntegrationConfig.from_dict(config_dict)
             trigger_selector = (
                 str(config.target_options.get("trigger_selector", "")).strip().lower()
             )
@@ -876,7 +873,8 @@ class KingdeeService:
                 )
                 return command_status(existing)
             try:
-                validate_target(config)
+                from jev_workspace.target_catalog import prepare_target_configuration
+                config, field_catalog = prepare_target_configuration(self.targets, config, allow_unbound=False)
             except ValueError as error:
                 raise KingdeeRequestError(str(error)) from error
             route = config.target_options.get("route_review")
@@ -887,11 +885,14 @@ class KingdeeService:
                     record_id=record_id,
                     business_no=business_no,
                 )
+                external_record_id = record_id or resolved_id
+                if business_no is not None and config.source_entities[0].key.casefold() != "recordid":
+                    external_record_id = self.sources.external_record_id_for_business(config, business_no, resolved_id)
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_lookup") from error
             try:
                 guard_snapshot = self.sources.integration_trigger_guard(
-                    config, resolved_id
+                    config, resolved_id, field_catalog=field_catalog
                 )
                 result = self.sources.integration_preview(
                     config,
@@ -900,9 +901,10 @@ class KingdeeService:
                     row_limit=2000,
                     canonical_record_key=True,
                     evaluation_id="trigger-" + request_id[:32],
+                    field_catalog=field_catalog,
                 )
                 if (
-                    self.sources.integration_trigger_guard(config, resolved_id)
+                    self.sources.integration_trigger_guard(config, resolved_id, field_catalog=field_catalog)
                     != guard_snapshot
                 ):
                     raise TriggerGuardError(
@@ -1018,7 +1020,7 @@ class KingdeeService:
                 "document_type": config.target_type,
                 "form_id": form_id,
                 "source_document_id": str(resolved_id),
-                "source_record_id": str(record_id or resolved_id),
+                "source_record_id": str(external_record_id),
                 "source_document_no": str(source_no) if source_no else None,
                 "source_version": source_version,
                 "mapping_version": str(config.version),
@@ -1134,6 +1136,23 @@ class KingdeeService:
                             details=self._command_review_details(existing),
                         )
                     if target_state is True:
+                        if existing.get("source_system") != "nx-task:" + config.id:
+                            # A copied task shares the physical-source dedupe identity,
+                            # not ownership of the original task's command/RecordID.
+                            # Never rebind it or turn a valid duplicate into HTTP 503.
+                            raise KingdeeRequestError(
+                                "该来源记录已由其他任务投递，请查询原命令；本次未重复写入。",
+                                code="existing_command_other_task",
+                                details={
+                                    "task_id": config.id,
+                                    "original_task_id": str(existing.get("source_system", "")).removeprefix("nx-task:"),
+                                    "command_id": existing["outbox_id"],
+                                    "source_record_id": record_id or resolved_id,
+                                    "new_dispatch_started": False,
+                                    "manual_review_required": False,
+                                    "action": "使用 command_id 查询原命令及目标状态。",
+                                },
+                            )
                         if claim["payload_hash"] != payload_hash:
                             raise KingdeeRequestError(
                                 "目标系统仍存在原单据；报文变化必须人工核对，禁止自动新建。",
@@ -1180,7 +1199,7 @@ class KingdeeService:
                         code="target_preflight_blocked",
                     ) from error
                 if (
-                    self.sources.integration_trigger_guard(config, resolved_id)
+                    self.sources.integration_trigger_guard(config, resolved_id, field_catalog=field_catalog)
                     != guard_snapshot
                 ):
                     raise TriggerGuardError(
@@ -1222,7 +1241,7 @@ class KingdeeService:
                 command_id=result["outbox_id"],
                 automatic_dispatch=True,
                 trigger_task_id=config.id,
-                source_record_id=str(record_id or resolved_id),
+                source_record_id=str(external_record_id),
                 source_document_id=str(resolved_id),
             )
             return command_status(result)
@@ -1279,6 +1298,7 @@ class KingdeeService:
                 existing.get("form_id") or self._DOCUMENT_FORMS.get(config.target_type, ""),
                 fid,
                 existing.get("document_type") or config.target_type,
+                existing.get("data"),
             )
         except Exception:  # noqa: BLE001 - target probe must fail closed as unknown
             return None
@@ -1347,8 +1367,12 @@ class KingdeeService:
             raise KingdeeRequestError("任务的目标连接、账套或对象绑定无效，请在集成服务中核查。",
                                       code="target_query_binding_invalid") from None
         try:
+            from jev_workspace.core.integrations.kingdee.group_binding import (
+                task_group_field,
+            )
             observed = read_target_document(inspection, form_id, config.target_type,
-                                            target_id=target_id, target_number=target_number)
+                                            target_id=target_id, target_number=target_number,
+                                            group_field_key=task_group_field(config) if config.target_type == "material_group" else None)
         except KingdeeClientError as error:
             if error.code == "target_identity_ambiguous":
                 raise KingdeeRequestError("目标编码命中多条数据；请改用金蝶 target_id 精确查询。",
@@ -1405,6 +1429,7 @@ class KingdeeService:
                 item["form_id"],
                 str(item["kingdee_fid"]),
                 item["document_type"],
+                item.get("data"),
             )
             result.update(observed)
         except Exception:  # noqa: BLE001 - upstream errors can include credentials/business data

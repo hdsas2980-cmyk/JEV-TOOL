@@ -1,0 +1,26 @@
+/* Shared visual contract for legacy native forms, not an Element Plus migration.
+   New/migrated views use shared/form-components.js; this bridge preserves event contracts. */
+.jev-controls { --jev-control-height:32px; --jev-control-font:13px; }
+.jev-controls :is(.mapping-editor-row,.entity-table,.params-table) { --jev-control-height:28px; --jev-control-font:12px; }
+.jev-controls input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not(.el-input__inner):not(.el-select__input),
+.jev-controls select:not([multiple]) {
+  box-sizing:border-box; min-width:0; height:var(--jev-control-height); min-height:var(--jev-control-height);
+  padding:0 10px; padding-inline:var(--jev-control-padding-inline,10px); border:1px solid var(--color-border-strong,#dcdfe6); border-radius:4px;
+  background:var(--color-surface,#fff); color:var(--color-text,#303133);
+  font-family:var(--font-ui,"Segoe UI","Microsoft YaHei UI",sans-serif); font-size:var(--jev-control-font); line-height:1.5;
+}
+.jev-controls :is(.editor-field,.setting-row,.field) > :is(input:not([type=checkbox]):not([type=radio]),select,textarea),
+.jev-controls .collection-form label > :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { width:100%; }
+.jev-controls :is(.editor-field,.field) > textarea,
+.jev-controls .collection-form textarea { box-sizing:border-box; padding:8px 10px; border:1px solid var(--color-border-strong,#dcdfe6); border-radius:4px; background:var(--color-surface,#fff); color:var(--color-text,#303133); font-size:13px; line-height:1.6; }
+.jev-controls :is(input,select,textarea):not(.el-input__inner):not(.el-select__input):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:1px; border-color:var(--color-primary,#00875f); }
+.jev-controls :is(input,textarea)::placeholder { color:var(--color-text-muted,#909399); }
+.jev-controls :is(input,select,textarea):disabled { cursor:not-allowed; background:var(--color-disabled-bg,#f5f7fa); color:var(--color-text-secondary,#606266); }
+.jev-controls input[readonly]:not(.el-input__inner):not(.el-select__input) { background:var(--color-surface-subtle,#fafafa); color:var(--color-text-secondary,#606266); }
+.jev-controls :is(input[type=checkbox],input[type=radio]) { accent-color:var(--color-primary,#00875f); }
+.jev-controls :is(.editor-field > span,.field > label,.collection-form label) { font-size:13px; color:var(--color-text-secondary,#606266); line-height:1.5; }
+.jev-controls :is(.button,.btn):not(.small):not(.quiet) { min-height:32px; border-radius:4px; font-size:13px; box-sizing:border-box; }
+.jev-controls :is(.button.primary,.btn.primary) { background:var(--color-primary,#00875f); border-color:var(--color-primary,#00875f); color:var(--color-on-primary,#fff); box-shadow:none; }
+.jev-controls :is(.button.primary,.btn.primary):hover:not(:disabled) { background:var(--color-primary-hover,#007a55); }
+.jev-controls :is(.button,.btn):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:2px; }
+@media (prefers-reduced-motion:reduce) { .jev-controls :is(.button,.btn,input,select) { transition:none; } }

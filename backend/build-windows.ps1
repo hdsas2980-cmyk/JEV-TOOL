@@ -218,14 +218,15 @@ try {
     }
     & $RuntimeExe --help
     if ($LASTEXITCODE -ne 0) { throw "独立EXE命令入口检查失败。" }
+    & $Python (Join-Path $Backend "packaging\finalize_databases.py") --bundle $Bundle
+    if ($LASTEXITCODE -ne 0) { throw "候选数据库尚未完整落盘，禁止打包。" }
     # Database import uses the same instance guard as runtime. The guard is no
     # longer held after import, but its marker file must not enter an unstarted
     # delivery medium. Remove every runtime-only artifact and fail closed if a
     # future code path creates another one.
     foreach ($RuntimeOnly in @(
         ".logs", ".jev-service.json", ".jev-service.lock", ".jev-control.lock",
-        "jev.env.lock", "sqlite.db-wal", "sqlite.db-shm",
-        "attendance.sqlite3-wal", "attendance.sqlite3-shm", "cache.db-wal", "cache.db-shm"
+        "jev.env.lock"
     )) {
         $RuntimeArtifact = [IO.Path]::GetFullPath((Join-Path $Bundle $RuntimeOnly))
         $BundleBoundary = [IO.Path]::GetFullPath($Bundle) + [IO.Path]::DirectorySeparatorChar
@@ -331,6 +332,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "初装配置种子生成失败，禁止发布空配置。" }
     & $Python (Join-Path $Backend "packaging\release_identity.py") --project $Project --snapshot (Join-Path $Work "SOURCE-INPUT.json") --bundle $Bundle
     if ($LASTEXITCODE -ne 0) { throw "构建期间源码漂移，候选不予发布。" }
+    if (Get-ChildItem -LiteralPath $Bundle -File -Recurse | Where-Object { $_.Name -match '\.(?:db|sqlite3)-(?:wal|shm)$' }) {
+        throw "最终打包检查发现数据库运行侧文件，禁止交付。"
+    }
     $HashRows = Get-ChildItem -LiteralPath $Bundle -File -Recurse | Where-Object { $_.Name -ne "SHA256SUMS.json" } |
         Sort-Object FullName | ForEach-Object {
             [ordered]@{ path=$_.FullName.Substring($Bundle.Length + 1).Replace('\', '/'); bytes=$_.Length;

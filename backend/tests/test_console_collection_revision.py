@@ -21,7 +21,7 @@ def test_local_runtime_parameters_same_record_and_revision(tmp_path):
         before = env.read_bytes()
         first = dispatch(tmp_path, "module-settings")
         assert first["revision"] == module_view(store)["revision"]
-        assert {row["key"] for row in first["items"]} == {"JEV_OCR_WARMUP", "JEV_OCR_THREADS", "JEV_GATEWAY_ENABLED", "JEV_GATEWAY_ALLOW_WRITES"}
+        assert {row["key"] for row in first["items"]} == {"JEV_OCR_WARMUP", "JEV_OCR_THREADS", "JEV_GATEWAY_ENABLED", "JEV_GATEWAY_ALLOW_WRITES", "JEV_UI_NOTIFICATION_POSITION"}
         saved = dispatch(tmp_path, "save-module-settings", {"expected_revision": first["revision"], "values": {"JEV_OCR_WARMUP": "true"}})
         assert saved["restart_required"] and saved["revision"] != first["revision"]
         assert module_view(store)["revision"] == saved["revision"]

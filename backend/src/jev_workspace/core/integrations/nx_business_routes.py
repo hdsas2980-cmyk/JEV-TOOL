@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from jev_workspace.core.integrations.business_parameters import (
-    apply_business_parameters,
+    materialize_blueprint_parameters,
     default_business_parameters,
 )
 from jev_workspace.core.integrations.configuration import (
@@ -185,5 +185,5 @@ def refine_restored_drafts(configs, units):
         # Keep route constants and confirmed NX fields in the task-owned
         # parameter block so the editor, preview and dispatcher share one value.
         config.target_options["business_parameters"] = default_business_parameters(config)
-        revised.append(apply_business_parameters(config))
+        revised.append(materialize_blueprint_parameters(config))
     return revised

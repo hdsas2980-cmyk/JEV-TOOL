@@ -208,6 +208,22 @@ class SourceMappings:
             business_no=str(business_no) if business_no is not None else None,
         )
 
+    def external_record_id_for_business(self, config, business_no: str, canonical_key: str) -> str:
+        """Keep external RecordID distinct from a task's stable business key."""
+        source = dict(self._source(config.source_id))
+        if source["database"].casefold() != config.source_database.casefold():
+            raise ValueError("配置库与来源连接绑定库不一致，禁止跨库定位。")
+        root = config.source_entities[0]
+        path = config.target_options.get("business_parameters", {}).get("source", {}).get("business_field", "")
+        parts = str(path).split(".")
+        if len(parts) != 2 or parts[0] != (root.alias or root.name):
+            raise ValueError("业务编号字段必须属于来源主实体。")
+        external_id = self.reader.find_key(source, schema=root.schema, table=root.name, key="RecordID",
+                                           business_field=parts[1], business_no=business_no)
+        if self.resolve_integration_record(config, record_id=external_id, business_no=business_no) != canonical_key:
+            raise ValueError("来源定位在读取期间发生变化，禁止投递。")
+        return external_id
+
     def integration_trigger_identity(self, config) -> dict:
         source = self._source(config.source_id)
         root = config.source_entities[0]
@@ -216,7 +232,7 @@ class SourceMappings:
                 "schema": root.schema.casefold(), "table": root.name.casefold()}
 
     @measured("source_guard")
-    def integration_trigger_guard(self, config, record_key: str) -> dict:
+    def integration_trigger_guard(self, config, record_key: str, *, field_catalog=None) -> dict:
         """Observe only configured source dependencies; never assume table/status names.
 
         The same task filters are evaluated by integration_preview. Snapshot the
@@ -232,7 +248,7 @@ class SourceMappings:
         if "integration_guard" in config.target_options:
             raise TriggerGuardError("guard_not_ready", "旧来源状态门禁尚未迁移；请将条件移至第三步筛选条件后重新保存。")
         try:
-            config = apply_business_parameters(config)
+            config = apply_business_parameters(config, field_catalog=field_catalog)
             source, plan = self._integration_read_plan(config, record_key=record_key,
                                                        canonical_record_key=True, row_limit=2000)
             rows = self.reader.integration_sample(source, plan)
@@ -269,7 +285,7 @@ class SourceMappings:
     @measured("source_assembly")
     def integration_preview(self, config, *, record_key=None, after_key=None,
                             document_limit=20, row_limit=2000, now=None, evaluation_id="preview",
-                            canonical_record_key=False) -> dict:
+                            canonical_record_key=False, field_catalog=None) -> dict:
         from jev_workspace.core.integrations.business_parameters import (
             apply_business_parameters,
         )
@@ -278,8 +294,12 @@ class SourceMappings:
             validate_target,
         )
 
-        config = apply_business_parameters(config)
-        validate_target(config)
+        if field_catalog is None:
+            from jev_workspace.target_catalog import prepare_target_configuration
+            config, field_catalog = prepare_target_configuration(self.delivery.targets, config)
+        else:
+            config = apply_business_parameters(config, field_catalog=field_catalog)
+            validate_target(config, field_catalog=field_catalog)
         source, plan = self._integration_read_plan(config, record_key=record_key, after_key=after_key,
                                                    row_limit=row_limit, canonical_record_key=canonical_record_key)
         from jev_workspace.core.integrations.kingdee.unit_resolution import (
@@ -288,9 +308,12 @@ class SourceMappings:
         units = self.delivery.targets.unit_snapshot(config) if uses_target_units(config) else None
         result = preview_page(config, plan, self.reader.integration_sample(source, plan),
                               document_limit=document_limit, now=now, evaluation_id=evaluation_id,
-                              unit_snapshot=units)
+                              unit_snapshot=units, field_catalog=field_catalog)
         if units is not None:
             result["unit_snapshot_digest"] = units.digest
+        result["target_observation"] = ({key: field_catalog.get(key) for key in (
+            "code", "form_id", "account_id", "profile_id", "binding_fingerprint", "metadata_digest", "field_authority")}
+            if field_catalog else None)
         result["read_plan"] = {"sql": plan.sql, "limit": plan.limit, "fields": list(plan.fields)}
         return result
 

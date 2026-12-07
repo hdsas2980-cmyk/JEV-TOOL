@@ -8,7 +8,7 @@ const main=await readFile(new URL('../src/main.js',import.meta.url),'utf8');
 
 test('通知固定宽度自动换行，内容不再建立滚动容器',async()=>{
   const css=await readFile(new URL('../src/element-theme.css',import.meta.url),'utf8');
-  const content=css.slice(css.indexOf('.jev-notification-layer .el-message .el-message__content {'));
+  const content=css.slice(css.indexOf('.jev-notification-layer .el-message .el-message__content {')).split('}')[0];
   assert.match(css,/width: 480px/);
   assert.ok(css.includes('max-width: calc(100vw - 32px)'));
   assert.match(content,/line-height: 22px/);

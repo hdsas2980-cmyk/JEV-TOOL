@@ -16,6 +16,7 @@ from typing import Any, ClassVar, Protocol
 from uuid import uuid4
 
 from jev_workspace.core.integrations.scheduling import parse_schedule
+from jev_workspace.core.integrations.task_draft import normalize_task_draft
 
 _IDENTIFIER = re.compile(r"[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff $-]{0,127}")
 _CONFIG_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -175,8 +176,13 @@ class FieldMapping:
     # for supplying the value. Keep the expression for reversible editing,
     # but never evaluate or emit it while this flag is active.
     use_target_default: bool = False
+    # Preserve an empty editor placeholder while it is not evaluated. It must
+    # become invalid again if target-default delegation is turned off.
+    _inactive_expression: dict | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self._inactive_expression is not None and not self.use_target_default:
+            raise ValueError("取消目标默认值后必须填写来源表达式。")
         _identifier(self.target.replace("[]", "").replace(".", "_"), "目标字段")
         if self.scope not in {"header", "detail"}:
             raise ValueError("字段填充范围仅支持 header/detail。")
@@ -186,7 +192,7 @@ class FieldMapping:
     def to_dict(self) -> dict[str, Any]:
         return {
             "target": self.target,
-            "expression": self.expression.to_dict(),
+            "expression": deepcopy(self._inactive_expression) if self._inactive_expression is not None else self.expression.to_dict(),
             "target_type": self.target_type,
             "required": self.required,
             "scope": self.scope,
@@ -195,9 +201,14 @@ class FieldMapping:
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> FieldMapping:
+        raw = value.get("expression", {})
+        dormant = (bool(value.get("use_target_default", False)) and isinstance(raw, dict)
+                   and raw.get("kind") == "field" and not str(raw.get("value") or "").strip()
+                   and not raw.get("args"))
         return cls(
             target=str(value.get("target", "")),
-            expression=ExpressionNode.from_dict(value.get("expression", {})),
+            expression=ExpressionNode("constant") if dormant else ExpressionNode.from_dict(raw),
+            _inactive_expression=deepcopy(raw) if dormant else None,
             target_type=str(value.get("target_type", "text")),
             required=bool(value.get("required", True)),
             scope=str(value.get("scope", "header")),
@@ -307,6 +318,8 @@ class IntegrationConfig:
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> IntegrationConfig:
+        if (value.get("editor_state") or {}).get("filter_dirty"):
+            raise ValueError("草稿筛选表达式尚未解析完成，请修正并检查后再发布或执行。")
         config = cls(
             id=str(value.get("id", "")), name=str(value.get("name", "")),
             target_system=str(value.get("target_system", "")), target_type=str(value.get("target_type", "")),
@@ -365,7 +378,7 @@ class IntegrationConfigurations:
         self.store = store
 
     def list(self) -> list[dict[str, Any]]:
-        return [IntegrationConfig.from_dict(item).to_dict() for item in self.store.settings(self.PREFIX)
+        return [IntegrationConfig.from_dict(item).to_dict() for item in self._ordered_values()
                 if item.get("_release", {}).get("published", True)]
 
     def list_available(self) -> list[dict[str, Any]]:
@@ -410,7 +423,10 @@ class IntegrationConfigurations:
     @staticmethod
     def _content(value: dict) -> dict:
         """Compare configuration, not release counters or operational state."""
-        result = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved")).to_dict()
+        result = normalize_task_draft(value)
+        editor = result.pop("editor_state", {})
+        if editor.get("filter_dirty"):
+            result["editor_state"] = {"filter_text": editor.get("filter_text", ""), "filter_dirty": True}
         for key in ("version", "enabled", "status"):
             result.pop(key)
         # A metadata read timestamp is not a new execution contract. Keep all
@@ -440,22 +456,40 @@ class IntegrationConfigurations:
         release = value.get("_release", {})
         published = release.get("published", True)
         draft = deepcopy(release.get("draft") or IntegrationConfig.from_dict(value).to_dict())
+        if not release.get("draft") and "editor_state" in release:
+            # A clean published task need not store a second full configuration.
+            # UI progress is durable even when its identical draft is omitted.
+            draft["editor_state"] = deepcopy(release["editor_state"])
         draft.update(version=value["version"], enabled=bool(value.get("enabled")) if published else False,
                      status=value.get("status", "saved") if published else "saved",
                      revision=cls._revision(value), published_version=value["version"] if published else None,
                      has_unpublished_changes=not published or cls._content(draft) != cls._content(value),
-                     published_at=release.get("published_at"))
+                     published_at=release.get("published_at"), created_at=release.get("created_at"),
+                     created_at_source=release.get("created_at_source"))
         return draft
 
     def get_draft(self, config_id: str) -> dict | None:
         value = self.store.setting(self.PREFIX + _config_id(config_id))
         return self._draft_view(value) if value else None
 
+    def _ordered_values(self) -> list[dict]:
+        # Legacy settings have no creation timestamp. Do not invent one from
+        # publication/update time; unknown dates stay last in stable ID order.
+        def timestamp(value):
+            raw = value.get("_release", {}).get("created_at")
+            try:
+                parsed = datetime.fromisoformat(raw)
+                return parsed.timestamp() if parsed.tzinfo else float("-inf")
+            except (TypeError, ValueError, OverflowError):
+                return float("-inf")
+        values = sorted(self.store.settings(self.PREFIX), key=lambda value: value["id"])
+        return sorted(values, key=timestamp, reverse=True)
+
     def list_drafts(self) -> list[dict]:
-        return [self._draft_view(value) for value in self.store.settings(self.PREFIX)]
+        return [self._draft_view(value) for value in self._ordered_values()]
 
     def save_draft(self, config: dict, *, create: bool = False) -> dict:
-        normalized = IntegrationConfig.from_dict(dict(config, enabled=False, status="saved")).to_dict()
+        normalized = normalize_task_draft(config)
         name = self.PREFIX + normalized["id"]
         previous = self.store.setting(name)
         if create:
@@ -464,7 +498,9 @@ class IntegrationConfigurations:
             normalized["version"] = 1
             value = deepcopy(normalized)
             value["_release"] = {"schema": 1, "published": False, "revision": 1,
-                                 "draft": normalized, "published_at": None}
+                                 "draft": normalized, "published_at": None,
+                                 "created_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+                                 "created_at_source": "created"}
         else:
             if previous is None:
                 raise ValueError("任务不存在或已删除，请显式新建任务。")
@@ -472,16 +508,29 @@ class IntegrationConfigurations:
                 raise ValueError("发布版本已改变，请重新载入后保存草稿。")
             self._check_revision(previous, config.get("revision"))
             old = self._draft_view(previous)
-            if self._content(normalized) == self._content(old):
+            if self._content(normalized) == self._content(old) and normalized.get("editor_state") == old.get("editor_state"):
                 return old
             value = deepcopy(previous)
             value["_release"] = dict(previous.get("_release", {}), schema=1,
                 published=previous.get("_release", {}).get("published", True),
                 revision=self._revision(previous) + 1, draft=normalized)
+            # A legacy task has no reliable historical creation date. Backfill
+            # only on its first actual successful edit (never reads/no-op saves
+            # or a client-provided timestamp), in the same atomic draft write.
+            raw_created = previous.get("_release", {}).get("created_at")
+            try:
+                reliable_created = bool(datetime.fromisoformat(raw_created).tzinfo)
+            except (TypeError, ValueError, OverflowError):
+                reliable_created = False
+            if not reliable_created:
+                value["_release"].update(
+                    created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
+                    created_at_source="first_modified")
         self.store.compare_and_put_setting(name, previous, value)
         return self._draft_view(value)
 
-    def publish(self, config_id: str, *, expected_version: int, expected_revision: int) -> dict:
+    def publish(self, config_id: str, *, expected_version: int, expected_revision: int,
+                target_metadata: dict | None = None) -> dict:
         name, previous = self._require_current(config_id, expected_version, expected_revision)
         draft = self._draft_view(previous)
         if not draft["has_unpublished_changes"]:
@@ -491,12 +540,20 @@ class IntegrationConfigurations:
         value.update(version=previous["version"] + 1 if published else 1,
                      enabled=bool(previous.get("enabled")) if published else False,
                      status=previous.get("status", "saved") if published else "saved")
+        if target_metadata is not None and any(row.get("use_target_default") for row in value["mappings"]):
+            # Server-refreshed publication evidence, never the client-supplied snapshot.
+            value["target_options"]["target_metadata_review"] = deepcopy(target_metadata)
         # Revalidate an active release before writing it, including nonempty mappings.
         IntegrationConfig.from_dict(value)
         value["_release"] = {"schema": 1, "published": True,
                              "revision": self._revision(previous) + 1,
+                             "created_at": previous.get("_release", {}).get("created_at"),
+                             "created_at_source": previous.get("_release", {}).get("created_at_source"),
                              "draft": IntegrationConfig.from_dict(dict(value, enabled=False, status="saved")).to_dict(),
                              "published_at": datetime.now(UTC).isoformat(timespec="seconds")}
+        if draft.get("editor_state"):
+            value["_release"]["editor_state"] = deepcopy(draft["editor_state"])
+            value["_release"]["draft"]["editor_state"] = deepcopy(draft["editor_state"])
         self.store.compare_and_put_setting(name, previous, value)
         return self._draft_view(value)
 
@@ -510,10 +567,10 @@ class IntegrationConfigurations:
         value = deepcopy(previous)
         value.update(enabled=enabled, status="enabled" if enabled else "disabled")
         IntegrationConfig.from_dict(value)
+        # Status changes do not create editing changes. Preserve an existing
+        # independent draft, but do not reconstruct an identical full copy.
         value["_release"] = dict(previous.get("_release", {}), schema=1, published=True,
-            revision=self._revision(previous) + 1,
-            draft=deepcopy(previous.get("_release", {}).get("draft") or
-                           IntegrationConfig.from_dict(dict(previous, enabled=False, status="saved")).to_dict()))
+            revision=self._revision(previous) + 1)
         self.store.compare_and_put_setting(name, previous, value)
         return self._draft_view(value)
 
@@ -527,6 +584,8 @@ class IntegrationConfigurations:
         value = deepcopy(previous)
         value["_release"] = dict(previous["_release"], revision=self._revision(previous) + 1,
             draft=IntegrationConfig.from_dict(dict(previous, enabled=False, status="saved")).to_dict())
+        if previous.get("_release", {}).get("editor_state"):
+            value["_release"]["draft"]["editor_state"] = deepcopy(previous["_release"]["editor_state"])
         self.store.compare_and_put_setting(name, previous, value)
         return self._draft_view(value)
 

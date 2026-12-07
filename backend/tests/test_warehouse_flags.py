@@ -17,6 +17,9 @@ def fixture():
     task = {"id": "yp-review-20261031-warehouse", "name": "Warehouse", "target_system": "kingdee", "target_type": "warehouse", "source_id": "yp", "source_database": "YP", "target_account": "account", "target_profile_id": "profile", "execution_mode": "manual", "schedule": "", "enabled": True, "status": "enabled", "source_entities": [{"kind": "table", "schema": "dbo", "name": "WMWH", "key": "RecordID"}], "joins": [], "filters": [], "mappings": [{"target": "Model."+key, "expression": {"kind": "constant", "value": value}, "target_type": "text", "scope": "header", "required": True, "use_target_default": False} for key, value in values.items()], "target_actions": ["Save"], "target_options": {"shared_context": {"constants": {}, "variables": {}}, "custom_user_option": {"untouched": True}}, "version": 12, "remark": "Keep user text"}
     remote = {"Entrys": [{"Key": "FBillHead", "EntityType": "HeadEntity", "Fields": [{"Key": path.split('.')[-1], "Name": path, "DefValue": "True" if path.endswith("FAvailableAlert") else "False", "MustInput": 0, "FieldType": 175, "ElementType": 8, "IsNewVisible": True, "IsNewLock": False} for path in WAREHOUSE_FLAGS]}]}
     catalog = {**merge_target_metadata("warehouse", remote), "form_id": "BD_STOCK", "account_id": "account", "profile_id": "profile", "source": "Kingdee.QueryBusinessInfo"}
+    # Synthetic target operation evidence; QueryBusinessInfo alone is insufficient.
+    for field in catalog["fields"]:
+        field["default_evidence"] = {"api_omission_allowed": True, "source": "test.target.operation"}
     return task, catalog
 
 
@@ -92,4 +95,12 @@ def test_unverified_default_or_binding_fails_closed(change):
     else:
         field["available"] = False
     with pytest.raises(ValueError):
+        upgrade_warehouse_flags(task, catalog)
+
+
+def test_legacy_migration_honors_explicit_target_omission_prohibition():
+    task, catalog = fixture()
+    for field in catalog["fields"]:
+        field["default_evidence"] = {"api_omission_allowed": False, "source":"test.target.operation"}
+    with pytest.raises(ValueError, match="Missing verified"):
         upgrade_warehouse_flags(task, catalog)

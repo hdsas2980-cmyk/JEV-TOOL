@@ -48,3 +48,5 @@ test('migration alignment exposes only named trusted-renderer capabilities',asyn
  for(const [name,action] of pairs){await assert.rejects(handlers['jev:'+name]({...event,sender:{}},payload));await handlers['jev:'+name](event,payload);assert.deepEqual(calls.at(-1),[action,payload]);}
  assert.equal(calls.length,4);
 });
+
+test('settings renderer helper is an explicit local asset',()=>{assert.equal(localAsset('jev-desktop://app/settings-ui.js'),'settings-ui.js');});

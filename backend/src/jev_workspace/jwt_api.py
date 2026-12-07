@@ -6,6 +6,13 @@ from .security import COOKIE_NAME, assert_same_origin, request_session, require_
 
 router = APIRouter()
 
+def ui_preferences(request: Request):
+    from .settings_api import MODULE_SPECS
+    spec = MODULE_SPECS["JEV_UI_NOTIFICATION_POSITION"]
+    value = getattr(request.app.state, "module_effective", {}).get("JEV_UI_NOTIFICATION_POSITION", spec["default"])
+    return {"notification_position": value if value in spec["options"] else spec["default"]}
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=1, max_length=80)
@@ -23,10 +30,10 @@ def login(request: Request, response: Response, payload: LoginRequest):
     if current.role in {"admin", "collection"}:
         auth.logout(request.cookies.get(COOKIE_NAME, ""))
         response.set_cookie(COOKIE_NAME, token, max_age=auth.lifetime, httponly=True,
-                            secure=request.app.state.settings.secure_cookie, samesite="strict", path="/")
+                            secure=(request.app.state.settings.secure_cookie or request.url.scheme == "https"), samesite="strict", path="/")
     return {"authenticated": True, "username": current.username, "role": current.role,
             "access_token": token, "token_type": "bearer", "expires_in": auth.lifetime,
-            "csrf_token": current.csrf}
+            "csrf_token": current.csrf, "ui_preferences": ui_preferences(request)}
 
 @router.get("/v1/workspace/session")
 def session(request: Request):
@@ -35,7 +42,7 @@ def session(request: Request):
     if not current or current.role not in {"admin", "collection"}:
         return {"authenticated": False, **({"setup_required": True} if not request.app.state.auth.store.read()["password_hash"] else {})}
     return {"authenticated": True, "username": current.username, "role": current.role,
-            "access_token": token, "token_type": "bearer", "csrf_token": current.csrf}
+            "access_token": token, "token_type": "bearer", "csrf_token": current.csrf, "ui_preferences": ui_preferences(request)}
 
 @router.post("/v1/auth/logout")
 @router.post("/v1/workspace/logout")
@@ -47,7 +54,7 @@ def logout(request: Request, response: Response):
     if "authorization" not in request.headers:
         require_management_session(request, roles=("admin", "collection"))
     request.app.state.auth.logout(token)
-    response.delete_cookie(COOKIE_NAME, path="/", secure=request.app.state.settings.secure_cookie,
+    response.delete_cookie(COOKIE_NAME, path="/", secure=(request.app.state.settings.secure_cookie or request.url.scheme == "https"),
                            httponly=True, samesite="strict")
     return {"authenticated": False}
 

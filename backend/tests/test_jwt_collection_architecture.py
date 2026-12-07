@@ -119,3 +119,13 @@ def test_old_credential_forms_are_rejected_across_modules(tmp_path,path):
         token=login(client)
         assert client.get(path+'?access_token='+token).status_code==401
         assert client.get(path,headers={'JEV-API-KEY':'retired'}).status_code==401
+
+def test_login_and_restored_session_share_readonly_ui_preferences(tmp_path):
+    with TestClient(create_app(Settings(root=tmp_path))) as client:
+        client.app.state.module_effective['JEV_UI_NOTIFICATION_POSITION'] = 'bottom-center'
+        result = client.post('/v1/auth/login', json={'username': 'admin', 'password': PASSWORD})
+        assert result.status_code == 200
+        expected = {'notification_position': 'bottom-center'}
+        assert result.json()['ui_preferences'] == expected
+        assert client.get('/v1/workspace/session').json()['ui_preferences'] == expected
+        assert client.get('/v1/workspace/settings').status_code == 410

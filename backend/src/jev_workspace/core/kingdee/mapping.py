@@ -99,10 +99,8 @@ def validate_mapping(config: dict) -> dict:
         raise ValueError("主从映射必须且只能对应一个明细数组。")
     if config["entity"] != "material_group" and not all(p.startswith("Model.") for p in targets):
         raise ValueError("保存字段必须位于 Model 下；操作开关不属于来源字段映射。")
-    if config["entity"] == "material_group" and not set(targets) <= {
-        "GroupFieldKey", "GroupPkId", "FParentId", "FNumber", "FName", "FDescription",
-    }:
-        raise ValueError("分组使用 GroupSave 字段，不使用 Model。")
+    if config["entity"] == "material_group" and any("." in p or "[]" in p for p in targets):
+        raise ValueError("分组使用 GroupSave 顶层操作参数，不使用 Model 或明细数组。")
     if config["entity"] in {"purchase_order", "purchase_in_stock"} and not config.get("detail"):
         raise ValueError("供应链映射必须提供明细，禁止生成空明细单据。")
     push = config.get("push") or {}

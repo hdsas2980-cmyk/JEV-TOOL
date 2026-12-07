@@ -28,8 +28,13 @@ test('通知宿主属于活动模态窗，重绘和关闭后恢复同一组通�
 });
 
 test('错误通知不自动消失，通知与确认复用组件库',()=>{
-  assert.ok(component.includes('appendTo: notificationHost()'));
-  assert.ok(component.includes('appendTo: activeDialog()'));
+  assert.ok(component.includes('const host = notificationHost()'));
+  assert.ok(component.includes('appendTo: host'));
+  assert.ok(component.includes('appendTo: layer.element'));
+  assert.ok(component.includes('createConfirmationLayer(title)'));
+  assert.ok(component.includes('layer.dispose()'));
+  assert.ok(component.includes('messageStyles'));
+  assert.ok(component.includes('data-feedback-styles'));
   assert.ok(component.includes("tone === 'error' || String(message).length > 160 ? 0"));
   assert.equal(feedbackTone('测试失败',true),'error');
   assert.equal(feedbackTone('检查通过。'),'success');

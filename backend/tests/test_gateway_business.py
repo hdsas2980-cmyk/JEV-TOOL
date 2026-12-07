@@ -425,3 +425,56 @@ def test_visual_fixture_uses_current_authoritative_action_catalog():
     from jev_workspace.gateway.actions import CATALOG
     fixture = Path(__file__).parents[2] / "frontend/tests/fixtures/gateway-business-actions.json"
     assert json.loads(fixture.read_text(encoding="utf-8")) == list(CATALOG)
+
+@pytest.mark.parametrize("transport", ["json", "query"])
+def test_explicit_business_number_reaches_service_without_becoming_record_id(business, monkeypatch, transport):
+    client, calls = business
+    def trigger(task, *, selector):
+        calls.append((task, selector))
+        return {"status":"saved", "trigger_task_id":task, "command_id":"business-command"}
+    monkeypatch.setattr(client.app.state.kingdee_service, "trigger_task", trigger)
+    payload = {"task_id":"t", "business_no":"CGDD000003"}
+    response = client.post(EXECUTE, **({"json":payload} if transport == "json" else {"params":payload}))
+    assert response.status_code == 200, response.text
+    assert calls == [("t", {"business_no":"CGDD000003"})]
+    assert response.json()["record_id"] is None
+
+
+@pytest.mark.parametrize("payload", [
+    {"task_id":"t"},
+    {"task_id":"t","record_id":"r","business_no":"B"},
+    {"task_id":"t","business_no":" "},
+    {"task_id":"t","business_no":"B\n"},
+    {"task_id":" ","record_id":"r"},
+    {"task_id":"t","business_no":12},
+    {"task_id":"t","business_no":True},
+])
+def test_external_selector_invalid_json_never_dispatches(business,payload):
+    client,calls=business
+    assert client.post(EXECUTE,json=payload).status_code == 422
+    assert calls == []
+
+
+@pytest.mark.parametrize("query", [
+    [("task_id","t")],
+    [("task_id","t"),("record_id","r"),("business_no","B")],
+    [("task_id","t"),("business_no"," ")],
+    [("task_id","t"),("business_no","B\n")],
+    [("task_id","t"),("business_no","B"),("business_no","B2")],
+])
+def test_external_selector_invalid_query_never_dispatches(business,query):
+    client,calls=business
+    assert client.post(EXECUTE,params=query).status_code == 422
+    assert calls == []
+
+
+def test_business_selector_rejection_preserves_parameter_name(business,monkeypatch):
+    client,_=business
+    def reject(*args,**kwargs):
+        raise KingdeeRequestError("当前任务只允许record_id")
+    monkeypatch.setattr(client.app.state.kingdee_service,"trigger_task",reject)
+    response=client.post(EXECUTE,json={"task_id":"t","business_no":"B"})
+    assert response.status_code == 409
+    details=response.json()["details"]
+    assert details["business_no"] == "B"
+    assert "source_record_id" not in details

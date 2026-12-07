@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from jev_workspace.core.api.auth import (
@@ -21,7 +21,20 @@ class FixedExternalTriggerRequest(BaseModel):
     """Only caller-owned business identity; operational IDs belong to JEV."""
     model_config = ConfigDict(extra="forbid")
     task_id: str = Field(min_length=1, max_length=64, strict=True)
-    record_id: str = Field(min_length=1, max_length=128, strict=True)
+    record_id: str | None = Field(default=None, min_length=1, max_length=128, strict=True)
+    business_no: str | None = Field(default=None, min_length=1, max_length=128, strict=True)
+
+    @model_validator(mode="after")
+    def validate_selector(self):
+        if (self.record_id is None) == (self.business_no is None):
+            raise ValueError("record_id 与 business_no 必须且只能提供一个。")
+        for value in (self.task_id, self.record_id, self.business_no):
+            if value is not None and (not value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+                raise ValueError("任务及定位值不能为空白或包含控制字符。")
+        return self
+
+    def selector(self):
+        return {"record_id": self.record_id} if self.record_id is not None else {"business_no": self.business_no}
 
 
 trigger_router = APIRouter(prefix="/v1/nx/integration", tags=["nx-integration"])
@@ -108,33 +121,43 @@ async def execute_external_task_fixed(
     payload: Annotated[FixedExternalTriggerRequest | None, Body()] = None,
     task_id: str | None = Query(default=None, min_length=1, max_length=64),
     record_id: str | None = Query(default=None, min_length=1, max_length=128),
+    business_no: str | None = Query(default=None, min_length=1, max_length=128),
     compact: bool = Query(default=False),
 ) -> JSONResponse:
-    """JWT Bearer authentication, with a fixed URL and two business fields."""
+    """Fixed URL; one explicitly named selector matching the published task."""
     del compact  # All responses are the same safe scalar envelope.
     if not has_valid_access_token(request):
         return invalid_access_token_response("任务触发需要有效的 JWT；仅支持 Authorization: Bearer 请求头。")
-    unknown = set(request.query_params) - {"task_id", "record_id", "compact"}
-    if unknown or (payload is not None and (task_id is not None or record_id is not None)):
+    allowed = {"task_id", "record_id", "business_no", "compact"}
+    unknown = set(request.query_params) - allowed
+    repeated = any(len(request.query_params.getlist(key)) > 1 for key in allowed)
+    mixed = payload is not None and any(value is not None for value in (task_id, record_id, business_no))
+    if unknown or repeated or mixed:
         return JSONResponse(status_code=422, headers=NO_STORE, content={
             "error": "invalid_external_request",
-            "message": "业务参数只允许 task_id 和 record_id；请仅用 JSON Body 或 Query 一种方式传入。",
+            "message": "使用 task_id + record_id 或 task_id + business_no；禁止重复参数、同时传两种定位值或混用JSON和Query。",
             "details": {},
         })
     if payload is None:
-        if task_id is None or record_id is None:
+        try:
+            payload = FixedExternalTriggerRequest(task_id=task_id, record_id=record_id, business_no=business_no)
+        except ValidationError:
             return JSONResponse(status_code=422, headers=NO_STORE, content={
-                "error": "invalid_external_request", "message": "必须提供 task_id 和 record_id。", "details": {},
+                "error": "invalid_external_request",
+                "message": "必须提供task_id及一种有效定位值：record_id或business_no。",
+                "details": {},
             })
-        payload = FixedExternalTriggerRequest(task_id=task_id, record_id=record_id)
     try:
         result = await run_in_threadpool(
             request.app.state.kingdee_service.trigger_task,
-            payload.task_id, selector={"record_id": payload.record_id},
+            payload.task_id, selector=payload.selector(),
         )
     except KingdeeRequestError as error:
         error.details.setdefault("task_id", payload.task_id)
-        error.details.setdefault("source_record_id", payload.record_id)
+        if payload.record_id is not None:
+            error.details.setdefault("source_record_id", payload.record_id)
+        else:
+            error.details.setdefault("business_no", payload.business_no)
         return _error(error)
     completed = result.get("status") in {"saved", "submitted", "audited", "completed"}
     status_code = 200 if completed else 409 if result.get("status") in {"failed", "unknown"} else 202

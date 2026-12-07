@@ -41,6 +41,10 @@ def write_seed(bundle):
     bundle = Path(bundle)
     target = bundle / "initial-data/sqlite.db"
     snapshot(bundle / "sqlite.db", target)
+    with closing(sqlite_connect(target)) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if db.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower() != "delete":
+            raise ReleaseError("初装配置库未能固化；禁止发布依赖WAL的种子。")
     atomic_json(target.parent / "manifest.json", {
         "format": "jev-configuration-seed-v1", "sha256": digest(target),
         "settings_count": check_database(target), "policy": "first_install_only"})

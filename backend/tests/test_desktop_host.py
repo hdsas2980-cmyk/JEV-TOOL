@@ -181,3 +181,18 @@ def test_job_membership_never_treats_current_test_runner_as_owned():
         assert not job.contains_pid(0)
     finally:
         job.close();child.wait(timeout=10)
+
+
+@pytest.mark.parametrize("detail,code", [
+    ("请先正常停止当前实例，再切换版本或配置；不会强制结束。", "service_must_stop"),
+    ("开发环境只能监听本机回环地址。", "development_loopback_only"),
+    ("SyntheticSecret", "operation_failed"),
+])
+def test_known_settings_errors_cross_host_as_codes_only(detail, code):
+    from fastapi import HTTPException
+    class Failing(Controller):
+        def dispatch(self, action, payload=None):
+            raise HTTPException(409, detail)
+    _, rows, _, _ = run('{"id":1,"action":"save-settings","payload":{"values":{}}}\n', Failing())
+    assert rows[1] == {"id": 1, "ok": False, "error_code": code}
+    assert "SyntheticSecret" not in str(rows)

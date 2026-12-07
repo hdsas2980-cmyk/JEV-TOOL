@@ -23,10 +23,14 @@ test('覆盖26个唯一接口（运行参数迁至GUI）（旧考勤管理和外
     }
   }
 });
-test('NX触发只要求两个字符串业务参数，鉴权单独描述', () => {
+test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () => {
   const ex = apiExample(get('integration-execute'));
   assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});
-  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id']);
+  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no']);
+  const business = apiExample(get('integration-execute'), 'business_no');
+  assert.deepEqual(business.request.body, {task_id:'{{task_id}}',business_no:'{{business_no}}'});
+  assert.equal(Object.hasOwn(business.request.body, 'record_id'), false);
+  assert.match(get('integration-execute').notes.join(' '), /必须与任务定位方式一致/);
   assert.ok(integrationTriggerFields.every(x => x.type === 'string'));
   assert.match(integrationTriggerFields[0].description, /自动/);
   assert.match(integrationCommandFields.find(x => x.name === 'delivery_status').description, /不是目标对象/);

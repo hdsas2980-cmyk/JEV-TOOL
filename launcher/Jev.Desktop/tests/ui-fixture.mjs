@@ -8,13 +8,14 @@ export function fixture(){
  let revision=1,running=false,closed=false,legacyStatus=null;const control={failNextSettingsRead:false};
  const settings={revision:'1'.repeat(64),account:{username:'admin',revision:1},items:[
   item('JEV_HOST','监听地址','127.0.0.1'),item('JEV_PORT','服务端口','8766','integer','system',{minimum:1,maximum:65535}),
-  item('JEV_DEPLOYMENT_PROFILE','部署模式','production','choice','security',{options:{production:'生产',development:'开发（仅本机）'}}),
+  item('JEV_DEPLOYMENT_PROFILE','部署模式','production','choice','security',{options:{production:'生产（默认允许局域网）',development:'开发（仅本机）'},help:'切换模式会设置默认监听地址；保存并重启生效，不自动修改防火墙。'}),
   item('JEV_COOKIE_SECURE','仅HTTPS传输管理会话','false','boolean','system'),item('JEV_JWT_TTL_SECONDS','JWT有效期（秒）','1800','integer','security',{minimum:300,maximum:86400}),
   item('JEV_STORAGE_TARGET','运行数据库目标（迁移后切换）','sqlite','choice','data',{options:{sqlite:'SQLite',mssql:'SQL Server',mysql:'MySQL'}}),
   item('JEV_STORAGE_HOST','数据库主机','localhost','text','data'),item('JEV_STORAGE_PORT','数据库端口','0','integer','data'),item('JEV_STORAGE_DATABASE','数据库名称','JEV','text','data'),item('JEV_STORAGE_USERNAME','数据库账号','jev','text','data'),item('JEV_STORAGE_PASSWORD','数据库密码','','secret','data'),
+  item('JEV_STORAGE_TLS_CA','MySQL TLS CA证书','','text','data'),item('JEV_STORAGE_BACKUP_TOOL','MySQL备份工具','','text','data'),
   item('JEV_BACKUP_ENABLED','自动备份（服务运行时）','false','boolean','data'),item('JEV_BACKUP_INTERVAL_HOURS','备份间隔（小时）','24','integer','data'),item('JEV_BACKUP_INCLUDE_CACHE','备份包含缓存','true','boolean','data'),
  ]};
- const moduleSettings={revision:'2'.repeat(64),groups:[{key:'ocr',label:'OCR 参数'},{key:'gateway',label:'网关参数'}],items:[item('JEV_OCR_WARMUP','启动时预热识别模型','false','boolean','ocr'),item('JEV_GATEWAY_ENABLED','启用网关服务','true','boolean','gateway')]};
+ const moduleSettings={revision:'2'.repeat(64),groups:[{key:'interface',label:'界面通知'},{key:'ocr',label:'OCR 参数'},{key:'gateway',label:'网关参数'}],items:[item('JEV_UI_NOTIFICATION_POSITION','工作台通知位置','top-right','choice','interface',{options:{'top-right':'右上','bottom-left':'左下'}}),item('JEV_OCR_WARMUP','启动时预热识别模型','false','boolean','ocr'),item('JEV_GATEWAY_ENABLED','启用网关服务','true','boolean','gateway')]};
  const status=()=>({root,ready:running,status:running?'running':'stopped',pid:running?12345:null,url:'http://127.0.0.1:8766',profile:{release_id:'隔离界面验证',test_only:true}});
  const data=()=>({engine:'sqlite',layout:'unified',external_switch_available:false,external_rollback_available:false,core_import_available:true,
   backup_directory:join(root,'backups'),backup_consistency:'在线备份逐库一致；跨库时间点一致备份请先停服。',backups:[{id:'synthetic-backup',created_at:'2026-12-03T08:00:00Z'}],files:[{role:'core',path:join(root,'sqlite.db'),bytes:536576},{role:'cache',path:join(root,'cache.db'),bytes:204800}]});
@@ -26,7 +27,7 @@ export function fixture(){
    if(action==='close'){if(running)throw Error('测试服务未停止');closed=true;return {closed:true};}
    if(['status','settings','data-status'].includes(action))return read(action);
    if(action==='save-module-settings'){if(payload.expected_revision!==moduleSettings.revision)throw Error('配置已变化');for(const [key,value] of Object.entries(payload.values)){const item=moduleSettings.items.find(x=>x.key===key);if(!item)throw Error('未知运行参数');item.value=value;}moduleSettings.revision=String(++revision).padStart(64,'0');return structuredClone(moduleSettings);}
-   if(action==='save-settings'){if(payload.expected_revision!==settings.revision)throw Error('配置已变化');for(const [key,value] of Object.entries(payload.values)){const target=settings.items.find(x=>x.key===key);if(!target)throw Error('未知参数');target.value=value;}settings.revision=String(++revision).padStart(64,'0');return structuredClone(settings);}
+   if(action==='save-settings'){if(running&&(Object.hasOwn(payload.values,'JEV_HOST')||Object.hasOwn(payload.values,'JEV_PORT')))throw Error('必须先停止服务');if(payload.expected_revision!==settings.revision)throw Error('配置已变化');for(const [key,value] of Object.entries(payload.values)){const target=settings.items.find(x=>x.key===key);if(!target)throw Error('未知参数');target.value=value;}settings.revision=String(++revision).padStart(64,'0');return structuredClone(settings);}
    if(action==='reveal-secret')return {value:'SyntheticOnly!123',available:true};
    if(action==='data-test')return {connected:true};if(action==='data-verify')return {verified:true};
    if(action==='data-preflight')return {ready_for_external_migration:false,blockers:[{code:'target-engine',message:'请选择MSSQL或MySQL迁移目标'}],message:'隔离数据：迁移条件未满足'};
@@ -43,7 +44,7 @@ export function fixture(){
    if(action==='data-legacy-restore-preview')return {id:'d'.repeat(32),files:legacyFiles,current_business_overwritten:false};
    if(action==='data-legacy-restore'){if(payload.confirm!==true||payload.id!=='d'.repeat(32))throw Error('Explicit confirmation required');legacyStatus='restored';return {restored:true};}
    if(action==='data-backup')return {id:'synthetic-backup'};
-   if(action==='auth-reset')return {username:payload.username,revision:++settings.account.revision};
+   if(action==='auth-reset'){control.resetCount=(control.resetCount||0)+1;control.resetMatchesDefault=payload.password==='lI@223344'&&payload.confirmation===payload.password;return {username:payload.username,revision:++settings.account.revision};}
    throw Error('未实现的隔离操作');
   }finally{this.busy=false;}},async finish(){return this.execute('close');}};
  return {control,installation:{root,startupAllowed:false},host,reader:{read,close(){}}};

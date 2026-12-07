@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from jev_workspace.core.integrations.configuration import execution_setting
+from jev_workspace.core.integrations.task_storage import compact_task_setting
 from jev_workspace.core.integrations.execution_scope import measured
 from jev_workspace.core.persistence import json_dumps, json_loads, utc_now
 from jev_workspace.db_drivers import sqlite_connect
@@ -693,9 +694,13 @@ class KingdeeStore:
                 )
         return self.get(outbox_id)
 
+    @staticmethod
+    def _setting_json(name: str, value: dict) -> str:
+        return json_dumps(compact_task_setting(name, value))
+
     def put_setting(self, name: str, value: dict[str, Any]) -> None:
         with self._lock, self._connection:
-            statement = self.dml.upsert_setting(name, json_dumps(value))
+            statement = self.dml.upsert_setting(name, self._setting_json(name, value))
             self._connection.execute(statement.sql, statement.params)
 
     def compare_and_put_setting(
@@ -710,8 +715,8 @@ class KingdeeStore:
                 current = json_loads(row[0], {}) if row else None
                 if current != expected:
                     raise ValueError("配置已被其他操作修改，请重新载入后再保存。")
-                statement = (self.dml.insert_setting(name, json_dumps(value)) if row is None
-                             else self.dml.upsert_setting(name, json_dumps(value)))
+                statement = (self.dml.insert_setting(name, self._setting_json(name, value)) if row is None
+                             else self.dml.upsert_setting(name, self._setting_json(name, value)))
                 self._connection.execute(statement.sql, statement.params)
         except Exception as exc:
             # Under MySQL READ COMMITTED an absent key has no gap lock. A unique
@@ -738,7 +743,7 @@ class KingdeeStore:
                 raise ValueError("配置已被其他操作修改，请重新载入后再归档。")
             statement = self.dml.insert_setting(archive_name, json_dumps(archive))
             self._connection.execute(statement.sql, statement.params)
-            statement = self.dml.upsert_setting(name, json_dumps(value))
+            statement = self.dml.upsert_setting(name, self._setting_json(name, value))
             self._connection.execute(statement.sql, statement.params)
 
     def compare_and_archive_settings(self, expected: dict, replacements: dict,
@@ -761,9 +766,9 @@ class KingdeeStore:
                 if value is None:
                     statement = self.dml.delete_setting(name)
                 elif existing[name]:
-                    statement = self.dml.upsert_setting(name, json_dumps(value))
+                    statement = self.dml.upsert_setting(name, self._setting_json(name, value))
                 else:
-                    statement = self.dml.insert_setting(name, json_dumps(value))
+                    statement = self.dml.insert_setting(name, self._setting_json(name, value))
                 self._connection.execute(statement.sql, statement.params)
 
     def put_integration_run(self, summary: dict) -> None:

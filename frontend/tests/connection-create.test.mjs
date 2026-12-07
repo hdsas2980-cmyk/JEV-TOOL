@@ -9,7 +9,7 @@ test('integration connection pages expose create actions and generated immutable
   assert.match(main,/data-action="new-target-connection"/);
   assert.match(main,/openConnectionEditor\('source', null, reloadCurrentPage\(\)\)/);
   assert.match(main,/openConnectionEditor\('target', null, reloadCurrentPage\(\)\)/);
-  assert.match(editor,/crypto\.randomUUID\(\)/);
+  assert.match(editor,/createUuid\(\)/);
   assert.match(editor,/field\('连接 ID','id',draft\.id,'readonly'\)/);
   assert.match(editor,/saved\?'':'required'/);
 });

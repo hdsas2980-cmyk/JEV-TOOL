@@ -265,6 +265,9 @@ def test_unit_preflight_requires_group_and_base_then_checks_duplicate(monkeypatc
     observed = []
 
     class Reader:
+        def business_info(self, form):
+            return {"Id": form, "PkFieldName": "FCustomIdentity", "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": []}]}
+
         def exact_code_exists(self, form_id, field, value):
             observed.append((form_id, field, value))
             return (form_id, value) in {
@@ -292,6 +295,9 @@ def test_unit_preflight_requires_group_and_base_then_checks_duplicate(monkeypatc
 )
 def test_unit_preflight_blocks_incomplete_dependencies(monkeypatch, payload, existing, message):
     class Reader:
+        def business_info(self, form):
+            return {"Id": form, "PkFieldName": "FCustomIdentity", "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": []}]}
+
         def exact_code_exists(self, form_id, field, value):
             return (form_id, value) in existing
 

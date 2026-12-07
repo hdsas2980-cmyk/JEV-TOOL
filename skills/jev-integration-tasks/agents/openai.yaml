@@ -1,0 +1,4 @@
+interface:
+  display_name: "JEV 集成任务"
+  short_description: "JEV integration contracts, regression and release safety"
+  default_prompt: "Use $jev-integration-tasks to inspect, configure, test, or release JEV integration tasks against target-owned contracts."

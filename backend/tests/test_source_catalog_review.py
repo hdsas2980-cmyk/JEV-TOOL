@@ -244,7 +244,7 @@ def test_publish_api_blocks_live_directory_drift_and_keeps_task_disabled(
     assert updated.status_code == 200, updated.text
 
     service = admin.app.state.kingdee_service
-    monkeypatch.setattr(management, "validate_target", lambda _config: None)
+    monkeypatch.setattr(management, "validate_target", lambda _config, **_options: None)
     monkeypatch.setattr(
         management, "refresh_task_target_fields", lambda _request, _value: []
     )
@@ -314,7 +314,7 @@ def test_publish_api_blocks_incomplete_trigger_identity(
     created = admin.post("/v1/integration/tasks", json=config)
     assert created.status_code == 200, created.text
     task = created.json()
-    monkeypatch.setattr(management, "validate_target", lambda _config: None)
+    monkeypatch.setattr(management, "validate_target", lambda _config, **_options: None)
 
     response = admin.post(
         f"/v1/integration/tasks/{task['id']}/publish",
@@ -428,6 +428,7 @@ def test_domain_preflight_reports_real_configuration_error_even_with_legacy_pend
     from jev_workspace.core.integrations.preview import validate_target
     from jev_workspace.public_errors import public_error
     config["target_options"]["pending_confirmations"] = ["核对组织"]
+    config["mappings"] = []  # a real structural error, not local required fields
     with pytest.raises(ValueError) as captured:
         validate_target(IntegrationConfig.from_dict(config))
     text = str(captured.value)

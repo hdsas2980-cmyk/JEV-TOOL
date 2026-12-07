@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#06b176" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2306b176'/%3E%3Cpath d='M40 14v27c0 9-5 14-14 14-6 0-10-2-13-6l8-6c1 3 3 4 5 4 3 0 5-2 5-6V14z' fill='white'/%3E%3C/svg%3E" />
+    <title>任务列表实际工作台隔离验收</title>
+    <meta name="description" content="JEV 企业数据连接与自动化工作台，集中管理数据采集、文字识别、系统集成与 API 服务。连接业务数据，让自动化落地。" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="auth-loading" class="auth-loading" role="status">正在验证登录状态…</div>
+    <noscript>请启用 JavaScript 后登录 JEV 工作台。</noscript>
+    <div id="app" class="app-shell jev-controls" hidden>
+      <header class="app-header" aria-label="工作台主导航">
+        <a class="brand" href="#home" data-module="home" aria-label="JEV工作台首页">
+          <span class="brand-mark" aria-hidden="true">J</span>
+          <span><strong class="brand-name">JEV工作台</strong><small class="brand-caption">数据与服务管理</small></span>
+        </a>
+        <nav id="sidebar-nav" class="header-nav" aria-label="工作台模块"></nav>
+        <div class="header-right">
+          <div class="header-context"><strong id="header-module-title">首页</strong><span id="header-context-title">运行概览</span></div>
+          <div class="connection-indicator" id="connection-indicator"><i class="status-dot status-dot-muted"></i><span>服务未检查</span></div>
+          <div class="header-session" id="session-controls"></div>
+        </div>
+      </header>
+
+      <main class="app-workspace">
+        <nav id="page-navigation" class="page-navigation" aria-label="页面位置与返回" hidden></nav>
+        <section class="content-area" id="content-area" aria-live="polite"></section>
+      </main>
+      <div class="service-status-live" aria-live="polite"><strong id="status-text">就绪</strong><span id="status-detail">正在等待服务状态</span></div>
+    </div>
+    <div id="component-layer" aria-live="polite"></div>
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+    <script type="module" src="./task-list-workspace.js"></script>
+  </body>
+</html>

@@ -138,3 +138,37 @@ def test_internal_storage_switch_updates_managed_hash(managed):
     _write_internal_setting(root / "jev.env", "JEV_STORAGE_ENGINE", "mysql")
     assert controller.profile("production")["config_hash"] == digest(root / "jev.env")
     assert read_config(root / "jev.env")[1]["JEV_STORAGE_ENGINE"] == "mysql"
+
+
+@pytest.mark.parametrize("modern", [False, True])
+def test_lan_save_running_rolls_back_then_stopped_synchronizes_identity(tmp_path, monkeypatch, modern):
+    from jev_workspace.desktop_errors import desktop_error
+    from jev_workspace.releases.store import atomic_json
+    store = tmp_path / "install" / ".installation" if modern else tmp_path / "store"
+    if modern:
+        atomic_json(store / "installation.json", {"format": "jev-installation-v2"})
+    controller = ReleaseController(store)
+    controller.store.register(bundle(tmp_path), "r1")
+    profile = controller.create_profile("production", "r1", 18765)
+    root = controller.data(profile)
+    original_env = (root / "jev.env").read_bytes()
+    import sqlite3
+    with sqlite3.connect(root / "sqlite.db") as db:
+        db.execute("CREATE TABLE retained_task (name TEXT)")
+        db.execute("INSERT INTO retained_task VALUES ('keep-me')")
+    original_db = (root / "sqlite.db").read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(ReleaseController, "state", lambda *args: {"pid": 42})
+        with pytest.raises(HTTPException) as failed:
+            save(root, {"JEV_HOST": "0.0.0.0"})
+        assert desktop_error(failed.value)["error_code"] == "service_must_stop"
+        assert (root / "jev.env").read_bytes() == original_env
+        assert controller.profile("production") == profile
+    save(root, {"JEV_HOST": "0.0.0.0"})
+    after = controller.profile("production")
+    assert after["host"] == "0.0.0.0"
+    assert after["config_hash"] == digest(root / "jev.env")
+    assert read_config(root / "jev.env")[1]["JEV_HOST"] == "0.0.0.0"
+    assert after["revision"] == profile["revision"] + 1
+    assert controller.status("production")["status"] == "stopped"
+    assert (root / "sqlite.db").read_bytes() == original_db

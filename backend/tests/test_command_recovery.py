@@ -219,15 +219,15 @@ def test_group_history_queries_directory_not_material_document(delivered, monkey
     profile = {"id": "target", "system": "kingdee", "base_url": "http://test.invalid/K3Cloud", "account_id": "acct"}
     profiles = TargetProfiles(service.store)
     monkeypatch.setattr(profiles, "_get", lambda _: profile)
-    inspection = SimpleNamespace(material_groups=lambda: rows,
+    inspection = SimpleNamespace(group_records=lambda form, field: rows,
         document_status=lambda *args: (_ for _ in ()).throw(AssertionError("must not query material document")))
     monkeypatch.setattr(profiles, "readonly_inspection", lambda _: (inspection, {}))
-    result = profiles.command_document_status(reference_binding(profile), "BD_MATERIAL", "9001", "material_group")
+    result = profiles.command_document_status(reference_binding(profile), "BD_MATERIAL", "9001", "material_group", {"GroupFieldKey": "FCustomGrouping"})
     assert result["kingdee_document_exists"] is exists
     assert result["kingdee_status_verified"] is False
     assert "target_data_json" not in result
     with pytest.raises(ValueError, match="改变"):
-        profiles.command_document_status({**reference_binding(profile), "account_id": "other"}, "BD_MATERIAL", "9001", "material_group")
+        profiles.command_document_status({**reference_binding(profile), "account_id": "other"}, "BD_MATERIAL", "9001", "material_group", {"GroupFieldKey": "FCustomGrouping"})
 
 
 def test_group_catalog_failure_remains_unknown(delivered, monkeypatch):
@@ -235,7 +235,7 @@ def test_group_catalog_failure_remains_unknown(delivered, monkeypatch):
     profile = {"id": "target", "system": "kingdee", "base_url": "http://test.invalid/K3Cloud", "account_id": "acct"}
     profiles = TargetProfiles(service.store)
     monkeypatch.setattr(profiles, "_get", lambda _: profile)
-    monkeypatch.setattr(profiles, "readonly_inspection", lambda _: (SimpleNamespace(material_groups=lambda: [{"FID": 9001}]), {}))
+    monkeypatch.setattr(profiles, "readonly_inspection", lambda _: (SimpleNamespace(group_records=lambda form, field: [{"FID": 9001}]), {}))
     service.store._connection.execute("UPDATE kingdee_outbox SET document_type='material_group', form_id='BD_MATERIAL' WHERE outbox_id=?", (command,))
     service.store._connection.commit()
     service.targets = profiles
@@ -302,14 +302,24 @@ def test_real_group_status_adapter_allows_deleted_group_retrigger(monkeypatch):
     service, target = configured_service(monkeypatch)
     try:
         saved = service.configurations.get("task-po")
-        saved.update(target_type="material_group", target_actions=["Save"])
+        saved.update(target_type="material_group", target_actions=["Save"], mappings=[
+            {"target":path,"target_type":"text","scope":"header","required":True,
+             "expression":{"kind":"constant","value":value}}
+            for path,value in [("GroupFieldKey","FMaterialGroup"),("FNumber","G1"),("FName","group")]
+        ])
         service.configurations.save(saved)
+        service.targets.readonly_inspection = lambda config: (SimpleNamespace(business_info=lambda form: {
+            "Id": form, "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": [{"Key": "FMaterialGroup", "GroupFieldTableName": "T_GROUP"}]}]
+        }), "isolated-group-target")
+        service.sources.integration_preview = lambda config, **kw: {
+            "status": "sample_validated", "errors": [], "has_more": False,
+            "documents": [{"data": {"GroupFieldKey": "FMaterialGroup", "FNumber": "G1", "FName": "group"}}]}
         target.group_save = target.save
         first = service.trigger_task("task-po", selector={"record_id": "-7"})
         profile = {"id": "target", "system": "kingdee", "base_url": "http://test.invalid/K3Cloud", "account_id": "acct"}
         profiles = TargetProfiles(service.store)
         monkeypatch.setattr(profiles, "_get", lambda _: profile)
-        monkeypatch.setattr(profiles, "readonly_inspection", lambda _: (SimpleNamespace(material_groups=list), {}))
+        monkeypatch.setattr(profiles, "readonly_inspection", lambda _: (SimpleNamespace(group_records=lambda form, field: []), {}))
         service.targets.command_document_status = profiles.command_document_status
         second = service.trigger_task("task-po", selector={"record_id": "-7"})
         assert second["command_id"] != first["command_id"]

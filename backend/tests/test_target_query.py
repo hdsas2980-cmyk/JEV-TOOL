@@ -45,8 +45,8 @@ class Reader:
         assert method == "View"
         return {"Result": {"ResponseStatus": {"IsSuccess": True}, "Result": self.model}}
 
-    def material_groups(self):
-        self.calls.append(("QueryGroupInfo", "BD_MATERIAL"))
+    def group_records(self, form_id, group_field_key):
+        self.calls.append(("QueryGroupInfo", form_id, group_field_key))
         return [{"FID": 7, "FNUMBER": "G01", "FNAME": "原料"}]
 
 
@@ -125,11 +125,11 @@ def test_no_document_status_does_not_claim_verified_or_missing():
 @pytest.mark.parametrize("selector", [{"target_id": "7"}, {"target_number": "g01"}])
 def test_group_never_reads_material_document_with_the_same_id(selector):
     reader = Reader()
-    result = read_target_document(reader, "BD_MATERIAL", "material_group", **selector)
+    result = read_target_document(reader, "BD_MATERIAL", "material_group", group_field_key="FCustomGrouping", **selector)
     assert result["kingdee_query_status"] == "not_applicable"
     assert result["kingdee_document_exists"] is True
     assert result["target_data_format"] == "kingdee_group"
-    assert reader.calls == [("QueryGroupInfo", "BD_MATERIAL")]
+    assert reader.calls == [("QueryGroupInfo", "BD_MATERIAL", "FCustomGrouping")]
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"target_id": "1", "target_number": "x"},
@@ -196,6 +196,8 @@ def test_every_task_type_uses_dispatch_form_not_old_inspection_catalog(monkeypat
     service, _reader = make_service(monkeypatch, config)
     saved = service.configurations.get(config["id"])
     saved["target_type"] = kind
+    if kind == "material_group":
+        saved["mappings"] = [{"target": "GroupFieldKey", "expression": {"kind": "constant", "value": "FCustomGrouping"}}]
     service.configurations.save(saved)
     result = service.query_target(config["id"], **({"target_number": "G01"} if kind == "material_group" else {"target_number": "01"}))
     assert result["target_form_id"] == expected

@@ -13,7 +13,7 @@ from .security import require_admin
 from .version import __version__
 
 MODULES = ("system", "ocr", "collection", "integration", "gateway", "execution")
-NAMES = dict(zip(MODULES, ("系统设置", "OCR识别", "采集服务", "集成服务", "网关服务", "集成执行")))
+NAMES = dict(zip(MODULES, ("主机服务", "OCR识别", "采集服务", "集成服务", "网关服务", "集成执行")))
 router = APIRouter()
 
 
@@ -118,7 +118,7 @@ def tile(key, state, detail, resources=()):
 
 def core_tiles(app):
     rows = [tile("system", "ready" if app.state.ready else "starting",
-                 "本机运行时 · " + __version__, [("版本", __version__)])]
+                 "JEV 服务", [("版本", __version__)])]
     try:
         warmed = getattr(app.state, "ocr_warmed_up", False)
         rows.append(tile("ocr", "ready" if warmed else "idle",

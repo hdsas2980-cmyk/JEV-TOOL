@@ -27,7 +27,7 @@ def test_release_builder_requires_jwt_without_embedding_a_password():
     assert "JEV_COOKIE_SECURE=false" in development
     assert "JEV_DEPLOYMENT_PROFILE=production" in production
     assert "JEV_DEV_AUTO_LOGIN=" not in production
-    assert "JEV_COOKIE_SECURE=true" in production
+    assert "JEV_COOKIE_SECURE=false" in production
     assert "JEV_ADMIN_PASSWORD=" not in production
     assert "JEV_API_KEY=" not in production
     assert "JEV_JWT_TTL_SECONDS=1800" in production

@@ -3,15 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jev_workspace.core.integrations.kingdee.catalog import target_fields
 from jev_workspace.core.integrations.kingdee.document_inspection import (
     DOCUMENT_ENTITIES,
 )
 from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.reconciliation import CompareField
-
-GROUP_FIELDS = {"FNumber": "FNUMBER", "FName": "FNAME", "FDescription": "FDESCRIPTION",
-                "FParentId": "FPARENTID", "GroupPkId": "FID"}
 
 
 def _volatile_key(node):
@@ -28,7 +24,7 @@ class ReconciliationSelection:
     detail_keys: tuple[str, ...] = ()
 
     def validate(self, config):
-        catalog = {f.path: f for f in target_fields(config.target_system, config.target_type)}
+        catalog = {m.target: m for m in config.mappings}
         mapped = {m.target for m in config.mappings}
         expressions = {m.target: m.expression for m in config.mappings}
         for fields, keys, scope in ((self.fields, self.keys, "header"),
@@ -48,7 +44,7 @@ class ReconciliationSelection:
                     raise ValueError("分组字段标识是接口参数，不是可比较的业务数据。")
             if any(_volatile_key(expressions[p]) for p in keys):
                 raise ValueError("匹配键不能依赖当前时间、执行批次或上次执行时间；重跑会改变身份。")
-            if any(catalog[p].value_type != "text" for p in keys):
+            if any(catalog[p].target_type != "text" for p in keys):
                 raise ValueError("观察用匹配键必须为文本编码；不能自动转换数字内码。")
             if fields and not keys:
                 raise ValueError("每个比较层级必须明确选择匹配键，不能按行号配对。")
@@ -62,10 +58,10 @@ class ReconciliationSelection:
         return self
 
     def compare_fields(self, config, *, detail=False):
-        catalog = {f.path: f for f in target_fields(config.target_system, config.target_type)}
+        catalog = {m.target: m for m in config.mappings}
         kinds = {"text": "text", "decimal": "decimal", "integer": "decimal", "date": "date",
                  "boolean": "exact", "datetime": "exact"}
-        return tuple(CompareField(path, kinds[catalog[path].value_type])
+        return tuple(CompareField(path, kinds[catalog[path].target_type])
                      for path in (self.detail_fields if detail else self.fields))
 
 
@@ -104,12 +100,19 @@ def target_projection_spec(config, selection, metadata):
     selection.validate(config)
     kind = normalized_kind(config)
     if kind == "material_group":
-        if any(p not in GROUP_FIELDS for p in selection.fields):
-            raise ValueError("分组字段不在实读分组接口的投影目录中。")
-        return {"form_id": "BD_MATERIAL", "identity": "FID", "entry_identity": None,
-                "header": {p: GROUP_FIELDS[p] for p in selection.fields}, "detail": {},
+        from jev_workspace.core.integrations.kingdee.inspection import _identifier
+        for path in selection.fields:
+            _identifier(path)
+            if "." in path:
+                raise ValueError("分组查询暂不支持嵌套字段投影。")
+        from jev_workspace.core.integrations.kingdee.group_binding import (
+            task_group_field,
+        )
+        return {"form_id": "BD_MATERIAL", "group_field_key": task_group_field(config), "identity": "FID", "entry_identity": None,
+                "header": {p: "FID" if p.casefold() == "grouppkid" else p for p in selection.fields}, "detail": {},
                 "unscanned_entities": ["分组层级校验与未选择的字段"]}
-    if metadata.get("Id", "").casefold() != OBJECTS[kind][0].casefold():
+    from jev_workspace.target_catalog import FORM_IDS
+    if metadata.get("Id", "").casefold() != FORM_IDS[kind].casefold():
         raise ValueError("目标元数据不是当前任务的业务对象。")
     entities = metadata.get("Entrys", [])
     heads = [e for e in entities if e.get("EntityType") == "HeadEntity"]

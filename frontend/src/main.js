@@ -1,3 +1,6 @@
+import {helpTip} from './shared/help-tips.js';
+import {filterTasks} from './task-list-model.js';
+import {mountTaskFilters} from './task-list-filters.js';
 import {openCollectionBackupPlan} from './collection/backup-plan-editor.js';
 import {openCollectionReceipts} from './collection/receipt-editor.js';
 import {openTargetBackup} from './collection/backup-editor.js';
@@ -25,6 +28,7 @@ import { openTaskEditor, openNewTaskEditor, taskEditorNeedsProtection } from './
 import { openConnectionEditor } from './connection-editor.js';
 import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
 import { confirmAction, notify } from './component-library.js';
+import './shared/form-controls.css';
 import { executionSourceSummary, executionTargetSummary } from './execution-summary.js';
 
 
@@ -42,11 +46,13 @@ const state = {
   loadSequence: 0,
   apiExample: null,
   integrationLogTask: '',
+  integrationTaskFilters: {source:'',target:'',query:''},
   executionTask: '',
   executionTaskVersion: null,
   executionQuery: null
 };
 
+let disposeTaskFilters = null;
 let gatewayView = null;
 let gatewayMountSequence = 0;
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -68,7 +74,7 @@ function toast(message, tone = 'info') {
 let pageDirty = false, pageSaving = false;
 const navigation = createNavigation({window, capture: capturePageView, canLeave: canLeavePage, consumeOverlay: closeTopLayer, onChange: applyRoute});
 function closeTopLayer() {
-  const confirmation = [...document.querySelectorAll('.el-message-box__wrapper')].find(node => node.getClientRects().length);
+  const confirmation = [...document.querySelectorAll('.el-message-box__wrapper')].filter(node => node.getClientRects().length).at(-1);
   if (confirmation) { confirmation.querySelector('.el-message-box__btns button')?.click(); return true; }
   const dialog = [...document.querySelectorAll('dialog[open]')].filter(node => !node.inert).at(-1);
   if (dialog) { if (dialog.dispatchEvent(new Event('cancel', {cancelable: true}))) dialog.close(); return true; }
@@ -148,7 +154,7 @@ function renderSidebar() {
     : `<button type="button" class="header-button header-button-primary" data-action="login">登录管理面</button>`;
 }
 function compactPageHeading(title, subtitle = '') {
-  return `<header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${subtitle ? `<span class="page-subtitle">${escapeHtml(subtitle)}</span>` : ''}</div></header>`;
+  return `<header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${helpTip(title,subtitle)}</div></header>`;
 }
 function renderLoading(title = '正在读取服务') {
   return `<section class="page">${compactPageHeading(title)}<div class="state-panel"><div class="spinner"></div><h2>正在加载</h2></div></section>`;
@@ -162,7 +168,7 @@ function renderEmpty(title, detail) {
   return `<div class="state-panel"><div class="state-glyph">○</div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(detail)}</p></div>`;
 }
 function pageFrame(title, subtitle, body, actions = '', pageClass = '') {
-  return `<section class="page ${escapeHtml(pageClass)}"><header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${subtitle ? `<span class="page-subtitle">${escapeHtml(subtitle)}</span>` : ''}</div><div class="page-actions">${actions}</div></header>${body}</section>`;
+  return `<section class="page ${escapeHtml(pageClass)}"><header class="page-heading"><div class="page-title-line"><h1>${escapeHtml(title)}</h1>${helpTip(title,subtitle)}</div><div class="page-actions">${actions}</div></header>${body}</section>`;
 }
 function openApiExampleModal(module,index){
   const selected = apiDocs[module]?.entries?.[index];
@@ -188,7 +194,7 @@ function renderApiDocs(module, extraContent = '') {
 }
 
 function renderSystem() {
-  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>凭据</dt><dd>用户名和密码</dd></div><div><dt>会话</dt><dd>JWT · HttpOnly会话恢复</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>模块调用鉴权</h2><span class="tag tag-muted">Bearer JWT</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>登录凭据</dt><dd>用户名和密码</dd></div><div><dt>调用令牌</dt><dd>JWT</dd></div></dl><p class="panel-copy security-note">所有部署模式均需登录。密码仅在本机控制台重置；重置后旧令牌立即失效。运行参数请在本机控制台的“运行参数”菜单维护。</p></article></div>` + renderApiDocs('system'));
+  if (state.context === 'security') return pageFrame('管理安全', '管理员会话与服务凭据', `<div class="settings-grid security-grid"><article class="panel"><div class="panel-heading"><h2>浏览器管理员登录</h2><span class="tag ${state.session.authenticated ? 'tag-success' : 'tag-muted'}">${state.session.authenticated ? '已登录' : '未登录'}</span></div><dl class="detail-list"><div><dt>入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>凭据</dt><dd>用户名和密码</dd></div><div><dt>会话</dt><dd>JWT · HttpOnly会话恢复</dd></div></dl><div class="panel-actions"><button class="button ${state.session.authenticated ? 'secondary' : 'primary'}" data-action="${state.session.authenticated ? 'logout' : 'login'}">${state.session.authenticated ? '退出登录' : '登录管理面'}</button></div></article><article class="panel"><div class="panel-heading"><h2>模块调用鉴权</h2><span class="tag tag-muted">Bearer JWT</span></div><dl class="detail-list"><div><dt>换取入口</dt><dd><code>POST /v1/auth/login</code></dd></div><div><dt>登录凭据</dt><dd>用户名和密码</dd></div><div><dt>调用令牌</dt><dd>JWT</dd></div></dl><p data-help-description="会话与密码" class="panel-copy security-note">所有部署模式均需登录。密码仅在本机控制台重置；重置后旧令牌立即失效。运行参数请在本机控制台的“运行参数”菜单维护。</p></article></div>` + renderApiDocs('system'));
   return renderApiDocs('system');
 }
 function renderLogTable(data, module) {
@@ -226,13 +232,13 @@ function renderOcrResult() {
 function renderOcrUpload(data) {
   const templates = Array.isArray(data?.items) ? data.items : [];
   const options = templates.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name || item.id)}（${escapeHtml(item.kind === 'card' ? '银行卡卡号' : '身份证')}）</option>`).join('');
-  return `<article class="panel ocr-upload"><div class="panel-heading"><h2>模板识别接口测试</h2><span class="tag tag-muted">不持久化</span></div><p class="panel-copy">先选择固定模板，再按既有 OCR 参数上传影像。template_id 只用于选择识别模板，返回保持既有识别结果对象和字段。</p><form id="ocr-form" class="compact-form"><label class="editor-field"><span>识别模板 *</span><select id="ocr-template-id" required>${options || '<option value="">暂无模板</option>'}</select></label><label class="editor-field"><span>影像文件 *</span><input id="ocr-file" type="file" accept="image/png,image/jpeg,image/webp" required></label><label class="editor-field"><span>请求侧面</span><select id="ocr-side"><option value="auto">自动</option><option value="front">正面</option><option value="back">背面</option></select></label><label class="check-field"><input id="ocr-reveal" type="checkbox"><span>允许揭示敏感字段</span></label><button class="button primary" type="submit" ${templates.length ? '' : 'disabled'}>${state.ocrUploading ? '识别中…' : '开始识别'}</button></form><p class="muted">调用顺序：服务状态 → 模板列表 → template_id 识别。模板样本校正在“模板列表”完成。</p></article>${renderOcrResult()}`;
+  return `<article class="panel ocr-upload"><div class="panel-heading"><h2>模板识别接口测试</h2><span class="tag tag-muted">不持久化</span></div><p data-help-description="模板识别">选择模板和影像后开始识别；测试结果不保存。</p><form id="ocr-form" class="compact-form"><label class="editor-field"><span>识别模板 *</span><select id="ocr-template-id" required>${options || '<option value="">暂无模板</option>'}</select></label><label class="editor-field"><span>影像文件 *</span><input id="ocr-file" type="file" accept="image/png,image/jpeg,image/webp" required></label><label class="editor-field"><span>请求侧面</span><select id="ocr-side"><option value="auto">自动</option><option value="front">正面</option><option value="back">背面</option></select></label><label class="check-field"><input id="ocr-reveal" type="checkbox"><span>允许揭示敏感字段</span></label><button class="button primary" type="submit" ${templates.length ? '' : 'disabled'}>${state.ocrUploading ? '识别中…' : '开始识别'}</button></form></article>${renderOcrResult()}`;
 }
 function renderOcrTemplateList(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
   const kindLabel = {identity:'证件识别', card:'卡片识别', custom:'自定义对象'};
   const rows = items.map((item) => `<tr><td><strong>${showValue(item.name, '未命名模板')}</strong><code>${showValue(item.id, '无 ID')}</code></td><td>${escapeHtml(kindLabel[item.kind] || item.kind || '自定义对象')}</td><td>v${showValue(item.version, '1')}</td><td>${showValue(item.sample_count, '0')} <small>${item.sample_summary ? `成功 ${item.sample_summary.succeeded || 0} / 失败 ${item.sample_summary.failed || 0}` : ''}</small></td><td>${showValue(item.status, 'draft')}</td><td>${escapeHtml(item.parameter_notes?.purpose || '字段定位、清洗和校验规则')}<br><small>初始参数已锁定，样本自动校准，可重置</small></td><td><button type="button" class="table-action" data-action="ocr-template-edit" data-template-id="${escapeHtml(item.id)}">详情</button></td></tr>`).join('');
-  return `<article class="panel"><div class="panel-heading"><h2>模板列表</h2><span class="tag tag-success">身份证 / 银行卡</span></div><p class="panel-copy">样本用于校准识别区域，原图不保存。</p>${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>模板</th><th>范围</th><th>版本</th><th>样本</th><th>状态</th><th>参数说明</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : renderEmpty('暂无OCR模板','请刷新模板目录。')}</article>`;
+  return `<article class="panel"><div class="panel-heading"><h2>模板列表</h2><span class="tag tag-success">身份证 / 银行卡</span></div><p data-help-description="识别样本">样本用于校准识别区域，原图不保存。</p>${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>模板</th><th>范围</th><th>版本</th><th>样本</th><th>状态</th><th>参数说明</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : renderEmpty('暂无OCR模板','请刷新模板目录。')}</article>`;
 }
 function openOcrTemplateEditor(item, onSaved) {
   if (!item) { toast('模板由系统按原有识别逻辑预置；不支持从空白样本创建。', 'error'); return; }
@@ -284,7 +290,7 @@ function taskTarget(task) { const value = task?.target_type || task?.target?.typ
 function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
 function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
-  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>发布版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${escapeHtml(publicationLabel(task))}${task.has_unpublished_changes?'<small class="task-draft-marker">草稿待发布</small>':''}</td><td class="task-operation"><div class="task-operation-actions">${task.has_unpublished_changes?`<button type="button" class="table-action task-publish-action" data-task-action="publish" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}">发布</button>`:''}<button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" ${task.published_version==null?'disabled':''} data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>发布版本</th><th>操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code><small title="${task.created_at_source==='first_modified'?'原任务未记录创建时间，已按首次修改时间补录':'创建时间'}">${task.created_at?escapeHtml(new Date(task.created_at).toLocaleString()):'创建时间未记录'}${task.created_at_source==='first_modified'?' · 补录':''}</small></td><td class="task-source"><span>${escapeHtml(taskSource(task))}</span></td><td><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version">${escapeHtml(publicationLabel(task))}${task.has_unpublished_changes?'<small class="task-draft-marker">草稿待发布</small>':''}</td><td class="task-operation"><div class="task-operation-actions">${task.has_unpublished_changes?`<button type="button" class="table-action task-publish-action" data-task-action="publish" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}">发布</button>`:''}<button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" ${task.published_version==null?'disabled':''} data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button><button type="button" class="icon-action" data-task-action="logs" data-task-id="${escapeHtml(id)}" title="查看执行日志" aria-label="查看执行日志">${icon('list',16)}</button><button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 async function connectionAction(button) {
   const kind=button.dataset.connectionKind, id=button.dataset.connectionId, action=button.dataset.connectionAction;
@@ -358,9 +364,14 @@ function renderIntegration() {
   if (state.context === 'sources') return pageFrame('来源链接', '来源连接、真实目录发现与只读凭据维护', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-source-connection">新增来源连接</button>');
   if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-target-connection">新增目标连接</button>');
   if (state.context === 'logs') { const suffix = state.integrationLogTask ? ` · ${escapeHtml(state.integrationLogTask)}` : ''; return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文' + suffix, renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>' + (state.integrationLogTask ? '<button type="button" class="button secondary" data-action="clear-log-filter">查看全部日志</button>' : '')); }
-  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="count-badge">' + items.length + '</span></div><span class="toolbar-note">保存草稿 · 发布生效 · 启停不改版本</span></div>' + renderTaskTable(items) + '</section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
+  const filtered=filterTasks(items,state.integrationTaskFilters,integrationTypeLabels);
+  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="task-filter-count" data-task-filter-count role="status">' + filtered.length + ' / ' + items.length + ' 项</span></div><span class="toolbar-note">创建时间倒序 · 保存草稿 · 发布生效</span></div><div data-task-filters></div><div data-task-filter-results>' + renderTaskResults(filtered,items.length) + '</div></section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
+}
+function renderTaskResults(items,total) {
+  return !items.length&&total ? renderEmpty('没有匹配的任务','请调整来源、目标或搜索条件。') : renderTaskTable(items);
 }
 function renderContent() {
+  if(disposeTaskFilters){disposeTaskFilters();disposeTaskFilters=null;}
   const target = $('#content-area');
   if (state.module !== 'gateway' && gatewayView) { gatewayView.dispose(); gatewayView = null; }
   if (state.module === 'gateway' && !state.loading && !state.error) {
@@ -379,6 +390,16 @@ function renderContent() {
   else if (state.module === 'integration') target.innerHTML = renderIntegration();
   else if (state.module === 'execution') target.innerHTML = renderExecution();
   else target.innerHTML = renderSystem();
+  const filtersHost=target.querySelector('[data-task-filters]');
+  if(filtersHost){
+    const items=Array.isArray(state.data?.items)?state.data.items:[];
+    disposeTaskFilters=mountTaskFilters(filtersHost,{items,filters:state.integrationTaskFilters,labels:integrationTypeLabels,onChange:filters=>{
+      state.integrationTaskFilters=filters;
+      const filtered=filterTasks(items,filters,integrationTypeLabels);
+      target.querySelector('[data-task-filter-results]').innerHTML=renderTaskResults(filtered,items.length);
+      target.querySelector('[data-task-filter-count]').textContent=`${filtered.length} / ${items.length} 项`;
+    }});
+  }
 }
 async function loadModule({background=false}={}) {
   const permitted=allowedRoute(state.session,navigation.route);if(routeHash(permitted)!==routeHash(navigation.route)){navigation.navigate(permitted,{replace:true});return;}

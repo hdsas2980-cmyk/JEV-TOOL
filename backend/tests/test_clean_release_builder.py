@@ -20,13 +20,13 @@ def test_release_builder_removes_runtime_only_artifacts():
         ".jev-service.lock",
         ".jev-control.lock",
         "jev.env.lock",
-        "sqlite.db-wal",
-        "sqlite.db-shm",
-        "attendance.sqlite3-wal",
-        "attendance.sqlite3-shm",
     ):
         assert f'"{marker}"' in script
     assert "候选包仍含启动态文件" in script
+    assert "finalize_databases.py" in script
+    assert script.index("finalize_databases.py") < script.index("$RuntimeOnly")
+    assert "最终打包检查发现数据库运行侧文件" in script
+    assert "sqlite.db-wal" not in script.split("foreach ($RuntimeOnly",1)[1].split("$UnexpectedRuntimeFiles",1)[0]
 
 
 def test_release_builder_excludes_docs_and_extra_markdown():

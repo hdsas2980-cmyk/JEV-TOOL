@@ -20,7 +20,7 @@ MATERIAL_FIELDS = ("FMATERIALID", "FNumber", "FName", "FSpecification",
                    "FBaseUnitId.FNumber", "FMaterialGroup.FNumber", "FUseOrgId.FNumber", "FDocumentStatus")
 
 
-def scan_target(api, kind):
+def scan_target(api, kind, *, group_field_key=None):
     """Read the selected object only; a stable projection is not a transaction."""
     if kind in DOCUMENT_ENTITIES:
         scan = scan_documents(api, kind)
@@ -62,7 +62,8 @@ def scan_target(api, kind):
         fields = list(MATERIAL_FIELDS)
         excluded = ["物料全部扩展/财务/辅助子实体及未列出的字段", "编码与组织唯一性、引用有效性及全部必填规则"]
     elif kind == "material_group":
-        read = api.material_groups
+        def read():
+            return api.group_records("BD_MATERIAL", group_field_key)
         identity, code, name = "FID", "FNUMBER", "FNAME"
         fields = [identity, code, name]
         excluded = ["分组层级完整性与未列出的字段"]
@@ -135,7 +136,11 @@ class TaskInspection:
             raise ValueError("任务未绑定目标连接，请先在向导中选择账套并保存。")
         api, token = self.targets.readonly_inspection(config)
         try:
-            result = scan_target(api, report["target_type"])
+            from jev_workspace.core.integrations.kingdee.group_binding import (
+                task_group_field,
+            )
+            result = scan_target(api, report["target_type"],
+                                 group_field_key=task_group_field(config) if config.target_type == "material_group" else None)
         except Exception:  # noqa: BLE001 - server/driver errors can contain business data and credentials
             raise ValueError("目标只读核查失败或数据超限；未返回不完整结果，也未将失败视为空数据。") from None
         try:

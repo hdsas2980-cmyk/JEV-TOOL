@@ -1,43 +1,56 @@
-// Full-page authentication gate. The canonical local hash is retained for return navigation.
+import {createApp, h, reactive, ElForm, ElFormItem, ElInput, ElButton} from './shared/form-components.js';
+import {icon} from './ui.js';
+import {product} from './product-copy.js';
+import './login.css';
+
+// Full-page gate; navigation and authentication remain owned by the existing shell.
 const loginPage = document.createElement('section');
 loginPage.id = 'login-page';
 loginPage.className = 'login-page';
 loginPage.hidden = true;
 loginPage.setAttribute('aria-label', '工作台登录');
-loginPage.innerHTML = `<div class="login-brand"><span class="brand-mark" aria-hidden="true">J</span><strong>JEV 工作台</strong><span>工具与服务管理</span></div>
-<form class="auth-card" id="login-form">
-  <span class="login-eyebrow">账户登录</span><h1>登录工作台</h1>
-  <p class="muted">使用您的账户继续访问。</p>
-  <label class="field-label" for="login-username">用户名</label>
-  <input id="login-username" name="username" type="text" autocomplete="username" value="admin" required maxlength="80" />
-  <label class="field-label" for="login-password">密码</label>
-  <div class="auth-password-field"><input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256" /><button type="button" class="button secondary" data-login-reveal aria-label="显示密码" aria-pressed="false">显示</button></div>
-  <p class="form-error" id="login-error" role="alert" hidden></p>
-  <button class="button primary login-submit" id="login-submit" type="submit">登录</button>
-  <p class="login-help">忘记密码？管理员在本机控制台重置；采集账户请联系管理员。</p>
-</form><footer class="login-footer">JEV · 本机集成与服务管理</footer>`;
+loginPage.innerHTML = `<header class="login-brand"><span class="brand-mark" aria-hidden="true">J</span><strong>JEV 工作台</strong></header>
+<main class="login-main"><section class="auth-card" aria-labelledby="login-heading"><h1 id="login-heading">登录工作台</h1><p class="login-description">使用您的账户登录。</p><div id="login-form-host"></div><p class="login-help">忘记密码？请在本机控制台重置，或联系管理员。</p></section></main>`;
 document.body.append(loginPage);
-loginPage.querySelector('[data-login-reveal]').addEventListener('click', event => {
-  const input = loginPage.querySelector('#login-password');
-  const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
-  event.currentTarget.textContent = show ? '隐藏' : '显示';
-  event.currentTarget.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
-  event.currentTarget.setAttribute('aria-pressed', String(show));
-});
+const fields = reactive({username: 'admin', password: '', revealed: false});
+createApp({
+  setup() {
+    const input = (name, props = {}, slots) => h(ElInput, {
+      id: `login-${name}`, name, modelValue: fields[name],
+      'onUpdate:modelValue': value => { fields[name] = value; },
+      size: 'large', required: true, ...props,
+    }, slots);
+    return () => h(ElForm, {id: 'login-form', class: 'login-form', model: fields, labelPosition: 'top'}, {
+      default: () => [
+        h(ElFormItem, {label: '用户名', for: 'login-username'}, {default: () => input('username', {autocomplete: 'username', maxlength: 80})}),
+        h(ElFormItem, {label: '密码', for: 'login-password'}, {default: () => input('password', {
+          type: fields.revealed ? 'text' : 'password', autocomplete: 'current-password', maxlength: 256,
+        }, {suffix: () => h(ElButton, {
+          nativeType: 'button', text: true, class: 'login-password-reveal',
+          'data-login-reveal': '', 'aria-label': fields.revealed ? '隐藏密码' : '显示密码',
+          title: fields.revealed ? '隐藏密码' : '显示密码', 'aria-pressed': String(fields.revealed),
+          onClick: () => { fields.revealed = !fields.revealed; },
+          innerHTML: icon(fields.revealed ? 'eyeOff' : 'eye', 18),
+        })})}),
+        h('p', {class: 'form-error', id: 'login-error', role: 'alert', hidden: true}),
+        h(ElButton, {id: 'login-submit', class: 'login-submit', nativeType: 'submit', type: 'primary', size: 'large'}, {default: () => '登录'}),
+      ],
+    });
+  },
+}).mount(loginPage.querySelector('#login-form-host'));
+
 export function showAuthenticationGate(authenticated, message = '') {
   document.querySelector('#auth-loading').hidden = true;
   document.querySelector('#app').hidden = !authenticated;
   document.querySelector('#component-layer').hidden = !authenticated;
   loginPage.hidden = authenticated;
+  fields.password = ''; fields.revealed = false;
+  // Clear synchronously as well: no credential may remain visible before Vue's next render.
   const password = loginPage.querySelector('#login-password');
-  password.value = '';
-  password.type = 'password';
-  const reveal = loginPage.querySelector('[data-login-reveal]');
-  reveal.textContent = '显示'; reveal.setAttribute('aria-label', '显示密码'); reveal.setAttribute('aria-pressed', 'false');
+  password.value = ''; password.type = 'password';
   const error = loginPage.querySelector('#login-error');
   error.textContent = message; error.hidden = !message;
-  document.title = authenticated ? 'JEV工作台' : '登录 · JEV工作台';
+  document.title = `${authenticated ? '工作台' : '登录'} · ${product.name}`;
   if (!authenticated) {
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     document.querySelector('#content-area').replaceChildren();

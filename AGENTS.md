@@ -133,3 +133,119 @@ This file is the mandatory working agreement for future automated or human maint
 
 - The user authorized local historical program cleanup after publishing v0.3.8, retaining the full WPF candidate release-20261202-114244. Keep Git history and existing GitHub Releases.
 - Archive original databases, identity, configuration and evidence under ignored backend/retained-data before removing old program trees; verify hashes and reject live processes/reparse paths. Retire only old test profiles, preserving their state. Use the release-store prune API for unreferenced program objects; never delete the store wholesale.
+
+## Gateway information architecture (2026-12-04)
+
+- Unified external admission must not mix system-owned business actions into the user-owned SQL API list. Keep `gateway/apis` for SQL APIs and `gateway/modules` for the read-only module directory; module configuration stays in its own workspace.
+- Derive the directory from the backend action catalog. Preserve reserved-path conflict warnings on the SQL page as well as the directory. Separate business-public aliases from identity, Web management, host control and health when reporting gateway coverage.
+- Use canonical design tokens for gateway chrome and shared form/dialog/icon contracts; do not reintroduce a private palette or duplicate marketing eyebrow. Native controls with shared styles are not an Element Plus migration.
+
+## Modal feedback layering (2026-12-04)
+
+- Native modal dialogs occupy the browser top layer; document-level z-index is not a solution to a covered confirmation. Shared confirmations must use the independent native confirmation host and retain Element Plus UI. Preserve cancellation, dirty/busy guards, focus restoration and cleanup; Escape/back must dismiss the top confirmation only.
+- Gateway is Shadow DOM. Register real modal show order and keep notification components plus icon/dependency styles with their notification host. Test a notification after it moves from a normal window into a gateway window, including its close control. Do not return to private gateway toast implementations.
+- Form width rules must exclude checkboxes and radios. Group grants remain explicit, with no automatic select-all or permission expansion. Verify short/long group names, selected counts and narrow layouts.
+
+## Incomplete integration drafts (2026-12-04)
+
+- Draft saving must not require source/target binding, complete mappings or parseable filter text. Persist editing progress and raw unparsed filters separately; save-and-return must let users consult another task and reopen without losing work.
+- Keep publication and execution validation strict. Unparsed filters cannot execute an older AST; saving a partial edit must never alter the active published snapshot or increase its version.
+- Display target descriptions alongside technical paths. A label recovered from another object is display-only, not validation authority. Preserve stale expressions and flag object mismatch; never silently delete or remap user mappings.
+
+## Target-authoritative integration rules (2026-12-05)
+
+- JEV is a forwarding tool, not the authority for target fields. Target metadata and target operation definitions determine fields, types and constraints. A local observation cache is not an independent JEV contract or field whitelist.
+- Discover and account for all target fields. Unsupported translation is a JEV capability limitation and must remain visible, not silently erase target fields. FParentId is a regression example, never the basis for a dedicated business workflow.
+- Preserve provenance for unconditional/conditional requirements, recommendations and optionality; unknown must stay unknown. Target UI visibility is not proof of API writability.
+- Complete target-field unification before NX-expression changes. Prefer NX daily writing compatibility, but never silently change the semantics of already published expressions. Keep Python as the sole business runtime; do not ship NX DLLs or decompiled source.
+
+## Task mapping authority and drift correction (2026-12-05)
+
+- Published field mappings and expression ASTs are the executable contract. Runtime/preview/reconciliation must not delete mapped fields, replace arithmetic, change units, synthesize source aliases, or overwrite user expressions from local business defaults.
+- Legacy blueprint materialization is authoring-only, before a new draft is saved; it is never a runtime migration path. Visible parameter edits must materialize in the draft, and publication remains explicit.
+- Audit both saved and effective configurations. Equality between two versions of the same hidden converter does not prove that saved mappings were preserved.
+- When correcting a confirmed task-list drift, inspect every existing task, preserve a database rollback snapshot, and fix verified configuration errors as part of delivery rather than waiting for the user to rediscover them. Use draft save + one publication for a completed revision; do not auto-enable tasks or publish incomplete drafts.
+- Missing/ambiguous target values must not be guessed. Expose live target choices, retain unfinished drafts, and name the exact remaining selection. Organization default repairs require both an existing saved constant and a matching bound target organization observation.
+- Carry the corrected sqlite.db into the delivered candidate. Compare all tasks, versions, enabled state and unaffected database tables; never rebuild from an older database that silently discards the repairs.
+
+## Highest integration product constraints (2026-12-05 user reaffirmed)
+
+- JEV forwards configured source data into target operations: NX trigger -> source reads/joins/filters -> explicit expressions/mappings -> target request -> configured actions -> result. It is not an ERP form designer or a replacement business-rule engine.
+- Target authority means the bound target account/object/operation defines fields, types, required conditions and defaults. Raw metadata, operation input directory, and this task's mappings are different layers. Full discovery never means mapping every raw field.
+- Keep interface-required, business-condition-required, recommended/optional and default handling evidence-based. Defaults cross these categories. Minimize configuration without hiding optional business fields or inventing omissions. Source fields, explicit constants/expressions and target rules are distinct ways to supply values.
+- Local code may implement a target-documented protocol; it must not impose a JEV-owned field whitelist. Missing discovery is an implementation responsibility, not a reason to ask users to type raw paths or read repeated protocol disclaimers.
+- The agent owns technical classification, actual-task review and preliminary regression before delivery. The user owns final visual acceptance and real Apifox/NX -> JEV -> Kingdee business testing, not intermediate schema approval.
+- Changes in this area must follow docs/development/JEV-INTEGRATION-CORE-PLAN-20261205.md and its itemized acceptance checklist. Do not equate unit-test counts or runtime mapping equality with completed business-oriented field classification.
+
+## Lossless task storage compaction (2026-12-05)
+
+- A published task without distinct draft content must not persist a second identical full configuration. Use the shared settings write gate and the existing missing-draft fallback; never trim target metadata or mappings to reduce database size.
+- Keep incomplete/unpublished or substantively different drafts independent. Preserve UI progress, published execution fingerprints, revisions, enablement and timestamps. Comparing only metadata or only business-content hashes is insufficient for deleting a draft.
+- Existing-database cleanup requires a verified SQLite backup, whole-database/CAS conflict checks and exact before/after task-view verification. Online cleanup must remain compatible with the currently running reader. Never delete outbox, idempotency, audit or unrelated module data as a size optimization.
+
+## Live integration regression findings (2026-12-05)
+
+- Fixed gateway execution accepts task_id plus exactly one explicit selector: record_id or business_no, matching the published task's trigger_selector. Do not relabel a business number as RecordID, alter task selection silently, or mix both selectors. External RecordID and a configured stable source key remain distinct.
+- Target Save payload serialization preserves the explicit mapping/assignment order, including nested objects and entries. Canonical JSON remains for fingerprints/idempotency; do not globally disable sorted hashes or alphabetize transport payloads.
+- Unit references must use observed target codes, not source display names. If a reviewed source already contains target codes (for example WMM.UnitID), prefer explicit published mappings/joins backed by cardinality and unit-equivalence checks. Do not restore hidden runtime rewriting, hardcode transliteration, change quantities or substitute a default unit.
+- New-record probes with test identifiers are separate from original-task regression results. Preserve exact evidence and list target artifacts; do not claim a probe bypasses or validates original task deduplication. Query target state before any retry and never automatically delete or unaudit target data.
+
+## Dual-unit and live regression evidence rules (2026-12-07)
+
+- Equal conversion ratios do not make unit roles interchangeable. Distinguish document UnitID/UnitID2 from conversion-directory current/destination units; resolve semantics from actual source and target evidence, never column names alone. Pair each quantity with its corresponding unit.
+- A target response may have IsSuccess=true and business warnings in Errors. Report the successful primary document separately from unverified downstream behavior, preserving warnings on idempotent reads.
+- Readback compares the recorded outbox request against the original target binding and object. Current-task reconfiguration must not reinterpret an old command. Omitted defaults need independent, explicit assertions; unknown comparison coverage is not a pass.
+- Regression delivery snapshots must originate from the untouched candidate databases, not probe databases with test tasks/identities/outbox records. Preserve earlier unfinished drafts; never publish uncertain business selectors or guessed reference mappings.
+- Missing downstream prices must not be "fixed" merely because the source has price fields. First identify the failing target object and its actual source-document/conversion/pricing chain. A successful primary Audit may leave a draft negative payable; preserve source entry provenance and do not replace target pricing with guessed source constants or invoice/order lookup assumptions.
+
+## Purchase return pricing decision confirmed by user (2026-12-07)
+
+- For this regression, the user explicitly selected source return prices: FPrice from IOD.price and FTAXPRICE from IOD.taxPrice. Do not keep blocking this decision on hypothetical purchase-order/invoice pricing origins.
+- Acceptance is the JEV Save/Submit/Audit result plus exact linked payable entry price readback. Retain the separate status of the payable; do not automatically audit it or claim invoice/payment acceptance.
+- A consumed source record still requires idempotency protection. Lack of a fresh sample blocks a new business write, not configuration, preview, tooling or documentation work. Do not change source identity or clear successful commands to manufacture a new test.
+
+## Single UnitID directory lookup clarification (2026-12-07)
+
+- NX materials and purchasing/inventory document details currently have one UnitID. Do not require adding UnitID2 to every business table as a prerequisite: explicit UnitID -> UNITTABLE.UnitID joins may retrieve the complete selected unit relationship.
+- UNITTABLE.UnitID is the observed current-unit key; UnitID2 is its destination/base unit. They are not automatically Kingdee primary/auxiliary fields. Never infer a specific alternate by reverse-joining a base code to multiple rows or taking the first result.
+- Preserve document UnitID and its quantity semantics; do not silently override it with WMM.UnitID. Empty legacy document units require an explicit reviewed correction/fallback, not a global implicit rule. Keep directory uniqueness, complete matching, group and ratio checks separate from actual target Save acceptance.
+- NX wcID directly contains the Kingdee department code. The local stale value 6 does not define a mapping to any Kingdee department. On 2026-12-07 the user authorized correcting only the stale test content to advance regression; a logged, backed-up two-header correction is an exception to source read-only testing, not permission for product source writes or broad rewrites.
+
+## Formal task publication confirmed by user (2026-12-07)
+
+- For the existing YP tasks, source template 225 replaces 106 in production issue, and 224 replaces 223 in production return. Preserve task IDs, outbox/history and target business routes; do not create parallel old/new tasks. These values belong to task configuration, not global hardcoded business routing.
+- Formal NX eligibility is ReportStatus>=1 (user correction, 2026-12-07): 1=saved, 2=audited; NX requires audit before inventory posting. Preserve archive/target-status filters and source identity checks. Earlier =1-only findings are historical, not current requirements.
+- The six confirmed material/purchase/inventory task configurations use explicit LEFT UnitID -> UNITTABLE.UnitID joins. Use UnitID for current roles and UnitID2 only for confirmed base roles; preserve detail keys, quantities, prices and source read-only behavior. Missing directory/unit data must fail instead of silently taking WMM units or dropping rows.
+- Use current drafts, conflict checks, live source/target catalogs and normal save/publication semantics before applying. A verified batch may use the shared atomic compare-and-archive store API; transfer only reviewed task settings, not test databases/caches/identities. Publication does not authorize automatic task activation.
+- Login or View success does not establish Save/Submit/Audit permission. Never attribute another configured target user's successful writes to administrator, or silently switch the shared target profile during permission checks.
+
+
+## Restored-source and stock-count verification (2026-12-07)
+
+- Restoring NX may change record IDs while reusing an already delivered bill number. Verify target identity and content before a new write; never clear successful idempotency just to reuse a restored sample. Keep the current user-approved ReportStatus>=1 eligibility.
+- Account permissions are object/organization-specific. The isolated administrator PO CGDD005021 (284424) passed Save/Submit/Audit with matching CreatorId/ApproverId; this does not establish all-form permissions or authorize changing the shared target account.
+- Stock-count work and gain/loss adjustment documents are distinct. Preserve target business semantics and unit roles; NX converted quantities are not automatically Kingdee secondary-unit quantities. One source split across targets needs explicit partial-success/idempotency handling.
+- The current stock-count investigation is read-only, not an implemented or accepted adapter. A real 40-row loss linkage includes 22 zero-count rows; do not invent a blanket CountQty>0 restriction from old prose documentation.
+- Order closure/termination is not inventory period closing. Do not change business dates, reverse inventory closing, or invent an order-close timestamp to bypass an inventory closing error. Refer to docs/development/JEV-ADMIN-PERMISSION-STOCKCOUNT-CLOSE-20261207.md.
+
+## NX-led stocktaking and administrator full regression (2026-12-07)
+
+- User approved creating fresh regression source records through the NX API. This is not authorization for direct source SQL inserts, changing existing document states, bypassing authentication or silently executing unrelated NX Actions. Retain API request/result identities and unique test markers.
+- Use administrator for this test run against the explicitly allowed test target only; do not silently replace shared production credentials. Cover every task in the list, explicitly classifying unpublished/duplicate/blocked tasks instead of reporting unexecuted tasks as passed.
+- Suspend order closure/termination and inventory closing deep adaptation. NX owns inventory and stocktaking; future Kingdee integration receives gain/loss results without Kingdee stock-count jobs. Preserve accounting consequences, dimension alignment, reconciliation and multi-target idempotency; no implementation until the documented target write path is verified.
+
+- Current regression artifacts: material 01.04.0025/1066729, PO CGDD005011/284425, return RK2612070001/100020, suppliers VEN00419/1066731 and VEN00420/1066732 are already audited by administrator. Issue CK26120700003/235427 is submitted (B); Audit requested inventory-interaction confirmation and was not retried. A new snapshot does not make these identities fresh. Never bypass the interaction or repeat Save to demonstrate success.
+- Regression reference checks must query target-owned group directories via QueryGroupInfo using the observed owner and field, not query BOS_FORMGROUP as a standalone bill. Nullable text readback may normalize only target-declared text null to the observed blank representation, recording normalization; never normalize nonblank business values, numeric/reference fields or unknown locales away.
+
+## Authorized copied-source regression (2026-12-07)
+
+- User explicitly requested creating/copying source samples for the remaining regression instead of waiting for new samples. Prepare them in a fresh local JEV_REG_YYYYMMDD_HHMMSS database; keep YP read-only, record original row selectors, copied identities, quantity/price provenance and explicit changes. This bounded fixture permission does not authorize product source writes or claim NX API/workflow/stock-posting validation.
+- Keep formal mappings/filters/versions unchanged. Isolated test copies may rebind source_database and the saved source connection together; never bypass the source-binding guard. Copy administrator credentials only to the private test database.
+- Negative inventory interaction has a documented Kingdee InterationFlags=STK_InvCheckResult option. Investigation is not permission to blanket-ignore business validation or continue an existing failed Audit. Prefer a real incoming/outgoing stock chain for new fixtures; do not resave CK26120700003.
+- Scalar-only masters can have zero reference lookups. Automation may consider this verified only with recognized metadata and a nonempty scalar payload; empty/unknown/complex schemas must fail closed.
+
+## Integration task skill and v0.3.9 delivery (2026-12-07)
+
+- For integration investigation/configuration/repair/regression/release, load `skills/jev-integration-tasks/SKILL.md` and relevant references. The repository copy is authoritative; installed user skills are synchronized copies. This records cross-target integration rules, not a hardcoded Kingdee-only mapping or credential store.
+- Production receipt PRD_INSTOCK and sales delivery SAL_OUTSTOCK are target-probe-only until the user completes sources. Do not enable placeholder tasks, invent RTIDs, or substitute miscellaneous inventory operations.
+- The next release must carry the current formally approved task database, verified against the passed regression contract. Never publish an old/empty seed or copy the isolated regression connection/activation/account into the formal data root. Public assets retain sanitized configuration only; existing installations preserve their independent data.

@@ -41,7 +41,7 @@ class FakeTargetClient:
 
 
 class FakeSource:
-    def integration_trigger_guard(self, config, record_key):
+    def integration_trigger_guard(self, config, record_key, **kwargs):
         return {}
 
     def integration_trigger_identity(self, config):
@@ -73,7 +73,6 @@ def task():
 
 
 def configured_service(monkeypatch):
-    monkeypatch.setattr("jev_workspace.core.integrations.preview.validate_target", lambda config: None)
     service = KingdeeService.in_memory()
     service.configurations.save(task().to_dict())
     source = FakeSource()
@@ -81,6 +80,9 @@ def configured_service(monkeypatch):
     service.sources = source
     target.live_status = "B"
     service.targets = SimpleNamespace(
+        readonly_inspection=lambda config: (SimpleNamespace(business_info=lambda form: {
+            "Id": form, "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": [{"Key": "FBillNo"}]}]
+        }), "isolated-target"),
         dispatch_client=lambda config: target, ensure_new_record=lambda *args: None,
         command_binding=lambda config: {"profile_id": "target", "system": "kingdee",
                                         "base_url": "http://test.invalid/K3Cloud", "account_id": "acct"},
@@ -153,7 +155,7 @@ def test_confirmed_deleted_target_allows_new_command(monkeypatch, automatic):
 def test_source_change_after_target_preflight_still_blocks_save(monkeypatch):
     service, target = configured_service(monkeypatch)
     states = iter([{}, {}, {"changed": True}])
-    service.sources.integration_trigger_guard = lambda *args: next(states)
+    service.sources.integration_trigger_guard = lambda *args, **kwargs: next(states)
     with pytest.raises(KingdeeRequestError) as error:
         trigger(service)
     assert error.value.code == "source_changed" and not target.calls
@@ -234,7 +236,7 @@ def test_task_trigger_rejects_pending_and_version_change(monkeypatch):
 
 def test_guard_rejection_precedes_target_dispatch(monkeypatch):
     service, target = configured_service(monkeypatch)
-    def blocked(*args):
+    def blocked(*args, **kwargs):
         raise TriggerGuardError("blocked_archived", "归档")
     service.sources.integration_trigger_guard = blocked
     with pytest.raises(KingdeeRequestError) as exc:
@@ -248,7 +250,7 @@ def test_guard_rejection_precedes_target_dispatch(monkeypatch):
 def test_guard_rechecked_after_assembly(monkeypatch):
     service, target = configured_service(monkeypatch)
     states = iter([{}, {"archive_status": "changed"}])
-    service.sources.integration_trigger_guard = lambda *args: next(states)
+    service.sources.integration_trigger_guard = lambda *args, **kwargs: next(states)
     with pytest.raises(KingdeeRequestError) as exc:
         trigger(service)
     assert exc.value.code == "source_changed"
@@ -371,4 +373,97 @@ def test_changed_unit_directory_blocks_save(monkeypatch):
         trigger(service)
     assert exc.value.code == "target_preflight_blocked"
     assert target.calls == []
+    service.close()
+
+
+def test_unavailable_target_metadata_precedes_source_lookup_and_dispatch(monkeypatch):
+    service, target = configured_service(monkeypatch)
+    source_calls = []
+    service.sources.resolve_integration_record = lambda *args, **kw: source_calls.append(kw)
+    def fail(config):
+        raise RuntimeError("private endpoint and password")
+    service.targets.readonly_inspection = fail
+    try:
+        with pytest.raises(KingdeeRequestError, match="未开始投递") as error:
+            trigger(service)
+        assert "private" not in str(error.value)
+        assert source_calls == [] and target.calls == []
+    finally:
+        service.close()
+
+
+def test_existing_idempotent_command_does_not_require_metadata_online(monkeypatch):
+    service, target = configured_service(monkeypatch)
+    try:
+        first = trigger(service)
+        def fail(config):
+            raise AssertionError("existing command must not refresh target")
+        service.targets.readonly_inspection = fail
+        again = trigger(service)
+        assert again["command_id"] == first["command_id"]
+        assert len([c for c in target.calls if c[0] == "save"]) == 1
+    finally:
+        service.close()
+
+
+def test_copied_task_shared_identity_returns_original_command_without_rebinding(monkeypatch):
+    service, target = configured_service(monkeypatch)
+    first = trigger(service)
+    original = service.store.get(first["outbox_id"])
+    copied = task().to_dict()
+    copied.update(id="task-po-copy", name="复制采购订单")
+    service.configurations.save(copied)
+    calls = list(target.calls)
+    with pytest.raises(KingdeeRequestError) as raised:
+        service.trigger_task("task-po-copy", selector={"record_id": "-7"})
+    error = raised.value
+    assert error.code == "existing_command_other_task"
+    assert error.details["command_id"] == first["outbox_id"]
+    assert error.details["task_id"] == "task-po-copy"
+    assert error.details["original_task_id"] == "task-po"
+    assert error.details["new_dispatch_started"] is False
+    assert error.details["manual_review_required"] is False
+    after = service.store.get(first["outbox_id"])
+    assert after["source_system"] == original["source_system"]
+    assert after["source_record_id"] == original["source_record_id"]
+    assert target.calls == calls
+    # The original task keeps its existing successful deduplication behavior.
+    assert trigger(service)["deduplicated"] is True
+    service.close()
+
+
+def test_target_payload_preserves_mapping_order_through_outbox_without_hash_drift(monkeypatch):
+    from jev_workspace.core.kingdee.storage import KingdeeStore
+    service,target=configured_service(monkeypatch)
+    payload={"Model":{"ZOrganization":{"FNumber":"100"},"ASupplier":{"FNumber":"S"},
+                      "Finance":{"ZSettleOrg":{"FNumber":"100"},"ACurrency":{"FNumber":"CNY"}},
+                      "Rows":[{"ZMaterial":{"FNumber":"M"},"AUnit":{"FNumber":"kg"}}]}}
+    service.sources.integration_preview=lambda *a,**k: {"status":"sample_validated","errors":[],"has_more":False,
+                                                       "documents":[{"source_key":"-7","data":payload}]}
+    result=trigger(service)
+    sent=next(call[2] for call in target.calls if call[0]=="save")
+    assert list(sent["Model"]) == ["ZOrganization","ASupplier","Finance","Rows"]
+    assert list(sent["Model"]["Finance"]) == ["ZSettleOrg","ACurrency"]
+    assert list(sent["Model"]["Rows"][0]) == ["ZMaterial","AUnit"]
+    persisted=service.store.get(result["outbox_id"])["data"]
+    assert list(persisted["Model"])==list(payload["Model"])
+    reordered={"Model":dict(reversed(list(payload["Model"].items())))}
+    assert KingdeeStore.payload_hash(reordered)==KingdeeStore.payload_hash(payload)
+    assert trigger(service)["deduplicated"] is True
+    service.close()
+
+
+def test_business_number_keeps_external_record_id_separate_from_stable_key(monkeypatch):
+    service,target=configured_service(monkeypatch)
+    value=task().to_dict()
+    value["target_options"]["trigger_selector"]="business_no"
+    value["source_entities"][0]["key"]="StableKey"
+    saved=service.configurations.save(value)
+    service.sources.resolve_integration_record=lambda *a,**k: "STABLE-7"
+    service.sources.external_record_id_for_business=lambda config,number,key: "4571"
+    result=service.trigger_task("task-po",selector={"business_no":"PO-7"},expected_task_version=saved["version"])
+    assert result["source_record_id"]=="4571"
+    assert result["source_document_id"]=="STABLE-7"
+    assert service.store.get(result["outbox_id"])["source_record_id"]=="4571"
+    assert [c[0] for c in target.calls]==["save","submit"]
     service.close()

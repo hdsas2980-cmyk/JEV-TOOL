@@ -53,3 +53,10 @@ test('rapid navigation never displays completion from a previous page',()=>{
  const epoch=new NavigationEpoch();const old=epoch.enter(),current=epoch.enter();assert.equal(old(),false);assert.equal(current(),true);
  epoch.cancel();assert.equal(current(),false);
 });
+
+test('allowlisted stop-required error is actionable without exposing raw details',async()=>{
+ const f=fixture();const work=f.commands.execute('save-settings',{values:{JEV_HOST:'0.0.0.0'}});
+ f.reply({ok:false,error_code:'service_must_stop',error:'SyntheticSecret'});
+ await assert.rejects(work,error=>error.message.includes('必须先停止服务')&&!error.message.includes('SyntheticSecret'));
+
+});

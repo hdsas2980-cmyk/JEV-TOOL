@@ -1,9 +1,23 @@
 import {escapeHtml as e} from './model.js';
 const modules={collection:'采集',integration:'集成',ocr:'OCR'};
-export function moduleActionsPanel(items=[],conflicts=[]) {
- if(!items.length)return '';
- const warning=conflicts.length?`<div class="notice"><p>发现 ${conflicts.length} 个历史SQL接口占用模块保留路径。冲突请求不会执行，请在SQL列表核对后改名或删除：${conflicts.map(item=>e('/g/'+item.path)).join('、')}</p></div>`:'';
- return warning+`<section class="panel"><div class="panel-heading"><h2>模块接口</h2><span class="hint">业务执行由模块负责，不通过SQL编辑器配置</span></div><div class="table-scroll"><table><thead><tr><th>模块 / 动作</th><th>方法</th><th>路径</th><th>权限</th><th>操作</th></tr></thead><tbody>${items.map(item=>`<tr><td>${e(modules[item.module]||item.module)} · ${e(item.title)}</td><td><span class="method ${item.method==='POST'?'post':''}">${e(item.method)}</span></td><td><code>${e(item.path)}</code></td><td>${e(item.authorization||'JWT + 采集任务/来源/目标授权')}</td><td><button type="button" class="btn quiet small" data-act="module-doc" data-id="${e(item.id)}">调用说明</button></td></tr>`).join('')}</tbody></table></div></section>`;
+export function moduleConflictNotice(conflicts=[]) {
+ return conflicts.length?`<div class="notice amber" role="alert"><p>发现 ${conflicts.length} 个 SQL 接口占用模块保留路径。冲突请求不会执行，请在 SQL API 列表核对后改名或删除：${conflicts.map(item=>e('/g/'+item.path)).join('、')}</p></div>`:'';
+}
+export function filterModuleActions(items=[],{module='',search=''}={}) {
+ const query=search.trim().toLowerCase();
+ return items.filter(item=>(!module||item.module===module)&&(!query||[item.title,item.path,item.method,modules[item.module]||item.module].join(' ').toLowerCase().includes(query)));
+}
+export function moduleActionsPanel(items=[],conflicts=[],filters={}) {
+ const visible=filterModuleActions(items,filters);
+ const groups=[...new Set(items.map(item=>item.module))];
+ return moduleConflictNotice(conflicts)+`<section class="panel module-directory" aria-label="模块接口目录">
+ <form class="toolbar" id="module-filter-form"><div class="toolbar-start">
+ <label class="directory-filter">所属模块<select id="module-filter" aria-label="所属模块"><option value="">全部模块</option>${groups.map(id=>`<option value="${e(id)}" ${filters.module===id?'selected':''}>${e(modules[id]||id)}</option>`).join('')}</select></label>
+ <input id="search-module" aria-label="搜索模块接口" placeholder="搜索动作、路径或请求方法" value="${e(filters.search||'')}">
+ <button type="submit" class="btn">搜索</button>${filters.module||filters.search?'<button type="button" class="btn quiet" data-act="clear-module-filter">清除筛选</button>':''}
+ </div><span class="hint" role="status">${visible.length} / ${items.length} 个接口</span></form>
+ ${visible.length?`<div class="table-scroll"><table><thead><tr><th>模块 / 动作</th><th>请求地址</th><th>调用权限</th><th>操作</th></tr></thead><tbody>${visible.map(item=>`<tr><td><span class="cell-sub module-label">${e(modules[item.module]||item.module)}</span><div class="cell-title">${e(item.title)}</div></td><td><div class="module-route"><span class="method ${item.method==='POST'?'post':''}">${e(item.method)}</span><code>${e(item.path)}</code></div></td><td class="module-authority">${e(item.authorization||'遵循模块授权')}</td><td><button type="button" class="btn quiet small" data-act="module-doc" data-id="${e(item.id)}">调用说明</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><h2>${items.length?'没有匹配的模块接口':'暂无模块接口'}</h2><p>${items.length?'请更换关键词或清除筛选。':'模块接口目录尚未提供，请刷新后重试。'}</p></div>`}
+ </section>`;
 }
 const quote=value=>"'"+String(value).replaceAll("'",`'"'"'`)+"'";
 function moduleCommand(action,origin) {

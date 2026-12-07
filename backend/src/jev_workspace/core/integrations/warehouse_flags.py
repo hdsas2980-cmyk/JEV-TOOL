@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from .configuration import IntegrationConfig, require_legacy_migration
+from .target_defaults import has_target_default
 
 WAREHOUSE_TASK_ID = "yp-review-20261031-warehouse"
 WAREHOUSE_TASK_SETTING = "integration-config:" + WAREHOUSE_TASK_ID
@@ -37,7 +38,7 @@ def upgrade_warehouse_flags(value: dict, catalog: dict) -> dict:
     for path in missing:
         field = fields.get(path, {})
         raw = str(field.get("metadata_default", "")).casefold()
-        if (not field.get("available") or field.get("value_type") != "boolean"
+        if (not has_target_default(field) or field.get("value_type") != "boolean"
                 or raw not in {"true", "false"}):
             raise ValueError(f"Missing verified boolean default for {path}")
         default = raw == "true"
@@ -47,7 +48,7 @@ def upgrade_warehouse_flags(value: dict, catalog: dict) -> dict:
             "use_target_default": True,
         })
         evidence[path] = (
-            f"2026-11-25 QueryBusinessInfo DefValue={raw}; "
+            f"QueryBusinessInfo DefValue={raw}; API omission behavior may be unknown; "
             "use_target_default omits the field from Save. "
             "Editable constant/variable; no historical row values copied."
         )

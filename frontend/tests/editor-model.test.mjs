@@ -2,7 +2,8 @@ import {confirmationText} from '../src/editor-model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {clone, cleanConfig, detachSourceReferences, requiredMapping, syncTargetFields, localIssues, referencedFields, previewRecordKey, expressionText, hasExpression, mappingFilled, mappingChecks, setConfigPath, sourceBusinessField,confirmationRows,applyConfirmationReview,invalidateConfirmations,confirmationBindingChanged,confirmationReviewMatches,isTargetOrganizationCodeParameter,TARGET_ORGANIZATION_CODE_PATH,stepComplete} from '../src/editor-model.js';
-const catalog={fields:[{path:'Model.FNumber',label:'编号',required:true,scope:'header',value_type:'text'},{path:'Model.Entry[].FQty',label:'数量',required:true,scope:'detail',value_type:'decimal'},{path:'Model.FNote',label:'备注',required:false,scope:'header',value_type:'text'}]};
+const requiredRule={level:'interface_required',hard_required:true,source:'isolated target operation definition'};
+const catalog={field_authority:'target',fields:[{path:'Model.FNumber',label:'编号',required:true,requirement:requiredRule,scope:'header',value_type:'text'},{path:'Model.Entry[].FQty',label:'数量',required:true,requirement:requiredRule,scope:'detail',value_type:'decimal'},{path:'Model.FNote',label:'备注',required:false,scope:'header',value_type:'text'}]};
 const field=value=>({kind:'field',value});
 test('预览检查只按真实后端校验结果显示完成，历史业务确认不再构成门禁',()=>{assert.equal(stepComplete('preview',{validation:null}),false);assert.equal(stepComplete('preview',{validation:{valid:false}}),false);assert.equal(stepComplete('preview',{validation:{valid:true},pendingConfirmations:true}),true);assert.equal(stepComplete('preview',{validation:{valid:true}}),true);});
 test('普通步骤进度仍由当前步骤问题数决定',()=>{assert.equal(stepComplete('source',{issueCount:0}),true);assert.equal(stepComplete('mapping',{issueCount:1}),false);});
@@ -10,10 +11,10 @@ test('账套组织枚举绑定到基本信息的真实任务参数路径',()=>{a
 const base=()=>({name:'边界单元测试',source_id:'local',source_database:'YP',target_profile_id:'target',target_account:'isolated',target_type:'test',target_actions:['Save','Submit','Audit'],source_entities:[{name:'MMPO',schema:'dbo',alias:'p'},{name:'IO',schema:'dbo',alias:'i'}],joins:[{left_entity:'p',left_field:'id',right_entity:'i',right_field:'id',join_type:'LEFT'}],mappings:[],filters:[],target_options:{business_parameters:{source:{business_field:'p.poNo'}},route_review:{}}});
 test('目标引用字段旧路径提示正确FNumber替代项',()=>{const c=base();c.mappings=[{target:'Model.FMaterialGroup',expression:field('p.poNo')}];const type={fields:[{path:'Model.FMaterialGroup',available:false,required:false,deprecated_path:'Model.FMaterialGroup.FNumber'}],additional_required:[]};assert.ok(localIssues(c,{type}).some(issue=>issue.message.includes('Model.FMaterialGroup.FNumber')));});
 test('目标必填约束不依赖行内可编辑标志',()=>{assert.equal(requiredMapping({target:'Model.FNumber',required:false},catalog),true);assert.equal(requiredMapping({target:'Model.FNote'},catalog),false);});
-test('目标默认值标识可满足必填但不会伪装成来源填充',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('missing.source'),use_target_default:true}];assert.equal(mappingFilled(c.mappings[0]),true);assert.equal(mappingChecks(c,catalog).missing.length,0);assert.ok(!localIssues(c,{type:catalog}).some(e=>e.message.includes('第 1 行缺少')));});
-test('真实元数据将目标字段从必填改为可选后解除旧锁定',()=>{const c=base();c.mappings=[{target:'Model.FNote',expression:field('p.note'),required:true,scope:'header'}];const optional={fields:[{path:'Model.FNote',label:'备注',required:false,scope:'header',value_type:'text'}]};assert.equal(requiredMapping(c.mappings[0],optional),false);assert.deepEqual(syncTargetFields(c,optional),{added:0,updated:1});assert.equal(c.mappings[0].required,false);assert.equal(requiredMapping(c.mappings[0],optional),false);});
-test('目标字段元数据未提供required时保守保留既有锁定',()=>{const c=base();c.mappings=[{target:'Model.FNote',expression:field('p.note'),required:true,scope:'header'}];const partial={fields:[{path:'Model.FNote',label:'备注',scope:'header',value_type:'text'}]};assert.equal(requiredMapping(c.mappings[0],partial),true);assert.deepEqual(syncTargetFields(c,partial),{added:0,updated:1});assert.equal(c.mappings[0].required,true);});
-test('目标字段刷新补齐必填并保留已有表达式',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('p.poNo'),required:false,scope:'detail'}];const r=syncTargetFields(c,catalog);assert.deepEqual(r,{added:1,updated:1});assert.equal(c.mappings[0].scope,'header');assert.equal(c.mappings[0].expression.value,'p.poNo');assert.equal(c.mappings[1].required,true);assert.equal(c.mappings[1].scope,'detail');assert.deepEqual(syncTargetFields(c,catalog),{added:0,updated:0});});
+test('未经核对的默认值不能满足必填但允许保留草稿',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('missing.source'),use_target_default:true}];assert.equal(mappingFilled(c.mappings[0]),true);assert.equal(mappingChecks(c,catalog).missing.length,1);assert.ok(!localIssues(c,{type:catalog}).some(e=>e.message.includes('第 1 行缺少')));});
+test('真实元数据将目标字段从必填改为可选后解除旧锁定',()=>{const c=base();c.mappings=[{target:'Model.FNote',expression:field('p.note'),required:true,scope:'header'}];const optional={fields:[{path:'Model.FNote',label:'备注',required:false,scope:'header',value_type:'text'}]};assert.equal(requiredMapping(c.mappings[0],optional),false);assert.deepEqual(syncTargetFields(c,optional),{added:0,updated:0});assert.equal(c.mappings[0].required,true);assert.equal(requiredMapping(c.mappings[0],optional),false);});
+test('目标未提供操作约束时不把旧任务必填标记冒充目标锁定',()=>{const c=base();c.mappings=[{target:'Model.FNote',expression:field('p.note'),required:true,scope:'header'}];const partial={fields:[{path:'Model.FNote',label:'备注',scope:'header',value_type:'text'}]};assert.equal(requiredMapping(c.mappings[0],partial),false);assert.deepEqual(syncTargetFields(c,partial),{added:0,updated:0});assert.equal(c.mappings[0].required,true);});
+test('目标字段刷新保留现有映射并仅补入激活集合的目标必填',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('p.poNo'),required:false,scope:'detail'},{target:'Model.Entry[].FCode',scope:'detail',expression:field('i.code')}];const before=clone(c.mappings);const r=syncTargetFields(c,catalog);assert.deepEqual(r,{added:1,updated:0});assert.deepEqual(c.mappings.slice(0,2),before);assert.equal(c.mappings[2].target,'Model.Entry[].FQty');assert.equal(c.mappings[2].required,true);assert.deepEqual(syncTargetFields(c,catalog),{added:0,updated:0});});
 test('清理来源只清空填充，不删除任何目标行',()=>{const c=base();c.mappings=[{target:'Model.FNumber',required:true,expression:field('p.poNo')},{target:'Model.FNote',expression:{kind:'constant',value:'p.poNo'}},{target:'Model.Entry[].FQty',expression:field('i.qty')}];const result=detachSourceReferences(c,c.source_entities[0]);assert.equal(result.mappings,1);assert.equal(c.mappings.length,3);assert.equal(c.mappings[0].required,true);assert.equal(c.mappings[0].expression.value,'');assert.equal(c.mappings[1].expression.value,'p.poNo');assert.equal(c.mappings[2].expression.value,'i.qty');assert.equal(result.parameters,1);assert.equal(sourceBusinessField(c),'');assert.equal(result.joins,1);});
 test('清理筛选引用保留条件结构且检查明确报错',()=>{const c=base();c.filters=[{kind:'logical',value:'and',args:[{kind:'comparison',value:'eq',args:[field('p.status'),{kind:'constant',value:1}]},{kind:'comparison',value:'gt',args:[field('i.qty'),{kind:'constant',value:0}]}]}];detachSourceReferences(c,c.source_entities[0]);assert.equal(c.filters.length,1);assert.equal(c.filters[0].args.length,2);assert.deepEqual(referencedFields(c.filters[0]),['','i.qty']);assert.ok(localIssues(c).some(issue=>issue.step==='filters'&&issue.message.includes('不会静默取消过滤')));});
 test('同名字段字串或相似别名不会误清理',()=>{const c=base();c.mappings=[{target:'Model.FNote',expression:{kind:'function',value:'拼接',args:[{kind:'constant',value:'p.code'},field('p2.code'),{kind:'variable',value:'p.variable'}]}}];const before=clone(c.mappings);detachSourceReferences(c,c.source_entities[0]);assert.deepEqual(c.mappings,before);});
@@ -45,7 +46,7 @@ test('换表必须清理业务字段与下推来源表达式',()=>{const c=base(
 test('业务确认需要依据且支持撤销，绑定改变重新挂起',()=>{const c=base();c.target_options.pending_confirmations=['核对单据类型'];const rows=confirmationRows(c);assert.throws(()=>applyConfirmationReview(c,[{...rows[0],confirmed:true}]),/依据/);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'业务负责人已核对'}]);assert.equal(c.target_options.pending_confirmations.length,0);assert.equal(invalidateConfirmations(c),true);assert.deepEqual(c.target_options.pending_confirmations,['核对单据类型']);});
 test('修改配置后逐项重新确认绑定当前草稿，后续改动会撤销旧确认标记',()=>{const c=base();c.target_options.pending_confirmations=['核对单据类型'];let rows=confirmationRows(c);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'原绑定已核对'}]);assert.equal(confirmationReviewMatches(c),true);c.mappings=[{target:'Model.FNumber',scope:'header',expression:field('p.newCode')}];assert.equal(confirmationReviewMatches(c),false);assert.equal(invalidateConfirmations(c),true);assert.deepEqual(c.target_options.pending_confirmations,['核对单据类型']);rows=confirmationRows(c);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'新映射已重新核对'}]);assert.equal(confirmationReviewMatches(c),true);});
 
-test('打开既有任务只核对约束，不自动添加空白必填行阻断草稿保存',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('p.poNo'),scope:'header'}];const result=syncTargetFields(c,catalog,{addMissing:false});assert.equal(result.added,0);assert.equal(c.mappings.length,1);assert.equal(c.mappings[0].required,true);assert.ok(!localIssues(c,{type:catalog}).some(e=>e.field==='required'));});
+test('打开既有任务只核对约束，不自动添加空白必填行阻断草稿保存',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('p.poNo'),scope:'header'}];const result=syncTargetFields(c,catalog,{addMissing:false});assert.equal(result.added,0);assert.equal(c.mappings.length,1);assert.equal(c.mappings[0].required,undefined);assert.equal(requiredMapping(c.mappings[0],catalog),true);assert.ok(!localIssues(c,{type:catalog}).some(e=>e.field==='required'));});
 
 test('更换目标对象后旧必填字段不再锁死，但必须显式报告不属于新对象',()=>{const c=base();const row={target:'Model.OldRequired',required:true,expression:field('p.poNo')};c.mappings=[row];assert.equal(requiredMapping(row,catalog),false);assert.ok(localIssues(c,{type:catalog}).some(e=>e.message.includes('不属于当前对象')));});
 
@@ -85,19 +86,19 @@ test('没有任务组织编码或组织来源时不覆盖手工组织表达式',
 test('实时刷新新增目标必填组织字段时沿用任务当前组织选择',()=>{
  const c=base();c.target_options.business_parameters={target:{organization_code:'100'},mapping:{organization_source_field:'IO.org'}};
  const type={fields:[
-  {path:'Model.FPurchaseOrgId.FNumber',label:'采购组织',required:true,scope:'header',value_type:'text'},
-  {path:'Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber',label:'明细结算组织',required:true,scope:'detail',value_type:'text'},
-  {path:'Model.FMemo',label:'备注',required:true,scope:'header',value_type:'text'}
+  {path:'Model.FPurchaseOrgId.FNumber',label:'采购组织',required:true,requirement:requiredRule,scope:'header',value_type:'text'},
+  {path:'Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber',label:'明细结算组织',required:true,requirement:requiredRule,scope:'detail',value_type:'text'},
+  {path:'Model.FMemo',label:'备注',required:true,requirement:requiredRule,scope:'header',value_type:'text'}
  ]};
  const result=syncTargetFields(c,type,{addMissing:true});
- assert.equal(result.added,3);
+ assert.equal(result.added,2);
  assert.deepEqual(c.mappings.find(r=>r.target==='Model.FPurchaseOrgId.FNumber').expression,{kind:'constant',value:'100'});
- assert.deepEqual(c.mappings.find(r=>r.target==='Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber').expression,{kind:'constant',value:'100'});
+ assert.equal(c.mappings.find(r=>r.target==='Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber'),undefined); // collection not activated
  assert.deepEqual(c.mappings.find(r=>r.target==='Model.FMemo').expression,{kind:'field',value:''});
 });
 test('没有统一组织编码时新增组织映射使用已选来源组织字段',()=>{
  const c=base();c.target_options.business_parameters={target:{organization_code:''},mapping:{organization_source_field:'IO.org'}};
- syncTargetFields(c,{fields:[{path:'Model.FPurchaseOrgId.FNumber',required:true,scope:'header',value_type:'text'}]},{addMissing:true});
+ syncTargetFields(c,{fields:[{path:'Model.FPurchaseOrgId.FNumber',required:true,requirement:requiredRule,scope:'header',value_type:'text'}]},{addMissing:true});
  assert.deepEqual(c.mappings[0].expression,{kind:'field',value:'IO.org'});
 });
 
@@ -153,9 +154,9 @@ test('刷新目标字段不得把既有组织条件表达式覆盖成默认常�
  const c=base();c.target_options.business_parameters={target:{organization_code:'100'}};
  const expression={kind:'function',value:'条件取值',args:[{kind:'constant',value:true},{kind:'constant',value:'100'},{kind:'constant',value:null}]};
  c.mappings=[{target:'Model.FPurchaseOrgId.FNumber',expression:clone(expression),scope:'header',required:true,target_type:'text'}];
- syncTargetFields(c,{fields:[{path:'Model.FPurchaseOrgId.FNumber',required:true,scope:'header',value_type:'text'},{path:'Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber',required:true,scope:'detail',value_type:'text'}]});
+ syncTargetFields(c,{fields:[{path:'Model.FPurchaseOrgId.FNumber',required:true,requirement:requiredRule,scope:'header',value_type:'text'},{path:'Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber',required:true,requirement:requiredRule,scope:'detail',value_type:'text'}]});
  assert.deepEqual(c.mappings[0].expression,expression);
- assert.deepEqual(c.mappings[1].expression,{kind:'constant',value:'100'});
+ assert.equal(c.mappings.length,1); // refresh does not activate an absent collection
 });
 
 test('只读核查载入实时元数据不得产生无法保存的编辑草稿',()=>{
@@ -169,8 +170,8 @@ test('仓库和单位必填字段刷新时保留已填表达式并补齐未映�
  for(const kind of ['warehouse','unit']){
   const c=base();c.target_type=kind;c.mappings=[{target:'Model.FNumber',expression:field('p.code'),scope:'header',target_type:'text',required:false}];
   const path=kind==='warehouse'?'Model.FStockProperty':'Model.FUnitGroupId.FNumber';
-  syncTargetFields(c,{fields:[{path:'Model.FNumber',required:true,scope:'header',value_type:'text'},{path,required:true,scope:'header',value_type:'text'}]});
-  assert.deepEqual(c.mappings[0].expression,field('p.code'));assert.equal(c.mappings[0].required,true);
+  syncTargetFields(c,{fields:[{path:'Model.FNumber',required:true,requirement:requiredRule,scope:'header',value_type:'text'},{path,required:true,requirement:requiredRule,scope:'header',value_type:'text'}]});
+  assert.deepEqual(c.mappings[0].expression,field('p.code'));assert.equal(c.mappings[0].required,false);
   assert.equal(c.mappings[1].target,path);assert.equal(c.mappings[1].required,true);
   assert.deepEqual(c.mappings[1].expression,{kind:'field',value:''});
  }

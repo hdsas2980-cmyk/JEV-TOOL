@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {createUuid} from '../src/identifiers.js';
+const format=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+test('secure context uses native randomUUID with correct receiver',()=>{const provider={randomUUID(){assert.equal(this,provider);return 'native';}};assert.equal(createUuid(provider),'native');});
+test('ordinary LAN HTTP without randomUUID uses secure getRandomValues and RFC v4 bits',()=>{const provider={getRandomValues(bytes){assert.equal(this,provider);return bytes.fill(255);}};assert.equal(createUuid(provider),'ffffffff-ffff-4fff-bfff-ffffffffffff');});
+test('fallback creates 10000 unique correctly formatted identifiers',()=>{const provider={getRandomValues:bytes=>webcrypto.getRandomValues(bytes)};const values=new Set(Array.from({length:10000},()=>createUuid(provider)));assert.equal(values.size,10000);for(const value of values)assert.match(value,format);});
+test('missing crypto fails explicitly and never falls back to predictable randomness',()=>{assert.throws(()=>createUuid({}),/新版浏览器/);const source=readFileSync(new URL('../src/identifiers.js',import.meta.url),'utf8');assert.doesNotMatch(source,/Math.random|Date.now/);});
+test('all three affected workflows use the shared compatible generator',()=>{for(const name of ['navigation','connection-editor','task-editor']){const code=readFileSync(new URL(`../src/${name}.js`,import.meta.url),'utf8');assert.match(code,/import.*createUuid.*identifiers/);assert.doesNotMatch(code,/crypto.randomUUID/);}});

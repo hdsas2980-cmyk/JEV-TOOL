@@ -25,6 +25,7 @@ HISTORY_TABLES = {
     "attendance_sync_jobs", "gateway_logs", "integration_test_evidence",
 }
 CONFIG_TABLES = {"kingdee_settings", "gateway_objects", "_jev_storage_layout", "_jev_sequence_counters", "sqlite_sequence"}
+HISTORY_NAMESPACES = {"integration-command-target", "integration-maintenance"}
 NAMESPACES = {"source", "integration-target", "integration-config", "suspended-integration-config",
               "collection-workspace-v1", "workspace-module-settings-v1", "integration-write-policy", "ocr-templates"}
 PRIVATE_KEYS = {"password", "password_encrypted", "protected_secret", "secret", "app_secret", "app_key",
@@ -121,7 +122,7 @@ def export_public(source, destination):
         if unknown or any(t not in {"table", "index"} for t,n,s in schema):
             raise ReleaseError("公开库存在未审计的表/视图/触发器，阻止发布。")
         settings = [(n, json.loads(v)) for n,v in src.execute("SELECT name,value_json FROM kingdee_settings")]
-        if any(n.split(":")[0] not in NAMESPACES | {"integration-command-target"} for n,v in settings):
+        if any(n.split(":")[0] not in NAMESPACES | HISTORY_NAMESPACES for n,v in settings):
             raise ReleaseError("公开库存在未审计配置命名空间。")
         gateway = list(src.execute("SELECT kind,id,payload,sequence FROM gateway_objects")) if "gateway_objects" in {n for t,n,s in schema} else []
         payloads = [v for n,v in settings] + [json.loads(row[2]) for row in gateway]
@@ -131,7 +132,7 @@ def export_public(source, destination):
             for t,n,sql in schema:
                 dst.execute(sql)
             for name, value in settings:
-                if name.startswith("integration-command-target:"):
+                if name.split(":")[0] in HISTORY_NAMESPACES:
                     continue
                 value = clean(value, secrets)
                 if name.startswith(("integration-config:", "suspended-integration-config:")):

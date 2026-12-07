@@ -54,20 +54,22 @@ def analyze_expression(text: str, *, fields: dict[str, str] | None = None,
         kind = token.kind
         if kind == "name":
             if tokens[index + 1].kind == "lparen":
-                kind = "function" if token.value in FUNCTION_ALIASES else "error"
+                kind = "function" if (token.value in FUNCTION_ALIASES or token.value.upper() in FUNCTION_ALIASES) else "error"
             elif token.value in VARIABLE_TYPES:
                 kind = "variable"
-            elif token.value in keywords:
+            elif token.value in keywords or token.value.casefold() in {"true", "false", "null", "none"}:
                 kind = "keyword"
-            elif token.value in operators:
+            elif token.value.upper() in operators:
                 kind = "operator"
             else:
                 kind = "field"
+        if kind == "bracket_field":
+            kind = "field"
         if kind == "string" and index >= 2 and tokens[index - 1].kind == "lparen" and tokens[index - 2].value == "日期":
             kind = "date"
         result.highlights.append(Highlight(token.position, token.position + len(token.value), kind))
         if token.kind == "lparen":
-            name = FUNCTION_ALIASES.get(tokens[index - 1].value) if index else None
+            name = FUNCTION_ALIASES.get(tokens[index - 1].value) or FUNCTION_ALIASES.get(tokens[index - 1].value.upper()) if index else None
             stack.append((token.position, name))
             if token.position < cursor:
                 active.append([name, 1])

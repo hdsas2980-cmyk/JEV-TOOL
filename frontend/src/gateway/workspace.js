@@ -1,7 +1,10 @@
-import {moduleActionsPanel,moduleActionDocs,moduleActionReference} from './module-actions.js';
-import {makeDialogWindow} from '../ui.js';
-import {confirmAction} from '../component-library.js';
+import {installHelpTips} from '../shared/help-tips.js';
+import helpStyles from '../../../launcher/Jev.Desktop/ui/help-tip.css?inline';
+import {moduleActionsPanel,moduleConflictNotice,moduleActionDocs,moduleActionReference} from './module-actions.js';
+import {makeDialogWindow, icon as sharedIcon} from '../ui.js';
+import {confirmAction,notifyFeedback} from '../component-library.js';
 import dialogStyles from '../shared/dialog-system.css?inline';
+import formStyles from '../shared/form-controls.css?inline';
 import {arrayTypes, isArrayType, arrayHint, arrayExample, arrayContract} from './arrays.js';
 import {queryResultHtml, responseContract, resultSelection} from './g6.js';
 import {httpRequest, requestEncoding, rankingTables} from './g5.js';
@@ -10,8 +13,8 @@ import styles from './styles.css?inline';
 import {createMetadataCache} from './metadata-cache.js';
 import {escapeHtml as e, filterEndpoints, parameterSchema, endpointPayload, sampleValues, callExample, editorProblem, pageItems, selectExport} from './model.js';
 
-const paths = {plus:'M12 5v14M5 12h14',search:'m21 21-4.3-4.3M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',api:'m8 8-4 4 4 4m8-8 4 4-4 4m-3-11-2 14',db:'M20 6c0 2.2-3.6 4-8 4s-8-1.8-8-4 3.6-4 8-4 8 1.8 8 4Zm0 0v12c0 2.2-3.6 4-8 4s-8-1.8-8-4V6m0 6c0 2.2 3.6 4 8 4s8-1.8 8-4',check:'m5 12 4 4L19 6',arrow:'m15 18-6-6 6-6',download:'M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5',upload:'M12 16V3m-5 5 5-5 5 5M5 16v5h14v-5',play:'m8 5 11 7-11 7V5Z',refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',folder:'M3 7h7l2 2h9v11H3V7Zm0 0V4h7l2 3',lock:'M5 10h14v11H5V10Zm3 0V6a4 4 0 0 1 8 0v4',clock:'M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',close:'m6 6 12 12M6 18 18 6',expand:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',file:'M14 2H5v20h14V7l-5-5Zm0 0v6h5M8 12h8M8 16h6',alert:'M12 3 2 21h20L12 3Zm0 6v5m0 3v1'};
-const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.api}"/></svg>`;
+const iconAliases={plus:'add',db:'database',arrow:'back',lock:'lock'};
+const icon = name => sharedIcon(iconAliases[name] || name,16).replace('class="ui-icon"','class="ui-icon icon"');
 const btn = (label, action, cls='', extra='') => `<button type="button" class="btn ${cls}" data-act="${action}" ${extra}>${label}</button>`;
 const field = (name,label,value='',extra='') => `<div class="field"><label for="${name}">${label}</label><input id="${name}" name="${name}" value="${e(value)}" ${extra}></div>`;
 const badge = (text,tone='') => `<span class="badge ${tone}"><i class="dot"></i>${text}</span>`;
@@ -21,17 +24,18 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   container.replaceChildren(host);
   container.scrollTop=0;
   const root = host.attachShadow({mode:'open'});
-  root.innerHTML = `<style>${styles}\n${dialogStyles}</style><main class="workspace"><div class="loading"><span class="spinner"></span><p>正在加载网关工作区…</p></div></main>`;
+  installHelpTips(root);
+  root.innerHTML = `<style>${styles}\n${dialogStyles}\n${formStyles}\n${helpStyles}</style><main class="workspace jev-controls"><div class="loading"><span class="spinner"></span><p>正在加载网关工作区…</p></div></main>`;
   const main = root.querySelector('main');
   const abort = new AbortController();
   const state = {context, data:null, search:'', group:'', status:'', page:1, selected:new Set(), logFilters:{scope:"http"}, logPage:1, draft:null, dirty:false, busy:false, expanded:false, result:null, resultSet:0, resultView:'table', tables:[], columns:Object.create(null), disposed:false, logs:[]};
-  Object.assign(state, {search:view?.search||'',group:view?.group||'',status:view?.status||'',page:view?.page||1,logFilters:view?.logFilters||{scope:'http'},logPage:view?.logPage||1,selected:new Set(view?.selected||[])});
+  Object.assign(state, {moduleFilter:view?.moduleFilter||'',moduleSearch:view?.moduleSearch||'',search:view?.search||'',group:view?.group||'',status:view?.status||'',page:view?.page||1,logFilters:view?.logFilters||{scope:'http'},logPage:view?.logPage||1,selected:new Set(view?.selected||[])});
   const $ = selector => root.querySelector(selector);
   const call = (path,options={}) => request(`/v1/gateway${path}`, {...options, signal:abort.signal});
   const post = (path,body={}) => call(path,{method:'POST',body:JSON.stringify(body)});
   const options = (items, selected, placeholder='请选择') => `<option value="">${placeholder}</option>` + items.map(x=>`<option value="${e(x.id)}" ${x.id===selected?'selected':''}>${e(x.name)}</option>`).join('');
   const nameOf = (kind,id) => state.data[kind].find(x=>x.id===id)?.name || '未绑定';
-  let toastTimer, sqlEditor=null, editorSnapshot=null, editorGeneration=0, editorModule=null, metadata=null, catalogGeneration=0, metadataTimer, catalogSearchTimer, searchRequest=0, columnRequest=0, discovery=null;
+  let sqlEditor=null, editorSnapshot=null, editorGeneration=0, editorModule=null, metadata=null, catalogGeneration=0, metadataTimer, catalogSearchTimer, searchRequest=0, columnRequest=0, discovery=null;
   state.catalogSearch='';state.catalogTables=[];state.catalogTruncated=false;state.expandedTables=new Set();
   const driver=()=>state.data?.sources.find(x=>x.id===state.draft?.source_id)?.driver || 'sqlserver';
   function markDirty(){state.dirty=true;if($('#dirty-marker'))$('#dirty-marker').textContent='有未保存的修改';}
@@ -109,15 +113,11 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     }
   }
   function notify(message,error=false) {
-    if(state.disposed) return;
-    root.querySelector('.toast')?.remove();
-    const node=document.createElement('div');node.className=`toast ${error?'error':''}`;node.setAttribute('role',error?'alert':'status');
-    node.innerHTML=icon(error?'alert':'check')+`<span>${e(message)}</span>`;root.append(node);
-    clearTimeout(toastTimer);if(error){const close=document.createElement('button');close.type='button';close.className='btn ghost';close.setAttribute('aria-label','关闭错误提示');close.textContent='×';close.addEventListener('click',()=>node.remove());node.append(close);}else{toastTimer=setTimeout(()=>node.remove(),3500);}
+    if(!state.disposed)notifyFeedback(message,error);
   }
   function failure(error) {
     if(state.disposed)return;
-    main.innerHTML=`<section class="failure">${badge('模块隔离保护','amber')}<h2>网关暂不可用，其他工具不受影响</h2><p>${e(error.message || '请检查网关服务状态。')}</p><p>初版为独立开关控制。启用参数：<code>JEV_GATEWAY_ENABLED=true</code>。请在隔离候选中开启，不必改变其他模块。</p>${btn(icon('refresh')+'重新加载','reload','primary')}</section>`;
+    main.innerHTML=`<section class="failure">${badge('模块隔离保护','amber')}<h2>网关暂不可用，其他工具不受影响</h2><p>${e(error.message || '请检查网关服务状态。')}</p><p>请在桌面主程序的“运行参数”中检查网关开关。Web 管理及其他模块的内部任务不依赖此入口。</p>${btn(icon('refresh')+'重新加载','reload','primary')}</section>`;
   }
   async function refresh() {
     state.data=await call('/workspace');
@@ -133,16 +133,17 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     state.logData=data;state.logs=data.items;state.logPage=data.page;
   }
   function header(title,subtitle,actions='') {
-    return `<header class="page-head"><div><div class="eyebrow">JEV · GATEWAY</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div><div class="head-actions">${actions}</div></header>`;
+    return `<header class="page-head"><div><h1>${title}</h1><p data-help-description="页面" class="subtitle">${subtitle}</p></div><div class="head-actions">${actions}</div></header>`;
   }
   function empty(title,subtitle,action='',type='api') {
-    return `<div class="empty"><div class="empty-symbol">${icon(type)}</div><h2>${title}</h2><p>${subtitle}</p>${action}</div>`;
+    return `<div class="empty"><div class="empty-symbol">${icon(type)}</div><h2>${title}</h2><p data-help-description="配置">${subtitle}</p>${action}</div>`;
   }
   function render() {
     if(state.disposed)return;
     if(state.draft){renderEditor();return;}
     destroyEditor();resetCatalog();
     if(state.context==='sources')renderSources();
+    else if(state.context==='modules')renderModuleActions();
     else if(state.context==='apps')renderApps();
     else if(state.context==='settings')renderAccessPolicy();
     else if(state.context==='logs')renderLogs();
@@ -150,7 +151,7 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   }
   function renderSelection(selector){const scroll=host.scrollTop;render();$(selector)?.focus({preventScroll:true});host.scrollTop=scroll;}
   function renderModuleActions() {
-    return moduleActionsPanel(state.data.module_actions,state.data.module_action_conflicts);
+    main.innerHTML=header('模块接口','查看 OCR、采集与集成的调用方式；任务和业务配置仍在各自模块管理。')+moduleActionsPanel(state.data.module_actions,state.data.module_action_conflicts,{module:state.moduleFilter,search:state.moduleSearch});
   }
   function showModuleDocument(id) {
     const action=(state.data.module_actions||[]).find(item=>item.id===id);if(!action)return;
@@ -161,9 +162,9 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     host.scrollTop=0;
     const all=state.data.endpoints,filtered=filterEndpoints(all,state.search,state.group).filter(x=>!state.status||(state.status==='online'?x.enabled:!x.enabled));
     const pagination=pageItems(filtered,state.page);state.page=pagination.page;const items=pagination.items;
-    main.innerHTML=header('API 管理','统一查看模块接口与SQL接口；业务规则由各模块负责。',btn(icon('plus')+'创建 SQL API','new-api','primary'))+renderModuleActions()+
+    main.innerHTML=header('SQL API','将 SQL 查询或命令发布为 HTTP 接口。',btn(icon('plus')+'创建 SQL API','new-api','primary'))+moduleConflictNotice(state.data.module_action_conflicts)+
       `<section class="panel"><div class="toolbar"><div class="toolbar-start"><select aria-label="接口分组" id="group-filter">${options(state.data.groups,state.group,'全部分组')}</select><div class="search">${icon('search')}<input id="search-api" placeholder="搜索名称、路径或说明" aria-label="搜索接口" value="${e(state.search)}"></div><select id="status-filter" aria-label="接口状态"><option value="">全部状态</option><option value="online" ${state.status==='online'?'selected':''}>已上线</option><option value="offline" ${state.status==='offline'?'selected':''}>未上线</option></select>${btn('搜索','search','small')}</div><div class="actions">${btn(icon('folder')+'分组','groups','small')}${btn(icon('upload')+'导入','import','small')}${btn(icon('download')+(state.selected.size?'导出所选 ('+state.selected.size+')':'导出全部'),'export','small')}${state.selected.size?btn('接口文档 ('+state.selected.size+')','docs','small'):''}${state.selected.size?btn('清除选择','clear-selection','quiet small'):''}</div></div>
-      ${!all.length?empty('尚无SQL接口','上方模块接口按各自业务规则调用。需要SQL查询接口时，先配置数据库连接；保存后默认未上线。',btn(icon('plus')+'创建 SQL API','new-api','primary')):!items.length?empty('没有匹配的接口','试试其他关键字，或切换到全部分组。',btn('清除筛选','clear-filter')):`<div class="table-scroll"><table><thead><tr><th class="selection-cell"><input type="checkbox" id="select-page" aria-label="选择本页接口" ${items.length&&items.every(x=>state.selected.has(x.id))?'checked':''}></th><th>接口名称</th><th>访问路径</th><th>数据源 / 分组</th><th>状态</th><th>权限</th><th style="width:225px">操作</th></tr></thead><tbody>${items.map(x=>`<tr><td class="selection-cell"><input type="checkbox" data-select-api="${x.id}" aria-label="选择接口 ${e(x.name)}" ${state.selected.has(x.id)?'checked':''}></td><td><div class="name-cell"><span class="tile-icon">${icon('api')}</span><div><div class="cell-title">${e(x.name)}</div><div class="cell-sub">${e(x.description||'暂无描述')}</div></div></div></td><td><span class="method ${x.method==='POST'?'post':''}">${x.method}</span><span class="path">/g/${e(x.path)}</span></td><td>${e(nameOf('sources',x.source_id))}<div class="cell-sub">${e(nameOf('groups',x.group_id))}</div></td><td>${x.enabled?badge('已上线','green'):badge('未上线')}</td><td>${x.private?'<span class="hint">'+icon('lock')+' 私有</span>':'<span class="hint">开放</span>'}</td><td><div class="row-buttons">${btn('编辑','edit-api','quiet small',`data-id="${x.id}"`)}${btn(x.enabled?'下线':'上线','toggle-api',`quiet small ${x.enabled?'':'primary'}`,`data-id="${x.id}"`)}${btn('访问','test-api','quiet small',`data-id="${x.id}" ${!x.enabled?'disabled title="上线后才可访问测试"':''}`)}${btn('详情','detail-api','quiet small',`data-id="${x.id}"`)}</div></td></tr>`).join('')}</tbody></table></div>`}
+      ${!all.length?empty('尚无SQL接口','先配置数据库连接，再创建 SQL API；保存后默认未上线。',btn(icon('plus')+'创建 SQL API','new-api','primary')):!items.length?empty('没有匹配的接口','试试其他关键字，或切换到全部分组。',btn('清除筛选','clear-filter')):`<div class="table-scroll"><table><thead><tr><th class="selection-cell"><input type="checkbox" id="select-page" aria-label="选择本页接口" ${items.length&&items.every(x=>state.selected.has(x.id))?'checked':''}></th><th>接口名称</th><th>访问路径</th><th>数据源 / 分组</th><th>状态</th><th>权限</th><th style="width:225px">操作</th></tr></thead><tbody>${items.map(x=>`<tr><td class="selection-cell"><input type="checkbox" data-select-api="${x.id}" aria-label="选择接口 ${e(x.name)}" ${state.selected.has(x.id)?'checked':''}></td><td><div class="name-cell"><span class="tile-icon">${icon('api')}</span><div><div class="cell-title">${e(x.name)}</div><div class="cell-sub">${e(x.description||'暂无描述')}</div></div></div></td><td><span class="method ${x.method==='POST'?'post':''}">${x.method}</span><span class="path">/g/${e(x.path)}</span></td><td>${e(nameOf('sources',x.source_id))}<div class="cell-sub">${e(nameOf('groups',x.group_id))}</div></td><td>${x.enabled?badge('已上线','green'):badge('未上线')}</td><td>${x.private?'<span class="hint">'+icon('lock')+' 私有</span>':'<span class="hint">开放</span>'}</td><td><div class="row-buttons">${btn('编辑','edit-api','quiet small',`data-id="${x.id}"`)}${btn(x.enabled?'下线':'上线','toggle-api',`quiet small ${x.enabled?'':'primary'}`,`data-id="${x.id}"`)}${btn('访问','test-api','quiet small',`data-id="${x.id}" ${!x.enabled?'disabled title="上线后才可访问测试"':''}`)}${btn('详情','detail-api','quiet small',`data-id="${x.id}"`)}</div></td></tr>`).join('')}</tbody></table></div>`}
       <footer class="table-footer"><span>SQL接口共 ${all.length} 个 · 匹配 ${filtered.length} 个 · 已选 ${state.selected.size} 个（跨页保留）</span>${pager(pagination,'api')}</footer></section><input type="file" id="import-file" accept="application/json,.json" hidden>`;
     const pageCheckbox=$('#select-page');if(pageCheckbox)pageCheckbox.indeterminate=items.some(x=>state.selected.has(x.id))&&!items.every(x=>state.selected.has(x.id));
   }
@@ -175,12 +176,12 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   function renderApps() {
     const items=state.data.apps;
     main.innerHTML=header('应用授权','为调用方设置登录密码，按接口分组授权。',btn(icon('plus')+'创建应用','new-app','primary'))+
-      `<div class="notice">${icon('lock')}<p>所有接口均需 JWT。应用使用下列用户名和密码登录；旧静态凭据已停用。应用限流只作用于当前受管单实例，服务重启后当前窗口重新开始。</p></div><section class="panel">${items.length?`<div class="table-scroll"><table><thead><tr><th>应用名称</th><th>登录用户名</th><th>授权分组</th><th>调用频率</th><th>状态</th><th>操作</th></tr></thead><tbody>${items.map(x=>`<tr><td><div class="cell-title">${e(x.name)}</div><div class="cell-sub">${e(x.description||'接口调用方')}</div></td><td><span class="path">${e("gateway:"+x.id)}</span></td><td>${x.groups.map(g=>`<span class="badge">${e(nameOf('groups',g))}</span>`).join(' ')||'<span class="hint">未授权分组</span>'}</td><td>${x.rate_limit_per_minute?`${e(x.rate_limit_per_minute)} 次/分钟<div class="cell-sub">突发 ${e(x.rate_limit_burst)} 次</div>`:'<span class="hint">不限流</span>'}</td><td>${x.enabled?badge('启用','green'):badge('停用')}</td><td><div class="row-buttons">${btn('授权 / 编辑','edit-app','quiet small',`data-id="${x.id}"`)}${btn('重置密码','rotate-app','quiet small',`data-id="${x.id}"`)}${btn('删除','delete-app','quiet small danger',`data-id="${x.id}"`)}</div></td></tr>`).join('')}</tbody></table></div>`:empty('创建调用账户','创建应用并勾选允许访问的分组。未授权的接口默认拒绝访问。',btn(icon('plus')+'创建应用','new-app','primary'),'lock')}<footer class="table-footer"><span>共 ${items.length} 个应用</span><span>重置密码即撤销旧令牌 · 密码不可回读</span></footer></section>`;
+      `<div class="notice">${icon('lock')}<p data-help-description="应用登录与限流">应用使用用户名和密码换取JWT。限流按当前服务实例统计，重启后重新计数。</p></div><section class="panel">${items.length?`<div class="table-scroll"><table><thead><tr><th>应用名称</th><th>登录用户名</th><th>授权分组</th><th>调用频率</th><th>状态</th><th>操作</th></tr></thead><tbody>${items.map(x=>`<tr><td><div class="cell-title">${e(x.name)}</div><div class="cell-sub">${e(x.description||'接口调用方')}</div></td><td><span class="path">${e("gateway:"+x.id)}</span></td><td>${x.groups.map(g=>`<span class="badge">${e(nameOf('groups',g))}</span>`).join(' ')||'<span class="hint">未授权分组</span>'}</td><td>${x.rate_limit_per_minute?`${e(x.rate_limit_per_minute)} 次/分钟<div class="cell-sub">突发 ${e(x.rate_limit_burst)} 次</div>`:'<span class="hint">不限流</span>'}</td><td>${x.enabled?badge('启用','green'):badge('停用')}</td><td><div class="row-buttons">${btn('授权 / 编辑','edit-app','quiet small',`data-id="${x.id}"`)}${btn('重置密码','rotate-app','quiet small',`data-id="${x.id}"`)}${btn('删除','delete-app','quiet small danger',`data-id="${x.id}"`)}</div></td></tr>`).join('')}</tbody></table></div>`:empty('创建调用账户','创建应用并勾选允许访问的分组。未授权的接口默认拒绝访问。',btn(icon('plus')+'创建应用','new-app','primary'),'lock')}<footer class="table-footer"><span>共 ${items.length} 个应用</span><span>重置密码即撤销旧令牌 · 密码不可回读</span></footer></section>`;
   }
   function renderAccessPolicy() {
     const policy=state.data.access_policy||{enabled:false,allow_cidrs:[],deny_cidrs:[],version:0};
     main.innerHTML=header('访问策略','只保护 /g/ 公共调用入口，不影响管理员登录和其他JEV工具。',btn(icon('check')+'保存策略','save-policy','primary'))+
-      `<div class="notice amber">${icon('alert')}<p>IP判断只使用TCP直连对端，不信任 Forwarded 或 X-Forwarded-For。拒绝列表优先于允许列表；启用时无法识别直连IP会拒绝请求。</p></div>
+      `<div class="notice amber">${icon('alert')}<p data-help-description="IP访问规则">只使用TCP直连对端，不信任 Forwarded 或 X-Forwarded-For。拒绝列表优先于允许列表；启用规则后无法识别IP的请求会被拒绝。</p></div>
       <section class="panel policy-panel"><div class="row between policy-switch"><div><h3>直连IP策略</h3><p class="hint">默认关闭。启用时至少填写一个允许或拒绝网段，支持IPv4、IPv6和CIDR。</p></div><label class="row"><input type="checkbox" id="policy-enabled" ${policy.enabled?'checked':''}>启用访问策略</label></div>
       <div class="policy-grid"><div class="field"><label for="policy-allow">允许IP / CIDR</label><textarea id="policy-allow" class="cidr-textarea" rows="10" placeholder="192.0.2.0/24&#10;2001:db8::/64">${e((policy.allow_cidrs||[]).join('\n'))}</textarea><small>非空时，仅允许命中这些范围的直连客户端；拒绝列表仍优先。</small></div><div class="field"><label for="policy-deny">拒绝IP / CIDR</label><textarea id="policy-deny" class="cidr-textarea" rows="10" placeholder="192.0.2.9&#10;2001:db8::10/128">${e((policy.deny_cidrs||[]).join('\n'))}</textarea><small>命中后立即拒绝，并在HTTP审计中记录 ip_denied，不记录请求参数或凭证。</small></div></div>
       <footer class="table-footer"><span>配置版本 ${e(policy.version||0)}</span><span>应用限流在“应用授权”中逐个配置 · 单实例原子计数 · 重启重置</span></footer></section>`;
@@ -210,12 +211,12 @@ export function mountGateway(container, {request, context='apis', view={}, edito
       <div class="editor-pane"><div class="editor-bar"><div class="editor-title"><span class="sql-pill">SQL</span><span>${d.mode==='command'?'同源事务 · 受控写入':d.multiple_queries?'同源多查询 · 1～8条':'参数化查询'}</span></div><div class="actions">${btn('格式化 SQL','format-sql','small quiet','disabled title="格式化可撤销，不执行SQL"')}${btn('解析参数','parse','small quiet')}${btn(icon('play')+'运行 SQL','execute','small primary')}${btn(icon('expand'),'expand','small quiet','aria-label="展开 SQL 工作区" title="展开 SQL 工作区"')}</div></div>
       <div id="sql-code" class="sql-code" hidden></div><div class="code-area" id="sql-fallback"><div class="gutter" id="line-numbers" aria-hidden="true">${lineNumbers(d.sql)}</div><textarea id="ep-sql" class="sql-editor" spellcheck="false" aria-label="SQL编辑器" placeholder="SELECT code, name\nFROM dbo.Warehouse\nWHERE active = :active">${e(d.sql)}</textarea></div>
       <div class="editor-status"><span id="editor-capabilities">正在加载增强编辑器…</span><span>:name 参数 · Ctrl / ⌘ + Enter 运行 · ${d.multiple_queries?'所有结果合计':'最多'} ${d.max_rows} 行</span></div></div></div>
-      <div class="params-result"><section class="params-box"><div class="pane-title"><span>测试参数 · JSON</span>${btn('格式化','format-params','quiet small')}</div><textarea id="ep-values" class="params-json" spellcheck="false" aria-label="SQL测试参数">${e(d.values)}</textarea><p class="hint">这里是临时测试示例，不会变成运行默认值。缺省行为请在下方请求参数配置。</p></section><section class="results-box"><div class="pane-title"><span id="result-caption">执行结果</span><span>${btn('表格','result-table',`quiet small ${state.resultView==='table'?'primary':''}`)}${btn('JSON','result-json',`quiet small ${state.resultView==='json'?'primary':''}`)}</span></div><div id="sql-result">${resultHtml()}</div></section></div>
+      <div class="params-result"><section class="params-box"><div class="pane-title"><span>测试参数 · JSON</span>${btn('格式化','format-params','quiet small')}</div><textarea id="ep-values" class="params-json" spellcheck="false" aria-label="SQL测试参数">${e(d.values)}</textarea><p data-help-description="调试参数">调试值不作为接口默认值；默认值在请求参数中配置。</p></section><section class="results-box"><div class="pane-title"><span id="result-caption">执行结果</span><span>${btn('表格','result-table',`quiet small ${state.resultView==='table'?'primary':''}`)}${btn('JSON','result-json',`quiet small ${state.resultView==='json'?'primary':''}`)}</span></div><div id="sql-result">${resultHtml()}</div></section></div>
       <section class="form-section"><div class="section-title"><h3>请求参数</h3><span>与 SQL 中的 :参数 对应，不允许传入 SQL 片段</span></div><div id="parameter-fields">${parametersHtml()}</div></section>
 </div>
-      <div ${d.tab!=='advanced'?'hidden':''}><section class="form-section"><div class="notice">${icon('lock')}<p>高级能力均为JEV结构化原生实现：不接受XML模板、任意SQL片段、Python/JavaScript脚本或插件代码。</p></div><div class="form-grid"><div class="field"><label for="ep-mode">执行类型</label><select id="ep-mode"><option value="query" ${d.mode==='query'?'selected':''}>只读查询</option><option value="command" ${d.mode==='command'?'selected':''} ${!state.data.capabilities.writes?'disabled':''}>受控写入 · 同源事务</option></select><span class="hint">写入仅支持 INSERT / UPDATE / DELETE，必须使用 POST。</span></div><div class="field"><label class="multi-query-option"><input type="checkbox" id="ep-multiple" ${d.multiple_queries?'checked':''} ${d.mode==='command'?'disabled':''}>同源多查询</label><span class="hint">启用后用分号分隔1～8条只读查询；结构化结果映射不可与多查询混用。</span></div>${field('ep-limit','总返回 / 写入影响行数上限',d.max_rows,'type="number" min="1" max="1000"')}${field('ep-cache-ttl','HTTP响应缓存（秒）',d.cache_ttl_seconds??0,'type="number" min="0" max="300"')}${field('ep-alert-threshold','连续失败告警阈值',d.failure_alert_threshold??0,'type="number" min="0" max="20"')}<div class="span-all hint">缓存仅用于已上线只读HTTP调用，单进程最多256项/16MB、最长300秒，重启清空；填0关闭。告警阈值填0关闭，记录最多100条，不向外部发送。</div></div></section>
-      <section class="form-section"><div class="section-title"><h3>安全动态条件</h3>${btn('新增条件','add-condition','small')}</div><p class="hint">用字段白名单、操作符白名单和参数绑定替代 if / foreach / where / trim 脚本。可选参数为 null 或未传时不生成对应条件；数组仅支持 IN / NOT IN。</p><div id="condition-fields">${conditionsHtml()}</div></section>
-      <section class="form-section"><div class="section-title"><h3>结构化结果字段</h3>${btn('新增映射','add-result-field','small')}</div><p class="hint">只选择和重命名查询结果字段；不执行表达式或脚本。保存前请运行SQL确认列名。</p><div id="result-field-mappings">${resultFieldsHtml()}</div></section></div>
+      <div ${d.tab!=='advanced'?'hidden':''}><section class="form-section"><div class="notice">${icon('lock')}<p data-help-description="高级配置">通过字段与参数配置查询，不接受XML模板、任意SQL片段、Python/JavaScript脚本或插件代码。</p></div><div class="form-grid"><div class="field"><label for="ep-mode">执行类型</label><select id="ep-mode"><option value="query" ${d.mode==='query'?'selected':''}>只读查询</option><option value="command" ${d.mode==='command'?'selected':''} ${!state.data.capabilities.writes?'disabled':''}>受控写入 · 同源事务</option></select><span class="hint">写入仅支持 INSERT / UPDATE / DELETE，必须使用 POST。</span></div><div class="field"><label class="multi-query-option"><input type="checkbox" id="ep-multiple" ${d.multiple_queries?'checked':''} ${d.mode==='command'?'disabled':''}>同源多查询</label><span class="hint">启用后用分号分隔1～8条只读查询；结构化结果映射不可与多查询混用。</span></div>${field('ep-limit','总返回 / 写入影响行数上限',d.max_rows,'type="number" min="1" max="1000"')}${field('ep-cache-ttl','HTTP响应缓存（秒）',d.cache_ttl_seconds??0,'type="number" min="0" max="300"')}${field('ep-alert-threshold','连续失败告警阈值',d.failure_alert_threshold??0,'type="number" min="0" max="20"')}<div class="span-all hint">缓存仅用于已上线只读HTTP调用，单进程最多256项/16MB、最长300秒，重启清空；填0关闭。告警阈值填0关闭，记录最多100条，不向外部发送。</div></div></section>
+      <section class="form-section"><div class="section-title"><h3>安全动态条件</h3>${btn('新增条件','add-condition','small')}</div><p data-help-description="动态条件">可选参数为null或未传时不生成对应条件；数组用于IN/NOT IN。字段和操作符须在允许范围内。</p><div id="condition-fields">${conditionsHtml()}</div></section>
+      <section class="form-section"><div class="section-title"><h3>结构化结果字段</h3>${btn('新增映射','add-result-field','small')}</div><p data-help-description="结果字段">选择或重命名查询结果字段。请先运行SQL确认列名；这里不执行表达式。</p><div id="result-field-mappings">${resultFieldsHtml()}</div></section></div>
       <footer class="editor-footer"><span id="dirty-marker" class="dirty-mark">${state.dirty?'有未保存的修改':'保存后为未上线状态'}</span><div class="actions">${btn('取消','back')}${btn('保存 API','save-api','primary')}</div></footer></section>`;
     mountSqlEditor();
   }
@@ -356,10 +357,12 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   }
   function showApp(item=null) {
     const x=item||{name:'',description:'',groups:[],enabled:true,rate_limit_per_minute:0,rate_limit_burst:10};
-    modal(item?'应用授权':'创建应用',`<div class="form-grid">${field('a-name','应用名称 *',x.name,'required maxlength="80"')}${field('a-desc','说明',x.description)}${field('a-password',item?'新密码（留空不修改）':'登录密码（8位起，含大小写、数字、符号）*','','type="password" autocomplete="new-password" minlength="8" maxlength="256" '+(item?'':'required'))}${field('a-rate','每分钟调用上限',x.rate_limit_per_minute??0,'type="number" min="0" max="6000" required')}${field('a-burst','允许突发次数',x.rate_limit_burst??10,'type="number" min="1" max="1000" required')}<div class="field span-all"><label>允许访问的接口分组</label><div class="grant-list">${state.data.groups.map(g=>`<label class="grant-option"><input type="checkbox" name="grant" value="${g.id}" ${x.groups.includes(g.id)?'checked':''}>${e(g.name)}</label>`).join('')}</div><small>每分钟上限填0表示关闭限流；有效凭证通过授权后即计数，包含参数错误等失败请求。计数仅属于当前受管单实例，重启后重置。</small></div><label class="row span-all"><input type="checkbox" id="a-enabled" ${x.enabled?'checked':''}>启用应用</label></div>`,{onSave:async(d,close)=>{
+    const dialog=modal(item?'应用授权':'创建应用',`<div class="form-grid">${field('a-name','应用名称 *',x.name,'required maxlength="80"')}${field('a-desc','说明',x.description)}${field('a-password',item?'新密码（留空不修改）':'登录密码（8位起，含大小写、数字、符号）*','','type="password" autocomplete="new-password" minlength="8" maxlength="256" '+(item?'':'required'))}${field('a-rate','每分钟调用上限',x.rate_limit_per_minute??0,'type="number" min="0" max="6000" required')}${field('a-burst','允许突发次数',x.rate_limit_burst??10,'type="number" min="1" max="1000" required')}<fieldset class="grant-fieldset span-all"><legend>允许访问的 SQL API 分组</legend><div class="grant-summary"><span>可多选；未选择的分组不可访问。</span><span data-grant-count role="status"></span></div><div class="grant-list">${state.data.groups.map(g=>`<label class="grant-option"><input type="checkbox" name="grant" value="${e(g.id)}" ${x.groups.includes(g.id)?'checked':''}><span class="grant-name">${e(g.name)}</span></label>`).join('') || '<p class="hint">暂无可授权分组，请先在 SQL API 中创建分组。</p>'}</div></fieldset><div class="field span-all"><small>每分钟上限填0表示关闭限流；有效凭证通过授权后即计数，包含参数错误等失败请求。计数仅属于当前受管单实例，重启后重置。</small></div><label class="row span-all"><input type="checkbox" id="a-enabled" ${x.enabled?'checked':''}>启用应用</label></div>`,{onSave:async(d,close)=>{
       const payload={password:d.querySelector('#a-password').value,name:d.querySelector('#a-name').value,description:d.querySelector('#a-desc').value,enabled:d.querySelector('#a-enabled').checked,rate_limit_per_minute:Number(d.querySelector('#a-rate').value),rate_limit_burst:Number(d.querySelector('#a-burst').value),groups:[...d.querySelectorAll('[name="grant"]:checked')].map(x=>x.value),...(item?{version:item.version}:{})};
       const saved=await call('/config/apps'+(item?'/'+item.id:''),{method:item?'PUT':'POST',body:JSON.stringify(payload)});close();await refresh();notify('已保存，登录用户名：'+saved.username);
     }});
+    const updateGrants=()=>{dialog.querySelector('[data-grant-count]').textContent=`已选 ${dialog.querySelectorAll('[name="grant"]:checked').length} / ${state.data.groups.length} 个分组`;};
+    dialog.addEventListener('change',event=>{if(event.target.name==='grant')updateGrants();});updateGrants();
   }
   function showGroups() {
     const dialog=modal('接口分组',`<div class="hint" style="margin-bottom:14px">分组用于列表筛选和应用授权。已被接口或应用引用的分组不能删除。</div><div>${state.data.groups.map(x=>`<div class="row between" style="padding:10px 0;border-bottom:1px solid #edf0ee"><span>${icon('folder')} ${e(x.name)}</span>${btn('改名','unused','quiet small',`data-rename-group="${x.id}"`)}${x.id==='default'?'<span class="badge">默认</span>':`<button type="button" class="btn quiet small danger" data-delete-group="${x.id}">删除</button>`}</div>`).join('')}</div><div class="field" style="margin-top:20px"><label for="g-name">新分组名称</label><input id="g-name" required maxlength="60" placeholder="例如：基础资料、业务查询"></div>`,{saveLabel:'创建分组',onSave:async(d,close)=>{const group=await post('/config/groups',{name:d.querySelector('#g-name').value});if(state.draft){state.draft.group_id=group.id;markDirty();}close();await refresh();notify('分组已创建。');}});
@@ -442,6 +445,8 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     if(name==='detail-api'){showDetail(state.data.endpoints.find(x=>x.id===id));return;}
     if(name==='test-api'){showHttpTest(state.data.endpoints.find(x=>x.id===id));return;}
     if(name==='export'){const selected=new Set(state.selected),endpoints=state.data.endpoints;const value=selectExport(await call('/export'),selected,endpoints);download(selected.size?'jev-gateway-selected.json':'jev-gateway-apis.json',JSON.stringify(value,null,2));notify(`已导出 ${value.endpoints.length} 个接口配置，不包含连接密码或应用凭证。`);return;}
+    if(name==='filter-modules'){state.moduleSearch=$('#search-module').value;state.moduleFilter=$('#module-filter').value;renderSelection('#search-module');return;}
+    if(name==='clear-module-filter'){state.moduleSearch='';state.moduleFilter='';renderSelection('#search-module');return;}
     if(name==='module-doc'){showModuleDocument(id);return;}
     if(name==='docs'){showDocuments();return;}
     if(name==='import'){$('#import-file').value='';$('#import-file').click();return;}
@@ -500,9 +505,11 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     if(event.target.id==='ep-sql')$('#line-numbers').textContent=lineNumbers(event.target.value);
     if(event.target.matches('[data-param-default]')){syncDraft();const row=event.target.closest('[data-param]');const hint=row.querySelector('[data-array-hint]');if(hint)hint.textContent=arrayHint(state.draft.parameters[Number(row.dataset.param)]);}
   });
+  root.addEventListener('submit',event=>{if(event.target.id==='module-filter-form'){event.preventDefault();action('filter-modules');}});
   root.addEventListener('change',event=>{
     if(event.target.id?.startsWith('policy-'))state.dirty=true;
     const id=event.target.id;
+    if(id==='module-filter'){state.moduleFilter=event.target.value;state.moduleSearch=$('#search-module').value;renderSelection('#module-filter');}
     if(id==='group-filter'||id==='status-filter'){state.group=$('#group-filter').value;state.status=$('#status-filter').value;state.search=$('#search-api').value;state.page=1;render();}
     if(event.target.dataset.selectApi){const id=event.target.dataset.selectApi;event.target.checked?state.selected.add(id):state.selected.delete(id);renderSelection(`[data-select-api="${id}"]`);}
     if(id==='select-page'){root.querySelectorAll('[data-select-api]').forEach(x=>{event.target.checked?state.selected.add(x.dataset.selectApi):state.selected.delete(x.dataset.selectApi);});renderSelection('#select-page');}
@@ -523,6 +530,7 @@ export function mountGateway(container, {request, context='apis', view={}, edito
     if(resultTab&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const n=resultSelection(state.result).sets.length;const i=Number(resultTab.dataset.index);const next=event.key==='Home'?0:event.key==='End'?n-1:(i+(event.key==='ArrowRight'?1:-1)+n)%n;action('result-set',$(`#result-tab-${next}`));return;}
 
     if(event.target.id==='log-query'&&event.key==='Enter'){event.preventDefault();action('filter-logs');}
+    if(event.target.id==='search-module'&&event.key==='Enter'){event.preventDefault();action('filter-modules');}
     if(event.target.id==='search-api'&&event.key==='Enter'){event.preventDefault();action('search');}
     if(event.target.id==='ep-sql'){
       if(event.key==='Tab'){event.preventDefault();const el=event.target;el.setRangeText('  ',el.selectionStart,el.selectionEnd,'end');el.dispatchEvent(new Event('input',{bubbles:true}));}
@@ -531,13 +539,13 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   });
   root.addEventListener('scroll',event=>{if(event.target.id==='ep-sql')$('#line-numbers').scrollTop=event.target.scrollTop;},true);
   const controller={
-    snapshot(){return {search:$('#search-api')?.value??state.search,group:state.group,status:state.status,page:state.page,selected:[...state.selected],logFilters:{...state.logFilters},logPage:state.logPage,scroll:host.scrollTop};},
+    snapshot(){return {moduleFilter:state.moduleFilter,moduleSearch:$('#search-module')?.value??state.moduleSearch,search:$('#search-api')?.value??state.search,group:state.group,status:state.status,page:state.page,selected:[...state.selected],logFilters:{...state.logFilters},logPage:state.logPage,scroll:host.scrollTop};},
     closeTopDialog(){const d=[...root.querySelectorAll('dialog[open]')].filter(x=>!x.inert).at(-1);if(!d)return false;if(d.dispatchEvent(new Event('cancel',{cancelable:true})))d.close();return true;},
     canLeave(){if(state.busy||root.querySelector('dialog[aria-busy="true"]')){notify('操作正在执行，请等待结果后再切换。',true);return false;}return !(state.dirty||root.querySelector('dialog[data-dirty="true"]'))||window.confirm('网关有未保存的修改，确定离开并丢弃吗？');},
     needsProtection(){return state.dirty||state.busy||Boolean(root.querySelector('dialog[data-dirty="true"],dialog[aria-busy="true"]'));},
-    dispose(){state.disposed=true;destroyEditor();resetCatalog();abort.abort();clearTimeout(toastTimer);root.querySelectorAll('dialog').forEach(d=>d.close());host.remove();},
+    dispose(){state.disposed=true;destroyEditor();resetCatalog();abort.abort();root.querySelectorAll('dialog').forEach(d=>d.close());host.remove();},
   };
   // Return disposal immediately, even while the initial network request is pending.
-  controller.ready=(async()=>{try{const status=await call('/status');if(!status.enabled)throw new Error('网关总开关尚未启用。');await refresh();if(state.disposed)return;if(editor){const item=state.data.endpoints.find(x=>x.id===editor);if(editor!=='new'&&!item)throw new Error('接口不存在或已被删除，可返回API管理重新选择。');openEditor(item);}else host.scrollTop=view?.scroll||0;}catch(error){if(!state.disposed)failure(error);}})();
+  controller.ready=(async()=>{try{const status=await call('/status');if(!status.enabled)throw new Error('网关总开关尚未启用。');await refresh();if(state.disposed)return;if(editor){const item=state.data.endpoints.find(x=>x.id===editor);if(editor!=='new'&&!item)throw new Error('接口不存在或已被删除，可返回 SQL API 重新选择。');openEditor(item);}else host.scrollTop=view?.scroll||0;}catch(error){if(!state.disposed)failure(error);}})();
   return controller;
 }

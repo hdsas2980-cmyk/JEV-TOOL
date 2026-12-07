@@ -172,3 +172,47 @@ def test_public_module_settings_stay_environment_strings(tmp_path):
     with sqlite3.connect(target) as db:
         value = json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='workspace-module-settings-v1'").fetchone()[0])
     assert value["values"] == {"JEV_GATEWAY_ALLOW_WRITES": "false"}
+
+
+def test_wal_source_seed_is_standalone_and_first_install_does_not_mutate_payload(tmp_path):
+    from contextlib import closing
+    root = bundle(tmp_path, "wal-seed")
+    database(root / "sqlite.db")
+    with closing(sqlite3.connect(root / "sqlite.db")) as source:
+        source.execute("PRAGMA journal_mode=WAL")
+        source.execute("INSERT INTO kingdee_settings VALUES ('source:s2','{}')")
+        source.commit()
+        write_seed(root)
+        assert source.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    seed = root / "initial-data/sqlite.db"
+    with closing(sqlite3.connect(seed)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name='source:s2'").fetchone()[0] == 1
+    build = json.loads((root / "BUILD-IDENTITY.json").read_text())
+    build["capabilities"] = ["configuration_seed_v1"]
+    atomic_json(root / "BUILD-IDENTITY.json", build)
+    sums(root)
+    store = tmp_path / "installed/.installation"
+    atomic_json(store / "installation.json", {"format": "jev-installation-v2"})
+    controller = ReleaseController(store)
+    controller.store.register(root, "wal-seed")
+    controller.create_profile("production", "wal-seed", 18841)
+    assert controller.store.verify("wal-seed")["verified"]
+    assert not list(controller.store.payload("wal-seed").rglob("*-wal"))
+    assert not list(controller.store.payload("wal-seed").rglob("*-shm"))
+
+
+def test_public_seed_excludes_reviewed_maintenance_history_but_keeps_latest_task_contract(tmp_path):
+    source=tmp_path/'private.db';database(source)
+    with sqlite3.connect(source) as db:
+        raw=json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()[0])
+        raw.update(version=19,filters=[{'kind':'comparison','value':'ge','args':[{'kind':'field','value':'IO.ReportStatus'},{'kind':'constant','value':1}]}],joins=[{'left_field':'UnitID','right_field':'UnitID','join_type':'LEFT'}],target_actions=['Save','Submit','Audit'])
+        db.execute("UPDATE kingdee_settings SET value_json=? WHERE name='integration-config:t1'",(json.dumps(raw),))
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)",('integration-maintenance:report-status',json.dumps({'backup':'PRIVATE-BACKUP','old_credentials':'PRIVATE-SECRET','results':[{'old':raw}]})))
+    PUBLIC.export_public(source,tmp_path/'public.db')
+    with sqlite3.connect(tmp_path/'public.db') as db:
+        assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name LIKE 'integration-maintenance:%'").fetchone()[0]==0
+        actual=json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()[0])
+        for key in ['version','filters','joins','target_actions','mappings']:assert actual[key]==raw[key]
+        assert actual['_release']['published'] is False and actual['enabled'] is False
+    assert b'PRIVATE-BACKUP' not in (tmp_path/'public.db').read_bytes()

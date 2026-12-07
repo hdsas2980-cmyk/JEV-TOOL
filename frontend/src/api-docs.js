@@ -4,7 +4,7 @@ const tokenAuth = '统一鉴权：用户名和密码登录获取JWT，模块调�
 export const apiDocs = {
   system: {title: '登录与管理认证接口', intro: 'Web与模块共用JWT认证。', flow: '外部：登录获取JWT → 调用模块接口。管理：检查会话 → 登录 → 退出。', auth: tokenAuth, entries: systemEntries},
   ocr: {title: 'OCR识别接口', intro: '上传图片、返回识别或规范图片；模板维护属于管理面。', flow: '登录获取JWT → 读取状态/模板 → 选择模板 → 上传图片识别或裁剪。', auth: tokenAuth, entries: ocrEntries},
-  integration: {title: '集成服务接口', intro: '任务投递、命令追溯与目标读取分开；不做金蝶到NX自动回填。', flow: '投递：登录获取JWT → task_id + record_id 触发 → 查询命令结果。独立读取：登录获取JWT → task_id + target_number 或 target_id。', auth: tokenAuth, entries: integrationEntries},
+  integration: {title: '集成服务接口', intro: '任务投递、命令追溯与目标读取分开；不做金蝶到NX自动回填。', flow: '投递：登录获取JWT → task_id + record_id或business_no（按任务配置二选一）触发 → 查询命令结果。独立读取：登录获取JWT → task_id + target_number 或 target_id。', auth: tokenAuth, entries: integrationEntries},
 };
 export function apiAudience(module, entry) { return entry.auth === 'token' || entry.id === 'login' ? 'external' : 'management'; }
 export function apiCredential(entry) { return entry.auth; }

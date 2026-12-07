@@ -139,7 +139,7 @@ class TargetProfiles:
         self.binding(config)
         return reference_binding(self._get(config.target_profile_id))
 
-    def command_document_status(self, binding: dict, form_id: str, fid: str, document_type: str) -> dict:
+    def command_document_status(self, binding: dict, form_id: str, fid: str, document_type: str, original_data=None) -> dict:
         """Never resolve an old command using a task's current (possibly edited) target."""
         from types import SimpleNamespace
 
@@ -153,12 +153,10 @@ class TargetProfiles:
             # GroupSave creates a directory entry, not a BD_MATERIAL document.
             # No Submit/Audit status applies, but existence MUST be checked.
             from jev_workspace.core.integrations.kingdee.target_query import (
-                read_target_document,
+                read_group_command,
             )
 
-            observed = read_target_document(
-                inspection, form_id, document_type, target_id=fid
-            )
+            observed = read_group_command(inspection, form_id, fid, original_data)
             return {key: value for key, value in observed.items()
                     if key not in {"target_data_json", "target_data_format"}}
         return inspection.document_status(form_id, fid)
@@ -188,15 +186,18 @@ class TargetProfiles:
             code = data.get("FNumber")
             if not isinstance(code, str) or not code.strip():
                 raise ValueError("来源分组编码为空，禁止自动新建。")
-            groups = [{k.casefold(): v for k, v in row.items()} for row in inspection.material_groups()]
+            groups = [{k.casefold(): v for k, v in row.items()} for row in inspection.group_records(form_id, data.get("GroupFieldKey", ""))]
             if any(not row.get("fnumber") for row in groups):
                 raise ValueError("目标分组目录缺少编码，禁止将无效目录视为空。")
             exists = any(str(row["fnumber"]).casefold() == code.casefold() for row in groups)
         else:
             if not isinstance(model, dict):
                 raise ValueError("映射缺少目标 Model。")
-            if any(model.get(k) not in (None, "", 0, "0") for k in ("FID", "FId", "FMATERIALID", "FStockId", "FSTOCKID", "FUnitId", "FUNITID")):
-                raise ValueError("自动触发仅允许新建；已有目标内码必须走人工差异核对。")
+            metadata = inspection.business_info(form_id)
+            from jev_workspace.core.integrations.kingdee.create_only import (
+                validate_new_identity,
+            )
+            validate_new_identity(data, metadata, form_id)
             if config.target_type == "unit":
                 def reference_number(container, key, label):
                     value = container.get(key) if isinstance(container, dict) else None

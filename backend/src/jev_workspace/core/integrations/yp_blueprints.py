@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from jev_workspace.core.integrations.business_parameters import (
-    apply_business_parameters,
+    materialize_blueprint_parameters,
     default_business_parameters,
 )
 from jev_workspace.core.integrations.configuration import (
@@ -375,6 +375,6 @@ def yp_review_drafts(
         ):
             params["mapping"]["department_source_field"] = ""
         config.target_options["business_parameters"] = params
-        config = apply_business_parameters(config)
+        config = materialize_blueprint_parameters(config)
         result.append(config)
     return result

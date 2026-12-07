@@ -66,7 +66,7 @@ def test_internal_legacy_collection_is_removed(admin):
 
 def test_scope_allowlist_has_only_collector_ocr_gateway_settings():
     assert not any(k.startswith('JEV_NX_') for k in MODULE_SPECS)
-    assert all(k.startswith(('JEV_ATTENDANCE_','JEV_DINGTALK_','JEV_OCR_','JEV_GATEWAY_')) for k in MODULE_SPECS)
+    assert all(k == 'JEV_UI_NOTIFICATION_POSITION' or k.startswith(('JEV_ATTENDANCE_','JEV_DINGTALK_','JEV_OCR_','JEV_GATEWAY_')) for k in MODULE_SPECS)
     root=Path(__file__).resolve().parents[1]/'src/jev_workspace/core'
     assert not (root/'api/attendance.py').exists()
     assert not (root/'integrations/nx/attendance.py').exists()

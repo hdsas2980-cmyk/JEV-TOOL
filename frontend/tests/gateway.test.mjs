@@ -35,7 +35,7 @@ test('gateway is a lazy Shadow DOM boundary with immediate disposal and persiste
   const view=fs.readFileSync(new URL('../src/gateway/workspace.js',import.meta.url),'utf8');
   assert.match(main,/import\('\.\/gateway\/workspace\.js'\)/);assert.match(main,/gatewayView\.dispose\(\)/);
   assert.match(view,/attachShadow\(\{mode:'open'\}\)/);assert.match(view,/controller\.ready=/);
-  assert.match(view,/abort\.abort\(\)/);assert.match(view,/关闭错误提示/);assert.match(main,/beforeunload/);
+  assert.match(view,/abort\.abort\(\)/);assert.match(view,/notifyFeedback\(message,error\)/);assert.match(main,/beforeunload/);
 });
 
 test('editor locates invalid required and bounded fields before requests',async()=>{
@@ -50,6 +50,6 @@ test('gateway owns a scroll surface and visible result toggle without global ove
   const css=fs.readFileSync(new URL('../src/gateway/styles.css',import.meta.url),'utf8');
   const main=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
   assert.match(css,/:host\s*\{[^}]*height:100%;[^}]*overflow:auto;/);
-  assert.match(css,/\.btn\.quiet\.primary\{color:var\(--green\);background:#e8f4ee/);
+  assert.match(css,/\.btn\.quiet\.primary\{color:var\(--green\);background:var\(--color-primary-soft\)/);
   assert.match(main,/if \(module === 'gateway'\) \{ setStatus\('网关异常'/);
 });

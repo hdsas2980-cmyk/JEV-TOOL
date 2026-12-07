@@ -1,3 +1,4 @@
+import {setNotificationPreferences} from './notification-preferences.js';
 const API_BASE = globalThis.window?.__JEV_CONFIG__?.apiBase || '';
 
 export class ApiError extends Error {
@@ -36,15 +37,17 @@ export function responseErrorMessage(payload, status = 0) {
 
 export async function request(path, options = {}) {
   const generation = authGeneration;
+  const {cookieOnly = false, ...fetchOptions} = options;
   const headers = new Headers(options.headers || {});
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   if (options.body && !isFormData && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (csrfToken && !headers.has('X-JEV-CSRF')) headers.set('X-JEV-CSRF', csrfToken);
-  if (accessToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (cookieOnly) headers.delete('Authorization');
+  if (!cookieOnly && accessToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${accessToken}`);
   let response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers,
       credentials: 'same-origin',
       cache: 'no-store'
@@ -67,12 +70,13 @@ export async function request(path, options = {}) {
 
 export async function getSession() {
   const generation = authGeneration;
-  const session = await request('/v1/workspace/session');
+  const session = await request('/v1/workspace/session', {cookieOnly: true});
   if (generation !== authGeneration) return {authenticated: authenticatedSession};
   if (authenticatedSession && !session?.authenticated) {
     clearAuthentication();
     globalThis.window?.dispatchEvent(new Event('jev:authentication-required'));
   }
+  setNotificationPreferences(session?.ui_preferences);
   authenticatedSession = session?.authenticated === true;
   if (accessToken !== (session?.access_token || null)) authGeneration++;
   csrfToken = session?.csrf_token || null;
@@ -82,6 +86,18 @@ export async function getSession() {
 
 export async function login(username, password) {
   const session = await request('/v1/auth/login', {method: 'POST', body: JSON.stringify({username, password})});
+  // Verify the browser really retained the HttpOnly cookie. A Bearer echo would
+  // mask blocked Secure cookies on LAN HTTP and fail on the next page reload.
+  try {
+    const restored = await request('/v1/workspace/session', {cookieOnly: true});
+    if (!restored?.authenticated || !session?.access_token || restored.access_token !== session.access_token) {
+      throw new ApiError('浏览器未能保存登录会话。使用局域网 HTTP 时，请管理员在本机控制台“系统设置”取消“仅HTTPS传输管理会话”，保存并重启服务；要求 HTTPS 的部署请改用 HTTPS 地址。若仍失败，请检查浏览器是否允许本站 Cookie。', {code: 'session_cookie_unavailable'});
+    }
+  } catch (error) {
+    clearAuthentication();
+    throw error;
+  }
+  setNotificationPreferences(session?.ui_preferences);
   authenticatedSession = session?.authenticated === true;
   if (accessToken !== (session?.access_token || null)) authGeneration++;
   csrfToken = session?.csrf_token || null;

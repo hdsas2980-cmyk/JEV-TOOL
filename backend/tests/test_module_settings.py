@@ -108,3 +108,27 @@ def test_collection_parameters_and_legacy_aliases_migrate(tmp_path, monkeypatch)
                 edit(store, path, {'JEV_DINGTALK_QPS_INTERVAL_SECONDS': value})
     finally:
         store.close()
+
+
+def test_notification_position_persisted_validated_and_activated(tmp_path):
+    from types import SimpleNamespace
+    from jev_workspace.jwt_api import ui_preferences
+    path = tmp_path / 'jev.env'
+    path.write_text('')
+    store = KingdeeStore(tmp_path / 'sqlite.db')
+    try:
+        migrate_modules(store, path)
+        view = module_view(store)
+        item = next(item for item in view['items'] if item['key'] == 'JEV_UI_NOTIFICATION_POSITION')
+        assert item['value'] == 'top-right'
+        assert item['group'] == 'interface'
+        edit(store, path, {'JEV_UI_NOTIFICATION_POSITION': 'bottom-left'})
+        values, _ = _decode(store.setting(RECORD))
+        assert values['JEV_UI_NOTIFICATION_POSITION'] == 'bottom-left'
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(module_effective=values)))
+        assert ui_preferences(request) == {'notification_position': 'bottom-left'}
+        with pytest.raises(HTTPException):
+            edit(store, path, {'JEV_UI_NOTIFICATION_POSITION': 'bad-position'})
+        assert path.read_text() == ''
+    finally:
+        store.close()

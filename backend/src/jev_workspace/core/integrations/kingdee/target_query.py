@@ -39,9 +39,9 @@ def _missing(data_format):
             "target_data_format": data_format}
 
 
-def _group(api, *, target_id, target_number):
+def _group(api, form_id, group_field_key, *, target_id, target_number):
     matches = []
-    for row in api.material_groups():
+    for row in api.group_records(form_id, "" if group_field_key == "" else _identifier(group_field_key)):
         fields = {str(k).casefold(): v for k, v in row.items()}
         if len(fields) != len(row) or not fields.get("fnumber"):
             raise KingdeeClientError("kingdee_invalid_response", "目标分组目录编码缺失或字段冲突。")
@@ -61,7 +61,7 @@ def _group(api, *, target_id, target_number):
             "target_data_format": "kingdee_group"}
 
 
-def read_target_document(api, form_id, document_type, *, target_id=None, target_number=None):
+def read_target_document(api, form_id, document_type, *, target_id=None, target_number=None, group_field_key=None):
     """Read one exact object, including View's business model and detail entities.
 
     No caller SQL, field expressions, arbitrary FormId, task execution, source
@@ -74,7 +74,7 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
     wanted = _value(target_id if target_id is not None else target_number)
     _identifier(form_id)
     if document_type == "material_group":
-        return _group(api, target_id=target_id, target_number=target_number)
+        return _group(api, form_id, group_field_key, target_id=target_id, target_number=target_number)
 
     metadata = api.business_info(form_id)
     pk = _identifier(metadata.get("PkFieldName"))
@@ -144,3 +144,32 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
             "kingdee_document_status": raw, "kingdee_document_status_name": label,
             "kingdee_forbid_status": forbid_value, "target_data_json": _data_json(model),
             "target_data_format": "kingdee_view"}
+
+
+def read_group_command(api, form_id, target_id, original_data):
+    """Resolve a recorded GroupSave without consulting the task's current config.
+
+    An omitted group uses the target default at write time. Never interpret a
+    changed current default as proof that the original object has been deleted.
+    Search all target-declared groups and require both recorded ID and code.
+    Absence/ambiguity stays unknown and retains authorized manual recovery.
+    """
+    data = original_data if isinstance(original_data, dict) else {}
+    key = data.get("GroupFieldKey")
+    if key not in (None, ""):
+        return read_target_document(api, form_id, "material_group", target_id=target_id,
+                                    group_field_key=key)
+    number = data.get("FNumber")
+    if not isinstance(number, str) or not number.strip():
+        raise ValueError("原命令缺少分组定位信息，无法确认目标状态。")
+    from .field_projection import group_parameter_hints
+    groups = group_parameter_hints(api.business_info(form_id))["grouping_fields"]
+    matches = []
+    for field in groups:
+        observed = read_target_document(api, form_id, "material_group", target_id=target_id,
+                                        group_field_key=field["key"])
+        if observed["kingdee_document_exists"] and observed["kingdee_bill_no"].casefold() == number.casefold():
+            matches.append(observed)
+    if len(matches) != 1:
+        raise ValueError("原命令采用目标默认分组，当前无法唯一核对原记录；请人工核对，禁止自动重投。")
+    return matches[0]

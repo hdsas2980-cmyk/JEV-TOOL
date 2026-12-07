@@ -1,16 +1,29 @@
-# JEV工作台
+# JEV · 企业数据连接与自动化工作台
 
-JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶和集成领域代码均位于本项目 `backend/src/jev_workspace/core`，运行、测试和打包不依赖相邻旧工程。仓库只保留正式前端、后端、Launcher、测试和已脱敏交付证据；本地样本、来源侧审计信息、恢复的 Delphi 代码和历史原型不进入版本库。
+**连接业务数据，让自动化落地。**
 
-## 当前正式实现
+JEV 将数据采集、文字识别、系统集成与 API 服务集中管理，让分散的数据进入可执行、可追踪的业务流程。面向企业信息化、系统实施与集成团队，保留已有系统，从具体业务场景开始实现数据流转自动化。
 
-- Web AppShell：`frontend/index.html`、`frontend/src/`。
-- 顶部唯一边界为 `modulebar`，一级模块为：首页、系统设置、OCR 识别、考勤服务、集成服务、网关服务、集成执行。
-- 正式前端只通过同源 FastAPI 读取真实数据；服务不可用、未登录、空数据和异步失败均显示明确状态，不生成任务、统计或业务记录。
-- OCR 使用真实 `multipart/form-data`：`POST /v1/ocr/recognitions`，图片与识别结果不持久化。
-- 考勤管理钉钉应用参数、人员/记录采集、调度及JEV_SC持久入库，NX直接读表清洗；不进行 NX 投递，不提供外部考勤接口或业务导入导出。
-- 集成服务使用真实任务、来源连接、目标连接、目录、校验、预览和版本接口；任务模型沿用既有 `IntegrationConfig`，不另造前端模型。
-- JEV 不再内置打印模板、PDF 生成、队列、设备或打印进程；打印能力由独立程序单独运行、升级、鉴权和维护。
+## 你可以用 JEV 做什么
+
+- **数据采集**：配置 API 或数据库来源、目标表和采集任务，管理手动、定时及外部触发执行。
+- **文字识别**：将图片文字转为结构化结果，管理识别模板和调用记录。
+- **系统集成**：管理来源与目标连接、字段映射、任务发布及执行记录，对接已有业务系统。
+- **API 服务**：将数据库查询和已注册模块能力作为统一、受控的接口供外部应用调用。
+- **运行管理**：在首页查看健康与调用情况，在桌面管理服务启停、网络、账户、存储和备份。
+
+现有 API 采集适配以钉钉为主，系统集成以已有金蝶场景为基础；不承诺所有系统零配置接入。保存草稿与发布分离；未知执行状态必须核对，不盲目重投。
+
+**演进方向：让企业数据与业务能力，可被 AI 安全调用。** 当前已有数据连接与 API 基础；AI 配置助手、MCP 工具接入与智能体编排尚属规划，不作为已上线功能宣传。完整定位、传播文案与阶段目标见 `docs/product/JEV-POSITIONING-AND-COPY.md`。
+
+## 当前实现与边界
+
+- Web 主菜单：首页、OCR 识别、采集服务、集成服务、网关服务、集成执行；账户安全位于登录信息菜单。
+- 桌面菜单：服务状态、系统设置、运行参数、数据管理。业务任务配置留在 Web，不重复管理。
+- 后端保持唯一 Python 业务核心；Electron 管理 Windows 交互与生命周期，不复制业务执行逻辑。
+- 旧考勤独立入口和 MQTT 已退役，由采集服务承接批准范围内的采集能力；不恢复 NX 投递或旧考勤接口。
+- 不内置独立打印程序的模板、队列与设备能力。真实 NX / 金蝶业务闭环、外部平台与现场部署仍需独立验收。
+- 仓库不含私有样本、来源侧资料、恢复的 Delphi、历史原型、数据库或凭据。公开发布包携带经审核脱敏的配置种子，已有安装的数据不得被覆盖。
 
 ## 启动本机开发服务
 
@@ -18,7 +31,7 @@ JEV工作台是独立、单机优先的 Web 项目。考勤、OCR、NX、金蝶�
 & 'E:\jev狗头军师\Jev-workspace\backend\start-local.ps1'
 ```
 
-该脚本固定使用 `development` 配置、监听 `127.0.0.1` 且仍要求用户名/密码登录，不会申请局域网防火墙入口。正式服务必须使用发布包中的 `production` 配置，使用JWT鉴权，单进程运行并禁止 reload 和多 worker；运行目录中的 `jev.env`、`sqlite.db`、`cache.db` 由独立数据目录维护，发布包入口为 `Jev.Launcher.exe`，内部服务为 `Runtime/jev-runtime.exe`，依赖分别位于 `Runtime/_internal` 与 `GUI`。
+该脚本固定使用 `development` 配置、监听 `127.0.0.1` 且仍要求用户名/密码登录，不会申请局域网防火墙入口。正式服务必须使用发布包中的 `production` 配置，使用JWT鉴权，单进程运行并禁止 reload 和多 worker；运行目录中的 `jev.env`、`sqlite.db`、`cache.db` 由独立数据目录维护，发布包入口为 `Jev.Launcher.exe`，内部服务为 `Runtime/jev-runtime.exe`，依赖分别位于 `Runtime/_internal` 与 Electron 桌面依赖。
 
 独立候选包示例：
 
@@ -38,7 +51,7 @@ JEV\
 ├─ Runtime\
 │  ├─ jev-runtime.exe
 │  └─ _internal\
-├─ GUI\
+├─ resources\  # 桌面应用与相邻运行依赖
 ├─ frontend\
 ├─ jev.env
 ├─ sqlite.db
@@ -49,13 +62,13 @@ JEV\
 
 ### 在线引导与增量更新
 
-公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行以该 EXE 所在目录作为安装根目录，在同目录生成规范入口、app程序目录、data数据目录和.installation安装元数据，创建受管正式 profile、双库和随机管理员/API 密钥，通过 HTTP 健康检查后再打开 GUI。
+公开 Release 另提供约 6 MiB 的 NativeAOT `Jev.Launcher.exe`。它是在线安装时唯一需要先下载的文件，不依赖目标机器预装 .NET；首次运行以该 EXE 所在目录作为安装根目录，在同目录生成规范入口、app程序目录、data数据目录和.installation安装元数据，创建独立数据目录并初始化管理员账户，使用用户名/密码登录和 JWT 鉴权，通过 HTTP 健康检查后再打开 GUI。
 
-完整离线包固定命名为 `release-20261128-143214-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；下载组件逐项核对SHA-256，成功后清理下载暂存。开发端保留不可变Release Store，用户安装只保留当前及上一程序，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
+完整离线包按本次 release ID 命名为 `release-YYYYMMDD-HHMMSS-portable.zip`。稳定渠道同时发布 core、frontend、gui、runtime-core、runtime-database、runtime-vision 六个组件包；下载组件逐项核对SHA-256，成功后清理下载暂存。开发端保留不可变Release Store，用户安装只保留当前及上一程序，`jev.env`、`sqlite.db`、`cache.db` 位于稳定数据目录；更新失败自动恢复上一个健康版本，并只保留当前版本和一个回滚版本。协议、资产和安全边界见 `docs/online-release-architecture.md`。
 
-已安装普通启动不访问网络；更新须在GUI点击“检查并更新”或使用 `--update`。默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
+已安装普通启动不访问网络；更新须显式使用在线引导程序的更新入口或 `--update`。默认更新源是 GitHub。需要使用镜像或内网下载服务器时，可运行 `Jev.Launcher.exe --update-server https://server/path/`；服务器目录需提供 `jev-release-manifest.json` 及清单列出的同名资产。该地址会写入本机安装状态并用于后续更新；使用 `--update-server default` 恢复 GitHub。
 
-发布包不携带现场业务数据库或连接凭据。首次受管安装若在 `Jev.Launcher.exe` 同目录发现既有 `sqlite.db`、`cache.db`，会通过 SQLite 只读备份导入稳定数据目录，来源文件不删除、不覆盖；以后升级持续复用该数据目录。换电脑或更换 Windows 账号后，DPAPI 凭据需要在“集成服务 → 来源链接 / 目标链接”中使用新增按钮重新录入。
+公开发布包必须携带经审核脱敏的 sqlite.db 配置种子，不携带现场连接凭据或业务执行历史；种子仅用于全新安装，不覆盖现有数据库。首次受管安装若在 `Jev.Launcher.exe` 同目录发现既有 `sqlite.db`、`cache.db`，会通过 SQLite 只读备份导入稳定数据目录，来源文件不删除、不覆盖；以后升级持续复用该数据目录。换电脑或更换 Windows 账号后，DPAPI 凭据需要在“集成服务 → 来源链接 / 目标链接”中使用新增按钮重新录入。
 
 生产目录落位后，由管理员明确指定实际运行服务的Windows账号并收紧ACL：
 
@@ -115,3 +128,7 @@ Set-Location 'E:\jev狗头军师\Jev-workspace\backend'
 ## 独立打印程序边界
 
 JEV 不提供 `/v1/print/*`，不包含 pdfme、Node、打印 Agent 或打印数据目录，也不负责启动、停止和监控打印进程。独立打印程序的源码、发布包、运行配置、模板、设备和日志在其自己的工程与部署目录中维护；JEV 的管理员 Cookie、`JEV-API-KEY` 和运行配置不会自动共享给该程序。未来若需要业务联动，必须先明确独立程序地址、鉴权、幂等、作业状态和故障隔离契约，再单独审批接入。
+
+## 集成任务开发依据
+
+集成规则、目标协议边界、真实回归和数据库发布流程统一维护在 `skills/jev-integration-tasks/SKILL.md`。该技能不是本地字段白名单或固定账套配置；它要求以目标事实和用户明确决策为准，并区分已验证、探测及待接入能力。当前生产入库/销售出库仅完成目标侧探测，来源补齐后再走任务发布和真实回归。

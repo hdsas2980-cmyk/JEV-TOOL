@@ -1,3 +1,5 @@
+import {helpTip} from './shared/help-tips.js';
+import {createUuid} from './identifiers.js';
 import {connectionIdentityChanged, connectionUsageText} from './connection-model.js';
 import { api } from './api.js';
 import { notifyFeedback, confirmAction } from './component-library.js';
@@ -6,8 +8,9 @@ import { icon, makeDialogWindow, openPicker, toggleDialogMaximized } from './ui.
 
 let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false,selectedAccount=null,viewOnly=false;
 const $=selector=>dialog?.querySelector(selector);
-const field=(label,key,value,extra='')=>`<label class="editor-field"><span>${esc(label)}</span><input data-connection-field="${esc(key)}" value="${esc(value??'')}" ${extra}></label>`;
-const generatedId=connectionKind=>`${connectionKind==='source'?'source':'target'}-${crypto.randomUUID().replaceAll('-','').slice(0,12)}`;
+const fieldHints={id:'连接的固定标识，任务通过此标识引用连接。',server:'填写数据库主机名或IP，不要填写网页地址。',base_url:'填写金蝶服务根地址，例如http://host/K3Cloud，再点击发现账套。',port:'SQL Server默认1433；使用自定义端口时填写实际值。',database:'先发现数据库，再选择本连接使用的数据库。',account_id:'从发现账套结果中选择后自动填入，无需手写ID。',tds_version:'SQL Server连接协议版本；无特殊要求保持默认。'};
+const field=(label,key,value,extra='')=>`<label class="editor-field" for="connection-field-${esc(key)}"><span>${esc(label)}${helpTip(label,fieldHints[key])}</span><input id="connection-field-${esc(key)}" data-connection-field="${esc(key)}" value="${esc(value??'')}" ${extra}></label>`;
+const generatedId=connectionKind=>`${connectionKind==='source'?'source':'target'}-${createUuid().replaceAll('-','').slice(0,12)}`;
 const emptyConnection=connectionKind=>connectionKind==='source'
   ?{id:generatedId(connectionKind),name:'',server:'',port:1433,database:'',username:'',tds_version:'7.0'}
   :{id:generatedId(connectionKind),name:'',base_url:'',account_id:'',username:'',system:'kingdee'};
@@ -91,7 +94,7 @@ function render(){
   const isSource=kind==='source';const saved=Boolean(original?.password_saved);const bindingLocked=viewOnly;const hasSavedConfig=Boolean(isSource?original?.server:original?.base_url);
   dialog.innerHTML=`<div class="connection-editor-shell">
     <header class="editor-head connection-editor-heading"><h2 id="connection-editor-title">${viewOnly?'查看':hasSavedConfig?'修改':'新增'}${isSource?'来源连接':'目标连接'}</h2><div class="editor-window-actions"><span class="tag ${saved?'tag-success':'tag-muted'}">${saved?'密码已保存':'需要凭据'}</span><button type="button" class="icon-close" data-connection-action="collapse" aria-label="收起弹窗" title="收起">${icon('minimize')}</button><button type="button" class="icon-close" data-connection-action="maximize" aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-connection-action="close" aria-label="关闭" title="关闭">${icon('close')}</button></div></header>
-    <section class="connection-editor-body"><p class="notice">${viewOnly?'当前为只读查看；需要变更时点击下方“修改连接”。':isSource?'填写服务器和凭据后发现数据库，再选择并保存连接。':'填写服务地址后发现账套，选中账套再测试并保存。测试不会写入业务单据。'}</p>
+    <section class="connection-editor-body">${viewOnly?'<p class="notice">只读查看；点击“修改连接”进行编辑。</p>':''}
       <div class="connection-layout"><section class="editor-section"><div class="editor-section-head"><h3>连接基本信息</h3><span class="tag tag-muted">${hasSavedConfig?'已配置连接':'新连接'}</span></div>
         <div class="editor-grid two">
           ${field('连接 ID','id',draft.id,'readonly')}${field('连接名称','name',draft.name||'','required placeholder="用于页面识别"')}
@@ -104,7 +107,7 @@ function render(){
         <label class="editor-field connection-password"><span>新密码</span><input data-connection-field="password" type="password" autocomplete="new-password" ${saved?'':'required'} placeholder="${saved?'留空保留已保存密码':'首次保存必须填写'}"></label>
         <div class="connection-security-note"><strong>凭据</strong><span>${saved?'留空保留已保存密码；服务端不回显密码。':isSource?'发现数据库、测试或首次保存需填写密码。':'首次测试或保存需填写密码；发现账套不需要凭据。'}</span></div>
       </section>
-      <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'测试与发现':'账套发现与绑定'}</h3><p>${isSource?'发现数据库后点击条目回填。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。'}</p></div></div>
+      <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'测试与发现':'账套发现与绑定'}</h3><p data-help-description="发现与绑定">${isSource?'发现数据库后点击条目回填。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。'}</p></div></div>
         <div id="connection-feedback" class="connection-inline-feedback muted" role="status" aria-live="polite">未执行</div>
         <div id="connection-result" class="connection-result">${isSource?'填写服务器与凭据，点击“发现数据库”。':'点击“发现账套”读取目录，无需预先填写账套 ID。'}</div>
         ${isSource?'':`<section class="connection-account-binding" aria-label="账套绑定"><div class="connection-account-heading"><strong id="connection-account-label">尚未选择账套</strong><span id="connection-account-status" class="tag tag-muted">待选择</span></div>${field('账套 ID','account_id',draft.account_id,'readonly placeholder="选择上方账套后自动填入" aria-describedby="connection-account-help"')}<small id="connection-account-help">${saved?'切换账套需确认引用影响并重新输入密码。':'选择只更新当前表单，点击“保存连接”后生效。'}</small></section>`}

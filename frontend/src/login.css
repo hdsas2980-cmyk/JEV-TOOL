@@ -1,0 +1,23 @@
+/* One login surface, using actual Element Plus controls and the shared token palette. */
+.auth-loading { min-height:100dvh; display:grid; place-items:center; color:var(--color-text-secondary); }
+.login-page { min-height:100dvh; display:grid; grid-template-rows:auto 1fr; padding:24px 32px; background:var(--color-canvas); overflow:auto; }
+.login-brand { display:flex; align-items:center; gap:10px; color:var(--color-text-strong); font-size:15px; }
+.login-brand .brand-mark { width:32px; height:32px; border-radius:6px; font-size:20px; }
+.login-main { display:grid; align-items:center; justify-items:center; padding:32px 0 64px; min-width:0; }
+.login-page .auth-card { width:min(100%,400px); padding:28px 32px; border:1px solid var(--color-border); border-radius:8px; background:var(--color-surface); }
+.login-page h1 { margin:0; font-size:22px; line-height:1.4; font-weight:600; color:var(--color-text-strong); }
+.login-description { margin:8px 0 28px; font-size:13px; color:var(--color-text-secondary); }
+.login-form .el-form-item { margin-bottom:20px; }
+.login-form .el-form-item__label { height:auto; padding:0; margin-bottom:8px; line-height:20px; font-size:13px; color:var(--color-text); }
+.login-form .el-form-item__content { min-width:0; }
+.login-form .el-input { width:100%; --el-input-height:40px; }
+.login-form .el-input__wrapper { box-sizing:border-box; min-height:40px; padding:1px 12px; border-radius:4px; }
+.login-form .el-input__inner { height:38px; min-height:0; padding:0; border:0; background:transparent; font-size:14px; outline:none; }
+.login-form .login-password-reveal { width:28px; height:28px; padding:4px; margin-right:-6px; color:var(--color-text-secondary); }
+.login-form .login-password-reveal:hover { color:var(--color-primary); }
+.login-form .login-password-reveal:focus-visible { outline:2px solid var(--color-focus); outline-offset:1px; }
+.login-form .login-submit { width:100%; height:40px; margin-top:4px; border-radius:4px; }
+.login-form .form-error { margin:0 0 16px; padding:8px 10px; line-height:1.6; overflow-wrap:anywhere; background:var(--color-danger-soft); border-radius:4px; color:#b42318; }
+.login-help { margin:20px 0 0; padding-top:16px; border-top:1px solid var(--color-border); font-size:12px; line-height:1.7; color:var(--color-text-secondary); }
+@media (max-width:560px) { .login-page { padding:20px 16px; } .login-main { padding:24px 0; align-items:start; } .login-page .auth-card { padding:24px; } }
+@media (max-height:600px) { .login-main { padding:20px 0; align-items:start; } }

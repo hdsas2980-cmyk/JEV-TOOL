@@ -24,7 +24,7 @@ class ExpressionTypeError(ValueError):
 
 _TOKEN = re.compile(
     r'''(?P<space>\s+)|(?P<string>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|'''
-    r"(?P<number>\d+(?:\.\d+)?)|(?P<operator><>|!=|==|>=|<=|[=<>+*/-])|"
+    r"(?P<bracket_field>\[[^\]\r\n]+\])|(?P<number>\d+(?:\.\d+)?)|(?P<operator><>|!=|==|>=|<=|[=<>+*/-])|"
     r"(?P<name>[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff.$]*)|(?P<comma>,)|(?P<lparen>\()|(?P<rparen>\))"
 )
 
@@ -143,6 +143,12 @@ class _Parser:
 
     def parse_primary(self) -> ExpressionNode:
         token = self.current()
+        if token.kind == "bracket_field":
+            self.take()
+            name = token.value[1:-1].strip()
+            if not re.fullmatch(r"[A-Za-z_\u4e00-\u9fff][A-Za-z0-9_\u4e00-\u9fff.$]*", name):
+                raise ExpressionSyntaxError("方括号仅支持单值字段引用；NX整列、数组或宿主表达式不能作为JEV单值映射。")
+            return ExpressionNode("field", name)
         if token.kind == "number":
             self.take()
             value = float(token.value) if "." in token.value else int(token.value)
@@ -160,8 +166,9 @@ class _Parser:
         if token.kind == "name":
             self.take()
             name = token.value
+            function_name = _FUNCTIONS.get(name) or _FUNCTIONS.get(name.upper())
             if self.current().kind == "lparen":
-                if name not in _FUNCTIONS:
+                if function_name is None:
                     raise ExpressionSyntaxError(f"函数 {name} 不在内置函数目录中。")
                 self.take()
                 args: list[ExpressionNode] = []
@@ -174,12 +181,12 @@ class _Parser:
                 self.take("rparen")
                 if name == "非" and len(args) == 1:
                     return ExpressionNode("logical", "not", tuple(args))
-                return ExpressionNode("function", _FUNCTIONS.get(name, name), tuple(args))
-            if name in {"真", "true", "True"}:
+                return ExpressionNode("function", function_name, tuple(args))
+            if name == "真" or name.casefold() == "true":
                 return ExpressionNode("constant", True)
-            if name in {"假", "false", "False"}:
+            if name == "假" or name.casefold() == "false":
                 return ExpressionNode("constant", False)
-            if name in {"空", "null", "None"}:
+            if name == "空" or name.casefold() in {"null", "none"}:
                 return ExpressionNode("constant", None)
             if name in self.variable_types or name.startswith("任务."):
                 return ExpressionNode("variable", name)
@@ -188,14 +195,14 @@ class _Parser:
 
     def _is_word_operator(self, expected: str) -> bool:
         token = self.current()
-        return token.kind == "name" and _OPERATORS.get(token.value) == expected
+        return token.kind == "name" and _OPERATORS.get(token.value.upper()) == expected
 
     @staticmethod
     def _operator(token: _Token) -> str | None:
         if token.kind == "operator":
             return _SYMBOLS.get(token.value)
         if token.kind == "name":
-            return _OPERATORS.get(token.value)
+            return _OPERATORS.get(token.value.upper())
         return None
 
     @staticmethod
@@ -301,33 +308,51 @@ def validate_expression(node: ExpressionNode, variable_types=None) -> str:
 
 
 def format_expression(node: ExpressionNode) -> str:
-    """Lossless editable representation; never turn a literal into a field."""
+    """Explicit presentation only; precedence and evaluation order are preserved."""
     validate_expression(node)
-    if node.kind == "constant":
-        if node.value is None:
-            return "空"
-        if isinstance(node.value, bool):
-            return "真" if node.value else "假"
-        if isinstance(node.value, str):
-            return "'" + node.value.replace("\\", "\\\\").replace("'", "\\'") + "'"
-        return str(node.value)
-    if node.kind in {"field", "variable"}:
-        return str(node.value)
-    args = [format_expression(child) for child in node.args]
-    if node.kind == "comparison":
-        operator = {"eq": "=", "ne": "<>", "gt": ">", "lt": "<", "ge": ">=", "le": "<=",
-                    "contains": "包含", "not_contains": "不包含"}[node.value]
-        return f"({args[0]} {operator} {args[1]})"
-    if node.kind == "logical":
-        if node.value == "not":
-            return f"非 ({args[0]})"
-        return f"({args[0]} {'且' if node.value == 'and' else '或'} {args[1]})"
-    if node.value in {"add", "sub", "mul", "div"}:
-        operator = {"add": "+", "sub": "-", "mul": "*", "div": "/"}[node.value]
-        return f"({args[0]} {operator} {args[1]})"
-    if node.value == "取负":
-        return f"(-{args[0]})"
-    return f"{node.value}({', '.join(args)})"
+
+    def print_node(item):
+        if item.kind == "constant":
+            value = item.value
+            if value is None:
+                return "空", 100
+            if isinstance(value, bool):
+                return ("真" if value else "假"), 100
+            if isinstance(value, str):
+                return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'", 100
+            return str(value), 100
+        if item.kind in {"field", "variable"}:
+            value = str(item.value)
+            if item.kind == "field" and (value.casefold() in {"true", "false", "null", "none"}
+                    or value in {"真", "假", "空"} or value in VARIABLE_TYPES or value.startswith("任务.")):
+                value = "[" + value + "]"
+            return value, 100
+        args = [print_node(child) for child in item.args]
+
+        def wrap(arg, precedence, equal=False):
+            text, level = arg
+            return "(" + text + ")" if level < precedence or (equal and level == precedence) else text
+
+        if item.kind == "comparison":
+            operator = {"eq": "=", "ne": "<>", "gt": ">", "lt": "<", "ge": ">=", "le": "<=",
+                        "contains": "包含", "not_contains": "不包含"}[item.value]
+            return f"{wrap(args[0], 30, True)} {operator} {wrap(args[1], 30, True)}", 30
+        logic = item.value if item.kind == "logical" else {"并且": "and", "或者": "or", "非": "not"}.get(item.value)
+        if logic:
+            if logic == "not":
+                return f"非 ({args[0][0]})", 60
+            precedence = 20 if logic == "and" else 10
+            separator = " 并且 " if logic == "and" else " 或者 "
+            return separator.join(wrap(arg, precedence) for arg in args), precedence
+        if item.value in {"add", "sub", "mul", "div"}:
+            operator = {"add": "+", "sub": "-", "mul": "*", "div": "/"}[item.value]
+            precedence = 40 if item.value in {"add", "sub"} else 50
+            return f"{wrap(args[0], precedence)} {operator} {wrap(args[1], precedence, True)}", precedence
+        if item.value == "取负":
+            return "-" + wrap(args[0], 60, True), 60
+        return f"{item.value}({', '.join(arg[0] for arg in args)})", 100
+
+    return print_node(node)[0]
 
 
 def resolve_type(node: ExpressionNode, fields: dict[str, str], variable_types=None) -> str:

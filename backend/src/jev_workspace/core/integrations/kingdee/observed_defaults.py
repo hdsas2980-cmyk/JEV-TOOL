@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from jev_workspace.core.integrations.configuration import ExpressionNode, FieldMapping
-from jev_workspace.core.integrations.kingdee.catalog import target_fields
+from jev_workspace.core.integrations.kingdee.field_projection import (
+    project_save_catalog,
+)
 from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 
 
@@ -25,10 +27,10 @@ def observed_default_mapping(kind, metadata, bill_types=(), *, catalog_kind=None
     if kind in {"material", "supplier", "warehouse", "unit_group", "unit"}:
         return None
     if kind == "material_group":
-        fields = [f for f in heads[0].get("Fields", []) if f.get("Key") == "FMaterialGroup"
-                  and f.get("GroupFieldTableName")]
+        fields = [f for f in heads[0].get("Fields", []) if f.get("GroupFieldTableName")
+                  or str(f.get("LookUpObjectFormId") or "").casefold() == "bos_formgroup"]
         if len(fields) != 1:
-            raise ValueError("物料分组字段未被当前账套元数据确认。")
+            raise ValueError("目标分组字段不存在或不唯一，不能自动选择分组参数。")
         path, value = "GroupFieldKey", fields[0]["Key"]
     else:
         fields = [f for f in heads[0].get("Fields", []) if f.get("LookUpObjectFormId") == "BOS_BillType"]
@@ -44,9 +46,14 @@ def observed_default_mapping(kind, metadata, bill_types=(), *, catalog_kind=None
         path, value = "Model." + field["Key"] + ".FNumber", matches[0].get("FNumber")
         if not isinstance(value, str) or not value.strip() or value != value.strip():
             raise ValueError("默认单据类型缺少有效编码。")
-    catalog = [f for f in target_fields("kingdee", catalog_kind or kind) if f.path.casefold() == path.casefold()]
-    if len(catalog) != 1:
-        raise ValueError("目标默认字段尚未进入配置目录。")
-    target = catalog[0]
-    return FieldMapping(target.path, ExpressionNode("constant", value), target.value_type,
-                        target.required, target.scope)
+    if kind == "material_group":
+        # A confirmed grouping reference supplies a routing parameter, not a
+        # GroupSave operation schema or an unconditional mandatory field.
+        return FieldMapping(path, ExpressionNode("constant", value), "text", False, "header")
+    fields = project_save_catalog(metadata)["fields"]
+    matches = [f for f in fields if str(f.get("path") or "").casefold() == path.casefold()]
+    if len(matches) != 1 or not matches[0]["mapping_supported"]:
+        raise ValueError("目标默认字段无法唯一投影为可组装路径。")
+    target = matches[0]
+    return FieldMapping(target["path"], ExpressionNode("constant", value), "text",
+                        target["required"], target["scope"])

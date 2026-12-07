@@ -16,7 +16,6 @@ from jev_workspace.core.integrations.document_reconciliation import (
     reconcile_documents,
 )
 from jev_workspace.core.integrations.expression import format_expression
-from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.preview import (
     build_read_plan,
     preview_page,
@@ -41,7 +40,7 @@ def _read(operation, message):
 
 
 def scan_source(config, selection, reader, source, metadata, *, now, run_id,
-                max_documents=100000, max_rows=1000000, row_limit=2000, unit_snapshot=None):
+                max_documents=100000, max_rows=1000000, row_limit=2000, unit_snapshot=None, field_catalog=None):
     """Consume all pages, including pages with no locally matching records."""
     if type(max_documents) is not int or not 1 <= max_documents <= 100000:
         raise ValueError("来源单据上限必须为1到100000。")
@@ -57,7 +56,7 @@ def scan_source(config, selection, reader, source, metadata, *, now, run_id,
         if len(stable_json(rows).encode("utf-8")) > 16 * 1024 * 1024:
             raise ValueError("来源单页数据过大，停止对账；没有返回截断结果。")
         raw_hashes.append(fingerprint(rows))
-        page = preview_page(config, plan, rows, document_limit=100, now=now, evaluation_id=run_id, preserve_decimals=True, unit_snapshot=unit_snapshot)
+        page = preview_page(config, plan, rows, document_limit=100, now=now, evaluation_id=run_id, preserve_decimals=True, unit_snapshot=unit_snapshot, field_catalog=field_catalog)
         if page["status"] not in {"sample_validated", "empty"} or page["truncated"] or page["errors"]:
             raise ValueError(f"来源第{pages}页未通过完整单据/表达式校验；请使用任务预览定位，不能做全量对账。")
         total_rows += page["source_count"]
@@ -93,10 +92,23 @@ def scan_target_projection(api, kind, spec, *, max_rows=100000):
     identity, entry = spec["identity"], spec["entry_identity"]
     header_fields = list(dict.fromkeys([identity, *spec["header"].values()]))
     if kind == "material_group":
-        headers = sorted(_read(api.material_groups, "目标系统分组读取失败，不能当作空结果。"),
+        headers = sorted(_read(lambda: api.group_records(spec["form_id"], spec["group_field_key"]), "目标系统分组读取失败，不能当作空结果。"),
                          key=lambda row: str(row[identity]))
         if len(headers) > max_rows:
             raise ValueError("目标分组超过全量读取上限。")
+        resolved = []
+        for row in headers:
+            keys = {str(key).casefold(): key for key in row}
+            if len(keys) != len(row):
+                raise ValueError("目标分组响应存在大小写冲突字段，不能猜测值。")
+            item = dict(row)
+            for query in spec["header"].values():
+                actual = keys.get(query.casefold())
+                if actual is None:
+                    raise ValueError("目标分组响应未返回选定字段，不能以本地字段清单补值。")
+                item[query] = row[actual]
+            resolved.append(item)
+        headers = resolved
     else:
         headers = _read(lambda: api.rows(spec["form_id"], header_fields, identity=identity, max_rows=max_rows),
                         "目标系统表头查询失败或超限，不能返回部分对账结果。")
@@ -143,7 +155,7 @@ class TaskReconciliation:
     def run(self, snapshot, selection: ReconciliationSelection):
         snapshot = deepcopy(snapshot)
         config = IntegrationConfig.from_dict(snapshot)
-        validate_target(config)  # pending_confirmations and bad mappings are NOT bypassed
+        validate_target(config, check_defaults=False)  # structural checks before the live read
         selection.validate(config)
         if any(not entity.key for entity in config.source_entities):
             raise ValueError("来源实体尚未配置唯一键；请在任务向导的数据来源步骤选择真实唯一键并保存。")
@@ -154,9 +166,15 @@ class TaskReconciliation:
             raise ValueError("请先绑定并保存目标账套。")
         started, clock, run_id = utc_now(), datetime.now().astimezone(), "observe-" + uuid4().hex
         api, target_token = self.service.targets.readonly_inspection(config)
-        metadata = None if kind == "material_group" else _read(
-            lambda: api.business_info(OBJECTS[kind][0]),
-            "读取目标元数据失败；未开始来源全量扫描。")
+        from jev_workspace.target_catalog import read_bound_target_catalog
+        field_catalog, metadata = _read(
+            lambda: read_bound_target_catalog(api, config.to_dict(), target_token),
+            "读取目标元数据失败或目标绑定不一致；未开始来源全量扫描。")
+        from jev_workspace.core.integrations.business_parameters import (
+            apply_business_parameters,
+        )
+        config = apply_business_parameters(config, field_catalog=field_catalog)
+        validate_target(config, field_catalog=field_catalog)
         spec = target_projection_spec(config, selection, metadata)
         sources = self.service.sources
         source = deepcopy(sources._source(config.source_id))
@@ -174,17 +192,17 @@ class TaskReconciliation:
         )
         units = load_unit_snapshot(config, api)
         source_metadata = read_metadata()
-        first_source = scan_source(config, selection, reader, source, source_metadata, now=clock, run_id=run_id, unit_snapshot=units)
+        first_source = scan_source(config, selection, reader, source, source_metadata, now=clock, run_id=run_id, unit_snapshot=units, field_catalog=field_catalog)
         first_target = scan_target_projection(api, kind, spec)
         second_target = scan_target_projection(api, kind, spec)
         latest_units = load_unit_snapshot(config, api)
         if (units.digest if units else None) != (latest_units.digest if latest_units else None):
             raise ValueError("目标物料/单位目录在对账期间变化，本次结果失效。")
-        second_source = scan_source(config, selection, reader, source, source_metadata, now=clock, run_id=run_id, unit_snapshot=units)
+        second_source = scan_source(config, selection, reader, source, source_metadata, now=clock, run_id=run_id, unit_snapshot=units, field_catalog=field_catalog)
         if (first_source != second_source or first_target != second_target
                 or source_metadata != read_metadata()):
             raise ValueError("两侧读取期间数据或来源元数据发生变化，结果失效；双读也不构成事务快照。")
-        if kind != "material_group" and metadata != _read(lambda: api.business_info(spec["form_id"]),
+        if metadata != _read(lambda: api.business_info(spec["form_id"]),
                                                           "无法复核目标元数据，本次对账失效。"):
             raise ValueError("目标元数据在读取期间变化，本次对账失效。")
         try:

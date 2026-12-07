@@ -83,8 +83,15 @@ class KingdeeInspection:
         return data
 
     def material_groups(self):
+        # Legacy inspection callers retain their explicit historical directory.
+        return self.group_records("BD_MATERIAL", "FMaterialGroup")
+
+    def group_records(self, form_id, group_field_key):
+        """Read the directory selected by the operation, never guess its field."""
+        form_id = _identifier(form_id)
+        group_field_key = "" if group_field_key == "" else _identifier(group_field_key)
         rows = self._data(self._request("QueryGroupInfo", {
-            "FormId": "BD_MATERIAL", "GroupFieldKey": "FMaterialGroup",
+            "FormId": form_id, "GroupFieldKey": group_field_key,
         }))
         if not isinstance(rows, list) or any(not isinstance(r, dict) or not r.get("FID") for r in rows):
             raise KingdeeClientError("kingdee_invalid_response", "目标系统分组响应结构无效。")

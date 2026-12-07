@@ -1,0 +1,10 @@
+import './integration-mapping.js';
+import {helpTip,installHelpTips} from '../../src/shared/help-tips.js';
+import helpStyles from '../../../launcher/Jev.Desktop/ui/help-tip.css?inline';
+import {renderCollection} from '../../src/collection/model.js';
+document.querySelector('#collection').innerHTML=renderCollection({tasks:{items:[]},adapters:{items:[{id:'dingtalk.attendance',title:'钉钉考勤',description:'自动处理鉴权、人员获取与分页。先选择应用，再配置采集范围。',can_create:true},{id:'database.reader',title:'数据库查询',description:'使用只读SQL查询来源，通过字段映射写入目标表。',can_create:true}]}});
+const shadow=document.querySelector('#shadow-host').attachShadow({mode:'open'});
+shadow.innerHTML=`<style>${helpStyles}dialog{width:min(600px,80vw);padding:24px;border:1px solid #ddd;border-radius:8px;font:14px 'Microsoft YaHei';}h2{display:flex;align-items:center;gap:4px;}label{display:block;}input{display:block;width:95%;padding:8px;margin:10px 0}.notice{color:#b33}.actions{display:flex;justify-content:flex-end;gap:8px}button{cursor:pointer;}</style><dialog aria-label="弹窗帮助验收"><h2>数据库连接</h2><p data-help-description="数据库连接">填写可访问的目标地址；测试连接不会创建数据库或写入业务数据。</p><label>数据库名 ${helpTip('数据库名','指定目标数据库，例如 JEV_SC。此处的 <img src=x> 仅为文本。')}<input aria-label="数据库名" value="JEV_SC"></label><p role="alert" data-help-description="错误" class="notice">连接失败，请检查数据库地址。</p><p>确认初始化后才会创建缺失的表。</p><div class="actions">${helpTip('边缘','这是一段用于验证窄屏提示不超出窗口边缘的帮助。提示必须在弹窗上方可见，关闭帮助不应同时关闭编辑窗口。')}<button id="close">关闭</button></div></dialog>`;
+installHelpTips(shadow);
+document.querySelector('#help-modal').onclick=()=>shadow.querySelector('dialog').showModal();
+shadow.querySelector('#close').onclick=()=>shadow.querySelector('dialog').close();

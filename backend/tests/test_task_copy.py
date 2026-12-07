@@ -42,9 +42,11 @@ def test_copy_preserves_configuration_not_identity_evidence_or_history(admin, co
     assert copied['id'] != original['id'] and copied['id'].startswith('task-')
     assert copied['name'] == original['name'] + '（副本）'
     assert copied['published_version'] is None and copied['has_unpublished_changes']
+    assert copied['created_at'] is not None and original['created_at'] is None
+    assert copied['created_at_source'] == 'created' and original['created_at_source'] is None
     assert copied['version'] == 1 and copied['enabled'] is False and copied['status'] == 'saved'
     for key, value in original.items():
-        if key not in {'id', 'name', 'version', 'enabled', 'status', 'target_options', 'revision', 'published_version', 'has_unpublished_changes', 'published_at'}:
+        if key not in {'id', 'name', 'version', 'enabled', 'status', 'target_options', 'revision', 'published_version', 'has_unpublished_changes', 'published_at', 'created_at', 'created_at_source'}:
             assert copied[key] == value, key
     assert copied['target_options']['shared_context'] == original['target_options']['shared_context']
     assert copied['target_options']['business_parameters'] == original['target_options']['business_parameters']

@@ -158,8 +158,24 @@ def _replace_mul_constant(node: ExpressionNode, multiplier: Any) -> ExpressionNo
     return ExpressionNode(node.kind, node.value, args)
 
 
-def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
-    """Return a deep-normalised copy whose runtime mappings use task settings."""
+def apply_business_parameters(config: IntegrationConfig, *, field_catalog: dict | None = None) -> IntegrationConfig:
+    """Runtime uses exactly the saved mappings, never a second business contract.
+
+    The catalog validates target-owned fields; it cannot authorize changing a
+    user's expression, dropping a mapped path or inventing a source alias.
+    Convenience parameters must be materialized visibly in a draft before
+    publication. Returning an independent copy also prevents preview mutation.
+    """
+    return IntegrationConfig.from_dict(deepcopy(config.to_dict()))
+
+
+def materialize_blueprint_parameters(config: IntegrationConfig, *, field_catalog: dict | None = None) -> IntegrationConfig:
+    """Author a NEW offline blueprint before its first save, never a runtime task.
+
+    Historical NX template choices become explicit stored expressions here.
+    Existing tasks must be edited through their draft, not run through this
+    template generator. No execution/preview/publication caller uses it.
+    """
     # Existing generic configurations may not yet have opted into this task
     # parameter block.  Preserve their hand-authored mappings exactly; newly
     # generated NX tasks and the editor always persist the block explicitly.
@@ -183,6 +199,17 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
         if target.get("bill_type"):
             route["bill_type"] = str(target["bill_type"])
 
+    from types import SimpleNamespace
+    # Runtime callers pass a freshly acquired target catalog. The historical
+    # templates remain hints for offline blueprint generation only, never a
+    # runtime field whitelist or authority for a bound task.
+    available_fields = (
+        [SimpleNamespace(path=f["path"], value_type=f.get("value_type") or "text",
+                         scope=f.get("scope", "header"), required=bool(f.get("required")))
+         for f in field_catalog.get("fields", []) if f.get("path") and f.get("mapping_supported") is not False]
+        if field_catalog is not None else list(target_fields(result.target_system,
+            effective_target_type(result.target_type, result.target_options)))
+    )
     mappings = {item.target: item for item in result.mappings}
     # QueryBusinessInfo exposes PUR_MRB as FSupplierID, but the deployed
     # DynamicForm model accepts the camel-case JSON property FSupplierId.
@@ -197,27 +224,30 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
     buyer = str(mapping.get("buyer_source_field") or "").strip()
     if buyer and result.target_type == "purchase_order":
         target_path = "Model.FPurchaserId.FNumber"
-        meta = next((f for f in target_fields(result.target_system, effective_target_type(result.target_type, result.target_options))
+        meta = next((f for f in available_fields
                      if f.path == target_path), None)
         if meta:
             mappings[target_path] = FieldMapping(target_path, ExpressionNode("field", buyer), meta.value_type, True, meta.scope)
     department = str(mapping.get("department_source_field") or "").strip()
     if department and result.target_type in {"other_out_stock", "production_return"}:
         target_path = "Model.FDeptId.FNumber" if result.target_type == "other_out_stock" else "Model.FDEPTID.FNumber"
-        meta = next((f for f in target_fields(result.target_system, effective_target_type(result.target_type, result.target_options))
+        meta = next((f for f in available_fields
                      if f.path == target_path), None)
         if meta:
             mappings[target_path] = FieldMapping(target_path, ExpressionNode("field", department), meta.value_type, meta.required, meta.scope)
     def _catalog_meta(path: str):
         wanted = path.casefold()
-        return next((field for field in target_fields(
-            result.target_system, effective_target_type(result.target_type, result.target_options)
-        ) if field.path.casefold() == wanted), None)
+        return next((field for field in available_fields if field.path.casefold() == wanted), None)
 
     def _set_target(path: str, expression: ExpressionNode, *, required: bool | None = None) -> None:
         existing_key = next((key for key in mappings if key.casefold() == path.casefold()), None)
         if existing_key is not None:
             mappings[existing_key] = replace(mappings[existing_key], expression=expression)
+            return
+        if field_catalog is not None:
+            # Discovery of more target fields must not expand a published
+            # payload. Runtime conveniences only update explicitly mapped paths;
+            # adding a field remains an editor/draft/publication decision.
             return
         meta = _catalog_meta(path)
         if meta is not None:
@@ -324,10 +354,9 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
             _set_target(path, ExpressionNode("constant", settle_currency_code))
         # Reuse the controlled currency parameter for any future adapter field
         # that exposes the same Kingdee reference shape.
-        for meta in target_fields(
-            result.target_system,
-            effective_target_type(result.target_type, result.target_options),
-        ):
+        for meta in available_fields:
+            if field_catalog is not None and not any(key.casefold() == meta.path.casefold() for key in mappings):
+                continue
             if meta.path.casefold().endswith(("fcurrencyid.fnumber", "fsettlecurrid.fnumber")):
                 _set_target(meta.path, ExpressionNode("constant", settle_currency_code))
     if unit_expr is not None:
@@ -372,10 +401,9 @@ def apply_business_parameters(config: IntegrationConfig) -> IntegrationConfig:
             ):
                 _set_target(path, unit_expr)
             # Keep the legacy direct mUn rule aligned with other adapters.
-            for meta in target_fields(
-                result.target_system,
-                effective_target_type(result.target_type, result.target_options),
-            ):
+            for meta in available_fields:
+                if field_catalog is not None and not any(key.casefold() == meta.path.casefold() for key in mappings):
+                    continue
                 if result.target_type == "material" and meta.path.casefold() == "model.fbaseunitid.fnumber":
                     continue
                 if meta.path.casefold().endswith(unit_suffixes):

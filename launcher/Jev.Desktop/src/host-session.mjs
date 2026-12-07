@@ -1,3 +1,4 @@
+import {operationError} from './operation-errors.mjs';
 import {spawn} from 'node:child_process';
 import {isAbsolute,resolve} from 'node:path';
 import {helperEnvironment} from './read-session.mjs';
@@ -41,7 +42,7 @@ export class DesktopHostSession {
    if(!pending||value.id!==pending.id||typeof value.ok!=='boolean'){this.#failed();return;}
    this.#pending=null;clearTimeout(pending.timer);
    if(value.ok&&Object.hasOwn(value,'result')){if(pending.action==='close')this.#closed=true;pending.resolve(value.result);}
-   else pending.reject(new Error('操作未完成，请核对配置、权限和当前服务状态。'));
+   else pending.reject(operationError(value));
    this.onSettled();
   }
  }

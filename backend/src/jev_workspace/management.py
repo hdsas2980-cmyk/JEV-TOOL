@@ -41,12 +41,12 @@ from jev_workspace.core.integrations.expression import (
 from jev_workspace.core.integrations.expression_catalog import FUNCTIONS, VARIABLES
 from jev_workspace.core.integrations.kingdee.catalog import (
     target_action_chains,
-    target_fields,
 )
 from jev_workspace.core.integrations.preview import validate_target
 from jev_workspace.core.integrations.reconciliation_projection import (
     ReconciliationSelection,
 )
+from jev_workspace.core.integrations.task_draft import normalize_task_draft
 from jev_workspace.core.integrations.task_inspection import TaskInspection
 from jev_workspace.core.integrations.task_reconciliation import TaskReconciliation
 from jev_workspace.core.vision.card_numbers import (
@@ -498,10 +498,15 @@ def validate_config(request: Request, payload: dict):
                 for message in identity_errors
             ])
         config = IntegrationConfig.from_dict(reviewed)
-        validate_target(config)
+        validate_target(config, check_defaults=False)
         if config.target_profile_id:
             remote = refresh_task_target_fields(request, reviewed)
-            errors = target_constraint_errors(reviewed, remote)
+            from jev_workspace.core.integrations.business_parameters import (
+                apply_business_parameters,
+            )
+            resolved = apply_business_parameters(config, field_catalog=remote)
+            validate_target(resolved, field_catalog=remote)
+            errors = target_constraint_errors(resolved.to_dict(), remote)
             if errors:
                 return invalid([
                     {
@@ -544,31 +549,31 @@ def published_task(request: Request, task_id: str):
 @router.post("/v1/integration/tasks")
 @serialize_dispatch
 def create_task(request: Request, payload: dict):
-    config = IntegrationConfig.from_dict(payload)
-    if config.enabled or config.status == "enabled":
+    config = normalize_task_draft(payload)
+    if payload.get("enabled") or payload.get("status") == "enabled":
         raise HTTPException(409, "新任务请先保存并校验，再显式启用。")
-    if service(request).configurations.get_draft(config.id) is not None:
+    if service(request).configurations.get_draft(config["id"]) is not None:
         raise HTTPException(409, "任务ID已存在，请重新载入或使用新的任务ID。")
-    normalized = preserve_confirmation_audit(None, config.to_dict())
+    normalized = preserve_confirmation_audit(None, config)
     normalized["enabled"] = False
     normalized["status"] = "saved"
     result = service(request).configurations.save_draft(normalized, create=True)
-    log_activity(request, "integration", "新建任务", "success", object_id=config.id)
+    log_activity(request, "integration", "新建任务", "success", object_id=config["id"])
     return result
 
 
 @router.put("/v1/integration/tasks/{task_id}")
 @serialize_dispatch
 def save_task(request: Request, task_id: str, payload: dict):
-    config = IntegrationConfig.from_dict(dict(payload, enabled=False, status="saved"))
-    if config.id != task_id:
+    config = normalize_task_draft(payload)
+    if config["id"] != task_id:
         raise HTTPException(422, "地址任务ID与配置ID不一致。")
     old = service(request).configurations.get_draft(task_id)
     if old is None:
         if service(request).store.settings(f"integration-deleted-config:{task_id}:"):
             raise HTTPException(409, "任务已被删除，不能用旧编辑窗口重新保存；如需重建请显式新建任务。")
         return create_task(request, payload)
-    normalized = preserve_confirmation_audit(old, config.to_dict())
+    normalized = preserve_confirmation_audit(old, config)
     normalized["revision"] = payload.get("revision")
     try:
         result = service(request).configurations.save_draft(normalized)
@@ -618,13 +623,13 @@ def copy_task(request: Request, task_id: str, payload: CopyTaskRequest):
     return result
 
 
-def validate_publication(request: Request, value: dict) -> None:
+def validate_publication(request: Request, value: dict) -> dict:
     """The same full gate protects publishing and enabling a published task."""
     config = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved"))
     review = dependency_review(value)
     if review["issues"]:
         raise HTTPException(409, "；".join(item["message"] for item in review["issues"]))
-    validate_target(config)
+    validate_target(config, check_defaults=False)
     trigger_errors = trigger_configuration_review(value)
     if trigger_errors:
         raise HTTPException(409, "；".join(trigger_errors))
@@ -635,9 +640,15 @@ def validate_publication(request: Request, value: dict) -> None:
     if source_errors:
         raise HTTPException(409, "；".join(source_errors))
     remote = refresh_task_target_fields(request, value)
-    errors = target_constraint_errors(value, remote)
+    from jev_workspace.core.integrations.business_parameters import (
+        apply_business_parameters,
+    )
+    resolved = apply_business_parameters(config, field_catalog=remote)
+    validate_target(resolved, field_catalog=remote)
+    errors = target_constraint_errors(resolved.to_dict(), remote)
     if errors:
         raise HTTPException(409, "；".join(errors))
+    return remote
 
 
 @router.post("/v1/integration/tasks/{task_id}/publish")
@@ -647,9 +658,8 @@ def publish_task(request: Request, task_id: str, payload: PublicationRequest):
     repository = service(request).configurations
     try:
         repository._require_current(task_id, payload.expected_version, payload.expected_revision)
-        if value["has_unpublished_changes"]:
-            validate_publication(request, value)
-        result = repository.publish(task_id, **payload.model_dump())
+        metadata = validate_publication(request, value) if value["has_unpublished_changes"] else None
+        result = repository.publish(task_id, **payload.model_dump(), target_metadata=metadata)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
     if value["has_unpublished_changes"]:
@@ -1021,8 +1031,8 @@ def catalog():
     global_parameter_groups = [
         {
             "key": "account_defaults",
-            "label": "账套默认参数",
-            "description": "JEV管理的账套级固定值；选择后以编码写入目标报文。",
+            "label": "历史参数预设（待目标核对）",
+            "description": "历史配置预设，不代表当前账套默认值；必须核对目标后显式选用。",
             "items": [
                 {"key": "kingdee.stock_status_code", "label": "库存状态编码", "value": "KCZT01_SYS",
                  "type": "text", "description": "当前目标账套内的默认库存状态编码；如账套规则不同，应先调整JEV参数。"},
@@ -1055,34 +1065,20 @@ def catalog():
             {
                 "code": code,
                 "label": label,
-                "fields": [
-                    asdict(x)
-                    for x in (
-                        target_fields(
-                            "kingdee",
-                            "production_return_misc"
-                            if code == "production_return"
-                            else code,
-                        )
-                    )
-                ],
+                # Unbound object choices describe transport capabilities only.
+                # Account-specific fields must be fetched from the target, not
+                # silently seeded from the historical per-object whitelist.
+                "fields": [],
+                "field_authority": "unbound",
                 "action_chains": (
                     target_action_chains(
                         "kingdee",
                         "production_return_misc" if code == "production_return" else code,
                     )
                 ),
-                "metadata_status": (
-                    "account_metadata_required"
-                    if code in {"warehouse", "unit_group", "unit"}
-                    else "adapter_catalog"
-                ),
+                "metadata_status": "account_metadata_required",
             }
             for code, label in labels.items()
-            if code in {"warehouse", "unit_group", "unit"} or target_fields(
-                "kingdee",
-                "production_return_misc" if code == "production_return" else code,
-            )
         ],
         "global_parameters": global_parameters,
         "global_parameter_groups": global_parameter_groups,

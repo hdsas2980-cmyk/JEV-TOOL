@@ -23,7 +23,7 @@ SPECS = {
     "JEV_HOST": {"label": "监听地址", "kind": "host", "default": "0.0.0.0"},
     "JEV_PORT": {"label": "服务端口", "kind": "integer", "default": "8766", "minimum": 1, "maximum": 65535},
     "JEV_JWT_TTL_SECONDS": {"label": "JWT有效期（秒）", "kind": "integer", "default": "1800", "minimum": 300, "maximum": 86400, "group": "system"},
-    "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "false"},
+    "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "false", "help": "局域网 HTTP 直连请关闭；HTTPS 部署可开启。修改后重启服务生效。"},
     "JEV_OCR_WARMUP": {"label": "启动时预热识别模型", "kind": "boolean", "default": "false"},
     "JEV_DINGTALK_APP_KEY": {"label": "钉钉应用标识", "kind": "secret", "default": "", "help": "仅由考勤服务端调用钉钉，不在前端回显。"},
     "JEV_DINGTALK_APP_SECRET": {"label": "钉钉应用密钥", "kind": "secret", "default": "", "help": "仅由考勤服务端调用钉钉，不在前端回显。"},
@@ -54,7 +54,7 @@ for _key, _spec in SPECS.items():
 DESKTOP_GROUPS = GROUPS + [{"key": "security", "label": "账户与部署"},
                          {"key": "data", "label": "数据管理参数"}]
 DESKTOP_SPECS = {
-    "JEV_DEPLOYMENT_PROFILE": {"label": "部署模式", "kind": "choice", "default": "production", "options": {"production": "生产", "development": "开发（仅本机）"}, "group": "security"},
+    "JEV_DEPLOYMENT_PROFILE": {"label": "部署模式", "kind": "choice", "default": "production", "options": {"production": "生产（默认允许局域网）", "development": "开发（仅本机）"}, "group": "security", "help": "切换模式会设置默认监听地址；保存并重启生效，不自动修改防火墙。"},
     "JEV_STORAGE_TARGET": {"label": "运行数据库目标（迁移后切换）", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite", "mssql": "SQL Server", "mysql": "MySQL"}, "group": "data"},
     "JEV_STORAGE_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "data"},
     "JEV_STORAGE_PORT": {"label": "数据库端口（0使用驱动默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "data"},
@@ -68,6 +68,12 @@ DESKTOP_SPECS = {
     "JEV_BACKUP_INCLUDE_CACHE": {"label": "备份包含缓存", "kind": "boolean", "default": "true", "group": "data"},
 }
 MODULE_SPECS = {key: spec for key, spec in SPECS.items() if spec["group"] in {"attendance", "ocr", "gateway"}}
+MODULE_SPECS["JEV_UI_NOTIFICATION_POSITION"] = {
+    "label": "工作台通知位置", "kind": "choice", "default": "top-right", "group": "interface",
+    "options": {"top-left": "左上", "top-center": "顶部居中", "top-right": "右上",
+                "bottom-left": "左下", "bottom-center": "底部居中", "bottom-right": "右下"},
+    "help": "仅显示操作结果与错误；保存并重启服务后生效。",
+}
 # Collection transport settings belong to the module, not the Windows host.
 for _key, _label, _default, _minimum, _maximum in [
     ("JEV_ATTENDANCE_MAX_WORKERS", "采集并发数", "2", 1, 4),
@@ -98,7 +104,7 @@ EDITABLE_MODULE_SPECS = {key: spec for key, spec in MODULE_SPECS.items()
                          if not key.startswith(("JEV_ATTENDANCE_", "JEV_DINGTALK_"))}
 HOST_SPECS = {key: spec for key, spec in SPECS.items() if key not in MODULE_SPECS} | DESKTOP_SPECS
 HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "security", "data"}]
-MODULE_GROUPS = [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
+MODULE_GROUPS = [{"key": "interface", "label": "界面通知"}] + [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
 REVEAL_KEYS = {"JEV_STORAGE_PASSWORD"}
 
 

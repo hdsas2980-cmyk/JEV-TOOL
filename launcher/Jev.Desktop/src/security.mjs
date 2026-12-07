@@ -14,6 +14,9 @@ export function requireLocalSender(event,contents){
 export function localAsset(url){
  const assets=new Map([
   [DESKTOP_DOCUMENT,'index.html'],[DESKTOP_ORIGIN+'/renderer.js','renderer.js'],
+  [DESKTOP_ORIGIN+'/settings-save.js','settings-save.js'],
+  [DESKTOP_ORIGIN+'/settings-ui.js','settings-ui.js'],
+  [DESKTOP_ORIGIN+'/help-tip.js','help-tip.js'],[DESKTOP_ORIGIN+'/help-tip.css','help-tip.css'],
   [DESKTOP_ORIGIN+'/styles.css','styles.css'],[DESKTOP_ORIGIN+'/jev.ico','jev.ico'],
  ]);
  return assets.get(url)??null;

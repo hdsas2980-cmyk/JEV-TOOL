@@ -171,7 +171,8 @@ def main(root, action):
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
         return 0
     except HTTPException as error:
-        print(json.dumps({"ok": False, "error": error.detail, "status": error.status_code}, ensure_ascii=False))
+        from .desktop_errors import desktop_error
+        print(json.dumps(desktop_error(error), ensure_ascii=False))
     except (DataError, DriverError, ReleaseError, CollectionError) as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
     except ValueError:

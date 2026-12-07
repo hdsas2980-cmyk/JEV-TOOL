@@ -119,3 +119,20 @@ test('long lists remain scrollable below the persistent return strip',()=>{const
  nav.navigate({module:'collection',context:'principals'});assert.equal(nav.route.context,'principals');
  nav.back();assert.equal(nav.route.context,'sources');
  });
+
+
+test('LAN HTTP navigation initializes and restores deep links without randomUUID',()=>{
+  const win=browser('#integration/tasks');
+  win.crypto={getRandomValues:bytes=>bytes.fill(37)};
+  const nav=createNavigation({window:win});
+  assert.equal(nav.route.module,'integration');
+  assert.match(win.history.state.session,/^[0-9a-f-]{36}$/);
+  assert.equal(win.location.hash,'#integration/tasks');
+});
+
+ test('gateway SQL and module directory have distinct durable routes',()=>{
+ assert.equal(routeLabel({module:'gateway',context:'apis'}),'SQL API');
+ assert.deepEqual(parseRoute('#gateway/modules'),{module:'gateway',context:'modules'});
+ assert.equal(routeHash({module:'gateway',context:'modules'}),'#gateway/modules');
+ assert.deepEqual(normalizeRoute({module:'gateway',context:'modules',editor:'new'}),{module:'gateway',context:'modules'});
+ });

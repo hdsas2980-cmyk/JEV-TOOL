@@ -172,7 +172,8 @@ def test_real_catalog_is_not_demo_or_simple_production(admin):
     types = {x["code"]: x for x in payload["types"]}
     assert "supplier" in types and "purchase_return" in types and "production_return" in types
     assert "stock_count" not in types and "transfer" not in types
-    assert types["supplier"]["fields"] and types["production_return"]["action_chains"]
+    assert types["supplier"]["fields"] == [] and types["production_return"]["action_chains"]
+    assert all(item["field_authority"] == "unbound" for item in types.values())
     assert payload["functions"] and payload["variables"]
 
 

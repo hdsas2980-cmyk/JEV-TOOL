@@ -140,7 +140,8 @@
     "authorization": "管理员 JWT；保留任务发布与目标状态保护",
     "body": {
       "task_id": "已发布任务标识",
-      "record_id": "来源记录标识"
+      "record_id": "按RecordID定位时填写",
+      "business_no": "按业务单号定位时填写；与record_id互斥，须符合任务配置"
     },
     "formats": [
       "application/json",

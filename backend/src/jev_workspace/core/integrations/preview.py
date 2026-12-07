@@ -17,7 +17,6 @@ from jev_workspace.core.integrations.expression_catalog import SQL_FIELD_TYPES
 from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_action_chains,
-    target_fields,
 )
 from jev_workspace.core.integrations.shared_context import (
     evaluate_shared_context,
@@ -90,33 +89,61 @@ def push_options(config: IntegrationConfig) -> dict[str, Any] | None:
     return values
 
 
-def validate_target(config: IntegrationConfig) -> None:
-    """Validate target configuration without a second status gate."""
+def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, field_catalog: dict | None = None) -> None:
+    """Validate payload structure; only a server-acquired catalog supplies fields.
+
+    Without a catalog this is NOT remote field validation. Entry points that
+    publish, preview, execute or reconcile must obtain a bound target catalog.
+    Task-supplied target_metadata_review is never an alternate field whitelist.
+    """
     config.validate()
+    if not config.mappings:
+        raise ValueError("发布或预览至少需要一项目标字段映射；未完成配置可保存草稿。")
+    if check_defaults and any(mapping.use_target_default for mapping in config.mappings):
+        from jev_workspace.core.integrations.target_defaults import default_errors
+        review = field_catalog or config.target_options.get("target_metadata_review") or {}
+        if (review.get("code") not in (None, config.target_type)
+                or review.get("account_id") != config.target_account
+                or review.get("profile_id") != config.target_profile_id
+                or review.get("source") != "Kingdee.QueryBusinessInfo"):
+            raise ValueError("目标默认值缺少当前账套核对依据，请刷新目标字段并保存草稿后重新发布。")
+        errors = default_errors([mapping.to_dict() for mapping in config.mappings],
+                                review)
+        if errors:
+            raise ValueError("；".join(errors))
     if "integration_guard" in config.target_options:
         raise ValueError("旧来源状态门禁尚未迁移；请将条件移至第三步筛选条件后重新保存。")
-    catalog = {field.path: field for field in target_fields(config.target_system, catalog_target_type(config))}
-    if not catalog:
-        raise ValueError("目标适配器没有提供当前业务字段目录。")
     seen: set[str] = set()
+    collections: set[str] = set()
     for mapping in config.mappings:
-        if mapping.target not in catalog:
-            raise ValueError(f"未知目标字段：{mapping.target}")
-        if mapping.target in seen:
+        path = mapping.target.casefold()
+        if path in seen:
             raise ValueError(f"目标字段重复填充：{mapping.target}")
-        if any(mapping.target.startswith(path + ".") or path.startswith(mapping.target + ".")
-               for path in seen):
+        if any(path.startswith((old + ".", old + "[]")) or old.startswith((path + ".", path + "[]")) for old in seen):
             raise ValueError(f"目标字段同时配置了对象和值，存在路径冲突：{mapping.target}")
-        seen.add(mapping.target)
-        field = catalog[mapping.target]
-        if mapping.target_type != field.value_type or mapping.scope != field.scope:
-            raise ValueError(f"目标字段类型/层级不能覆盖适配器定义：{mapping.target}")
+        seen.add(path)
+        if "[]" in path and "[]." not in path:
+            raise ValueError(f"目标集合必须映射到具体字段，不能把标量填入整个集合：{mapping.target}")
+        if mapping.target.count("[]") > 1:
+            raise ValueError("目标存在嵌套分录；JEV当前组装器仅支持一层重复集合，不能静默改写路径。")
+        if ("[]." in path) != (mapping.scope == "detail"):
+            raise ValueError(f"目标路径的集合结构与填充层级不一致：{mapping.target}")
+        if mapping.scope == "detail":
+            collections.add(path.split("[].", 1)[0])
         if not mapping.use_target_default:
             validate_expression(mapping.expression)
-    missing = [field.path for field in catalog.values()
-               if field.required and field.path not in seen]
-    if missing:
-        raise ValueError("缺少目标必填字段：" + "、".join(missing))
+    if len(collections) > 1:
+        raise ValueError("JEV当前预览仅支持一个目标明细集合；未删除目标目录中的其他集合。")
+    if field_catalog is not None:
+        from jev_workspace.target_catalog import target_constraint_errors
+        if (field_catalog.get("account_id") != config.target_account
+                or field_catalog.get("profile_id") != config.target_profile_id
+                or field_catalog.get("code") != config.target_type
+                or field_catalog.get("source") != "Kingdee.QueryBusinessInfo"):
+            raise ValueError("目标字段观测与当前任务绑定不一致，请重新读取目标目录。")
+        errors = target_constraint_errors(config.to_dict(), field_catalog)
+        if errors:
+            raise ValueError("；".join(errors))
     supported_actions = target_action_chains(config.target_system, catalog_target_type(config))
     if tuple(config.target_actions) not in supported_actions:
         choices = "、".join(" → ".join(chain) for chain in supported_actions) or "适配器未提供"
@@ -300,9 +327,11 @@ def _source_preview_row(row: dict, plan: ReadPlan) -> dict:
 
 
 def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *, now: datetime | None = None,
-                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None) -> dict:
+                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None) -> dict:
     """A bounded sample is never a dispatch authorization or full-data validation."""
-    validate_target(config)
+    validate_target(config, field_catalog=field_catalog)
+    required_paths = {str(field.get("path")).casefold() for field in (field_catalog or {}).get("fields", [])
+                      if field.get("path") and field.get("required") is True}
     clock = now or datetime.now().astimezone()
     variables = {"当前日期": clock.date(), "当前日期时间": clock, "当前时间": clock.time(),
                  "当前执行批次号": evaluation_id, "当前配置编号": config.id, "上次成功执行时间": None}
@@ -321,7 +350,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                         for row in rows[:plan.limit]],
         "documents": [], "target_operations": [], "errors": [],
         "warnings": ["仅对限量来源样本在本地执行筛选；无匹配不代表数据库中不存在匹配记录。",
-                     "目标目录为第一版字段子集，预览通过不代表目标系统业务校验或正式投递通过。"],
+                     "字段存在、报文组装与目标业务校验是不同结论；预览通过不代表目标保存、提交或审核通过。"],
     }
     if result["truncated"]:
         result["status"] = "blocked"
@@ -332,7 +361,6 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     root_key = f"{root.alias or root.name}.{root.key}"
     detail_entity = detail_source(config) if detail_mappings else None
     detail_key = f"{detail_entity.alias or detail_entity.name}.{detail_entity.key}" if detail_entity else root_key
-    catalog = {field.path: field for field in target_fields(config.target_system, catalog_target_type(config))}
     push = push_options(config)
     groups: dict[Any, dict] = {}
     for index, row in enumerate(rows, 1):
@@ -366,7 +394,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                     continue
                 try:
                     value = target_value(evaluate(mapping.expression, fields, row_variables), mapping.target_type,
-                                         required=mapping.required or catalog[mapping.target].required,
+                                         required=mapping.required or mapping.target.casefold() in required_paths,
                                          preserve_decimals=preserve_decimals)
                 except ValueError as error:
                     raise ValueError(f"目标 {mapping.target}：{error}") from error
@@ -417,14 +445,14 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
 
 def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                  document_limit: int = 20, now: datetime | None = None, evaluation_id: str = "preview",
-                 preserve_decimals: bool = False, unit_snapshot=None) -> dict:
+                 preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None) -> dict:
     """Consume only complete root-key groups; a keyset cursor never skips a partial document.
 
     SQL orders by root key then entity keys. The extra row proves whether the
     last group in the read window is complete. Any source mutation between
     page calls is outside this diagnostic preview's snapshot guarantees.
     """
-    validate_target(config)
+    validate_target(config, field_catalog=field_catalog)
     if type(document_limit) is not int or not 1 <= document_limit <= 100:
         raise ValueError("单页单据数必须为 1~100。")
     root = config.source_entities[0]
@@ -455,7 +483,7 @@ def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     selected_groups = groups[:document_limit]
     selected = [row for _, group in selected_groups for row in group]
     result = preview_rows(config, replace(plan, limit=max(len(selected), 1)), selected, now=now, evaluation_id=evaluation_id,
-                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot)
+                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot, field_catalog=field_catalog)
     has_more = overflow or len(groups) > document_limit
     if boundary_error or (overflow and not selected_groups):
         result.update(status="blocked", documents=[], matched_count=0)

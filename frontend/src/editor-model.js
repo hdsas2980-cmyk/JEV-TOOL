@@ -1,3 +1,4 @@
+import {targetCanMap,targetRequirement,targetRequiredActive} from './target-field-model.js';
 /** Lossless helpers for the existing IntegrationConfig, independent of DOM/API. */
 export const clone = value => structuredClone(value);
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -7,32 +8,39 @@ export function stepComplete(id, {issueCount=0, validation=null} = {}) {
   return issueCount === 0;
 }
 export const targetPath = field => field.path || field.code || field.name || '';
+// Precedence matches the server parser: OR < AND < comparison < +/- < */ < unary.
+// Keep equal-precedence right branches grouped: arithmetic is not freely associative.
 export function expressionText(node) {
-  if (!node) return '';
-  const args = (node.args || []).map(expressionText);
-  if (node.kind === 'constant') {
-    if (node.value == null) return '空';
-    if (typeof node.value === 'boolean') return node.value ? '真' : '假';
-    return typeof node.value === 'string' ? `'${node.value.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}'` : String(node.value);
+  function print(n) {
+    if (!n) return {text:'', precedence:100};
+    const args=(n.args||[]).map(print);
+    const wrap=(arg,p,equal=false)=>arg.precedence<p||(equal&&arg.precedence===p)?`(${arg.text})`:arg.text;
+    if(n.kind==='constant') {
+      const text=n.value==null?'空':typeof n.value==='boolean'?(n.value?'真':'假'):typeof n.value==='string'?`'${n.value.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}'`:String(n.value);
+      return {text,precedence:100};
+    }
+    if(['field','variable'].includes(n.kind)){const value=String(n.value||'');return {text:n.kind==='field'&&(/^(true|false|null|none|真|假|空)$/i.test(value)||value.startsWith('任务.')||['当前日期','当前日期时间','当前时间','当前执行批次号','当前配置编号','上次成功执行时间'].includes(value))?`[${value}]`:value,precedence:100};}
+    if(n.kind==='comparison') {
+      const op={eq:'=',ne:'<>',gt:'>',lt:'<',ge:'>=',le:'<=',contains:'包含',not_contains:'不包含'}[n.value];
+      if(!op||args.length!==2)throw new Error('不能无损显示未知比较节点，原配置已保留。');
+      return {text:`${wrap(args[0],30,true)} ${op} ${wrap(args[1],30,true)}`,precedence:30};
+    }
+    const logic=n.kind==='logical'?n.value:n.kind==='function'?({'并且':'and','或者':'or','非':'not'}[n.value]):null;
+    if(logic) {
+      if(logic==='not')return {text:`非 (${args[0].text})`,precedence:60};
+      if(!['and','or'].includes(logic))throw new Error('未知逻辑节点。');
+      const p=logic==='and'?20:10;
+      return {text:args.map(a=>wrap(a,p)).join(logic==='and'?' 并且 ':' 或者 '),precedence:p};
+    }
+    if(n.kind==='function') {
+      const op={add:'+',sub:'-',mul:'*',div:'/'}[n.value];
+      if(op) {const p=['add','sub'].includes(n.value)?40:50;return {text:`${wrap(args[0],p)} ${op} ${wrap(args[1],p,true)}`,precedence:p};}
+      if(n.value==='取负')return {text:`-${wrap(args[0],60,true)}`,precedence:60};
+      return {text:`${n.value}(${args.map(a=>a.text).join(', ')})`,precedence:100};
+    }
+    throw new Error(`不能无损编辑节点 ${n.kind}；请保留原配置。`);
   }
-  if (['field','variable'].includes(node.kind)) return String(node.value || '');
-  if (node.kind === 'comparison') {
-    const op = {eq:'=',ne:'<>',gt:'>',lt:'<',ge:'>=',le:'<=',contains:'包含',not_contains:'不包含'}[node.value];
-    if (!op || args.length !== 2) throw new Error('不能无损显示未知比较节点，原配置已保留。');
-    return `(${args[0]} ${op} ${args[1]})`;
-  }
-  if (node.kind === 'logical') {
-    if (node.value === 'not') return `非 (${args[0]})`;
-    if (!['and','or'].includes(node.value)) throw new Error('未知逻辑节点。');
-    return `(${args.join(node.value === 'and' ? ' 且 ' : ' 或 ')})`;
-  }
-  if (node.kind === 'function') {
-    const op = {add:'+',sub:'-',mul:'*',div:'/'}[node.value];
-    if (op) return `(${args[0]} ${op} ${args[1]})`;
-    if (node.value === '取负') return `(-${args[0]})`;
-    return `${node.value}(${args.join(', ')})`;
-  }
-  throw new Error(`不能无损编辑节点 ${node.kind}；请保留原配置。`);
+  return print(node).text;
 }
 export function hasExpression(node) {
   if (!node || !node.kind) return false;
@@ -42,17 +50,40 @@ export function hasExpression(node) {
   return Boolean(node.value) && (node.args || []).every(hasExpression);
 }
 export function filterText(filters = []) {
-  return filters.map(node => `(${expressionText(node)})`).join(' 且\n');
+  const isLogic=(node,op,name)=>node?.kind==='logical'&&node.value===op||node?.kind==='function'&&node.value===name;
+  const flatten=node=>isLogic(node,'and','并且')?(node.args||[]).flatMap(flatten):[node];
+  const conditions=filters.flatMap(flatten);
+  return conditions.map(node=>conditions.length>1&&isLogic(node,'or','或者')?`(${expressionText(node)})`:expressionText(node)).join(' 并且 ');
+}
+export function targetDefaultState(field) {
+  const value=field?.metadata_default;
+  const targetRule=field?.default_evidence?.api_omission_allowed===true&&field?.default_evidence?.kind==='target_rule'&&field?.default_evidence?.operation_source;
+  const allowed=Boolean(field&&field.available===true&&!field.deprecated_path&&field.default_evidence?.api_omission_allowed!==false&&(targetRule||(['string','boolean','number'].includes(typeof value)&&(typeof value!=='string'||value.trim()!==''))));
+  return {allowed,value,reason:targetRule?(field.default_evidence.description||'由目标系统生成'):allowed?(field.default_evidence?.api_omission_allowed===true?`目标接口默认值：${String(value)}`:`表单默认值：${String(value)}；接口自动填充尚未确认，勾选后省略此字段，由目标校验。`):'无目标默认值或接口明确禁止省略；请填写表达式'};
+}
+export function detectTargetDefaults(config,type) {
+  let selected=0, preserved=0;
+  for(const row of config.mappings||[]) {
+    const field=type?.fields?.find(f=>targetPath(f)===row.target);
+    if(!targetDefaultState(field).allowed||row.use_target_default)continue;
+    if(hasExpression(row.expression)){preserved++;continue;}
+    row.use_target_default=true;selected++;
+  }
+  return {selected,preserved};
+}
+export function unmappedTargetFields(config,type) {
+  const mapped=new Set((config.mappings||[]).map(row=>row.target));
+  return (type?.fields||[]).filter(field=>targetCanMap(field)&&!mapped.has(targetPath(field)));
 }
 export function mappingFilled(row) {
   return Boolean(row?.target) && (Boolean(row?.use_target_default) || hasExpression(row?.expression));
 }
 export function mappingChecks(config, type) {
   const rows = config.mappings || [];
-  const hasDetailMappings = rows.some(row=>row.scope === 'detail');
-  const required = (type?.fields || []).filter(f=>f.required && (f.scope !== 'detail' || hasDetailMappings));
-  const missing = required.filter(f=> !rows.some(r=>r.target === targetPath(f) && mappingFilled(r)));
-  return {total: rows.length, filled: rows.filter(mappingFilled).length, required: required.length, missing};
+  const required = (type?.fields || []).filter(f=>targetRequiredActive(f,rows));
+  const valid=r=>mappingFilled(r)&&(!r.use_target_default||targetDefaultState(type?.fields?.find(f=>targetPath(f)===r.target)).allowed);
+  const missing = required.filter(f=> !rows.some(r=>r.target === targetPath(f) && valid(r)));
+  return {total: rows.length, filled: rows.filter(valid).length, required: required.length, missing};
 }
 export function localIssues(config, {type, filterError='', filterPending=false, availableFields, uniqueKeyCandidates, sharedVariableNodes, dependencyIssues=[]} = {}) {
   const issues=[...dependencyIssues];
@@ -103,7 +134,8 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
   if(filterError) add('filters','filter',filterError);
   else if(filterPending) add('filters','filter','筛选表达式尚未解析。');
   (config.mappings || []).forEach((r,i)=>{
-    if(r.target&&type?.fields?.length&&!type.fields.some(f=>targetPath(f)===r.target))add('mapping',`map-${i}`,`第 ${i+1} 行目标字段不属于当前对象：${r.target}。请重新选择或移除。`);
+    if(r.target&&type?.field_authority==='target'&&type?.fields?.length&&!type.fields.some(f=>targetPath(f)===r.target))add('mapping',`map-${i}`,`第 ${i+1} 行目标字段不属于当前对象：${r.target}。请重新选择或移除。`);
+    if(r.use_target_default&&!targetDefaultState(type?.fields?.find(f=>targetPath(f)===r.target)).allowed)add('mapping',`map-${i}`,`第 ${i+1} 行未确认目标默认值，请取消勾选并填写表达式，或刷新目标字段。`);
     if(!r.target || (!r.use_target_default && !hasExpression(r.expression))) add('mapping',`map-${i}`,`第 ${i+1} 行缺少目标字段或填充表达式；若使用目标默认值请勾选“目标默认值”。`);
     if((config.mappings || []).filter(x=>x.target === r.target && x.scope === r.scope).length > 1) add('mapping',`map-${i}`,`第 ${i+1} 行目标字段重复。`);
   });
@@ -118,6 +150,7 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
     const push=config.target_options?.push?.source_fid_expression;if(push){const stale=invalid(push);if(stale.length)add('basic','push',`下推来源FID表达式引用失效字段：${stale.join('、')}。`);}
     entities.forEach((entity,i)=>{for(const key of ['key','version_column'])if(entity[key]&&!known.has(`${entity.alias||entity.name}.${entity[key]}`.toLowerCase()))add('source',`entity-${i}`,`${entity.name} 的${key==='key'?'记录唯一键':'变更检测字段'}已不在当前来源目录中。`);});
   }
+  for(const [index,row] of (config.mappings||[]).entries())if(row.target&&type?.field_authority==='target'&&!type.fields.some(field=>targetPath(field).toLowerCase()===row.target.toLowerCase()))add('mapping',`mapping-${index}`,'目标字段不属于当前目标对象，请重新选择或删除：'+row.target);
   if(type?.additional_required?.length)add('mapping','target_metadata',`目标账套存在当前适配器尚未覆盖的必填字段：${type.additional_required.map(f=>f.label||f.key).join('、')}。`);
   for(const row of config.mappings||[]){const field=type?.fields?.find(f=>targetPath(f)===row.target&&f.available===false);if(field?.deprecated_path)add('mapping','target_metadata',`目标引用字段使用旧路径 ${row.target}；请改用 ${field.deprecated_path}。`);else if(field)add('mapping','target_metadata',`已映射目标字段不在当前账套元数据中：${row.target}。`);}
   const check=mappingChecks(config,type);
@@ -144,9 +177,7 @@ export function entityIdentity(entity) { return `${entity.schema || 'dbo'}::${en
 /** Target constraints come from the catalog, never from an editable checkbox. */
 export function requiredMapping(row, type) {
   const field=type?.fields?.find(f=>targetPath(f)===row?.target);
-  if(field?.available===false)return false;
-  if(type?.fields?.length&&!field)return false;
-  return typeof field?.required === 'boolean' ? field.required : Boolean(row?.required);
+  return targetCanMap(field)&&targetRequirement(field).required;
 }
 export function syncTargetFields(config, type, {addMissing=true,readOnly=false}={}) {
   const result = {added: 0, updated: 0};
@@ -154,18 +185,15 @@ export function syncTargetFields(config, type, {addMissing=true,readOnly=false}=
   const rows = config.mappings ??= [];
   for (const field of type?.fields || []) {
     const path = targetPath(field);
-    let row = rows.find(item => item.target === path);
-    if (!row && field.required && addMissing) {
-      row = {target: path, expression: {kind: 'field', value: ''}, scope: field.scope || 'header', required: true, target_type: field.value_type || 'text'};
-      rows.push(row); result.added++;
-    } else if (row) {
-      const next = {scope: field.scope || row.scope, required: typeof field.required === 'boolean' ? field.required : Boolean(row.required), target_type: field.value_type || row.target_type};
-      if (Object.entries(next).some(([key, value]) => row[key] !== value)) {Object.assign(row, next); result.updated++;}
+    const row = rows.find(item => item.target?.toLowerCase() === path.toLowerCase());
+    if (!row && addMissing && targetRequiredActive(field,rows)) {
+      rows.push({target:path,expression:{kind:'field',value:''},scope:field.scope||'header',required:true,target_type:field.value_type||'text'});
+      result.added++;
     }
+    // Refresh must not rewrite saved conversions, scopes, expressions or local
+    // non-empty checks. Incompatibilities are reported, never silently migrated.
   }
-  // Newly discovered required organization fields must inherit the task's explicitly
-  // selected organization code/source, just like existing organization mappings.
-  if(addMissing)syncOrganizationMappings(config,{onlyEmpty:true});
+  if(result.added)syncOrganizationMappings(config,{onlyEmpty:true});
   return result;
 }
 export function referencedFields(node, sharedNodes={}, seen=new Set()) {
@@ -243,6 +271,7 @@ export function targetBillType(config) {
 }
 export function setMappingExpression(config,row,node) {
   row.expression=node;
+  row.use_target_default=false;
   if(row.target==='Model.FBillTypeID.FNumber'){
     const value=node?.kind==='constant' ? String(node.value ?? '') : '';
     setConfigPath(config,'target_options/route_review/bill_type',value);
@@ -261,7 +290,7 @@ export function syncOrganizationMappings(config,{onlyEmpty=false}={}){
     const target=String(row.target||'').toLowerCase();
     if(!ORGANIZATION_TARGET_SUFFIXES.some(suffix=>target.endsWith(suffix)))continue;
     const expression=code?{kind:'constant',value:code}:source?{kind:'field',value:source}:null;
-    if(expression&&JSON.stringify(row.expression)!==JSON.stringify(expression)){row.expression=expression;updated++;}
+    if(expression&&(row.use_target_default||JSON.stringify(row.expression)!==JSON.stringify(expression))){row.expression=expression;row.use_target_default=false;updated++;}
   }
   return updated;
 }
@@ -277,6 +306,15 @@ export function setConfigPath(config,path,value) {
     for(const row of config.mappings||[])if(row.target==='Model.FBillTypeID.FNumber')row.expression={kind:'constant',value};
   }
   if(path==='target_options/business_parameters/target/organization_code'||path==='target_options/business_parameters/mapping/organization_source_field')syncOrganizationMappings(config);
+  const mappedParameterPaths={
+    'target_options/business_parameters/mapping/business_type':'model.fbiztype',
+    'target_options/business_parameters/mapping/stock_direction':'model.fstockdirect',
+  };
+  const target=mappedParameterPaths[path];
+  if(target)for(const row of config.mappings||[]){
+    if(String(row.target||'').toLowerCase()===target)setMappingExpression(config,row,{kind:'constant',value});
+  }
+
 }
 
 
@@ -329,4 +367,42 @@ export function invalidateConfirmations(config){
   delete config?.target_options?.confirmation_review_binding;
   if(hadConfirmed){applyConfirmationReview(config,rows.map(row=>({...row,confirmed:false})));delete config.target_options.confirmation_review_binding;}
   return hadConfirmed||hadMarker;
+}
+
+// Labels are presentation evidence, never authority to grant a target mapping.
+export function mappingTargetDisplay(row, type, catalogTypes=[]) {
+  const path=String(row?.target||''),match=field=>targetPath(field).toLowerCase()===path.toLowerCase();
+  const field=path?type?.fields?.find(match):null;
+  const descriptive=field=>field?.label && field.label.toLowerCase()!==path.toLowerCase();
+  const known=descriptive(field)?field:catalogTypes.flatMap(item=>item.fields||[]).find(item=>match(item)&&descriptive(item));
+  const label=known?.label || (path?'未识别目标字段':'选择目标字段');
+  const warning=!path?'':field?.mapping_supported===false?`目标字段存在，但暂不能组装：${field.mapping_limitation||'未提供对应组装器'}`:field?.available===false?'当前账套不可用，请核对或更换':!field?(type?.field_authority==='target'?'不属于当前目标对象，请重新选择或删除':'尚未取得当前目标字段依据，已保留原映射'):'';
+  return {label,warning,field};
+}
+export function draftSavePayload(config,{step='basic',filterText='',filterDirty=false}={}) {
+  const value=cleanConfig(config);
+  value.editor_state={...value.editor_state,step,filter_text:filterText,filter_dirty:Boolean(filterDirty),...(!filterDirty?{filter_ast:expressionFingerprint(value.filters||[])}:{})};
+  return value;
+}
+
+/** Raw spelling is editable metadata; the AST remains execution authority. */
+export function savedFilterText(config) {
+  const editor=config.editor_state||{};
+  if(typeof editor.filter_text==='string'&&(editor.filter_dirty||editor.filter_ast===expressionFingerprint(config.filters||[])))return editor.filter_text;
+  return filterText(config.filters||[]);
+}
+
+export function expressionFingerprint(value) {
+  const normalized=node=>[node?.kind||'',node?.value??null,(node?.args||[]).map(normalized)];
+  return JSON.stringify(Array.isArray(value)?value.map(normalized):normalized(value));
+}
+export function mappingExpressionText(config,row) {
+  const saved=config.editor_state?.mapping_texts?.find(item=>item.target===row.target&&item.ast===expressionFingerprint(row.expression));
+  return saved?.text??expressionText(row.expression);
+}
+export function rememberMappingText(config,row,text) {
+  config.editor_state??={};
+  const saved=(config.editor_state.mapping_texts||[]).filter(item=>item.target!==row.target);
+  saved.push({target:row.target,ast:expressionFingerprint(row.expression),text});
+  config.editor_state.mapping_texts=saved;
 }

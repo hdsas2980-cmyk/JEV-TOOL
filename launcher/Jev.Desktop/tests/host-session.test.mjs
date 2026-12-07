@@ -44,3 +44,10 @@ test('Windows root comparison is case insensitive but rejects relative hello roo
  child.stdout.emit('data',Buffer.from(JSON.stringify({id:0,ok:true,result:{root:'isolated',host_protocol:1}})+'\n'));
  await rejection;assert.throws(()=>host.assertCanExit());child.emit('close',1);
 });
+
+test('allowlisted stop-required error is actionable without exposing raw details',async()=>{
+ const f=fixture();await f.host.ready;const work=f.host.execute('save-settings',{values:{JEV_HOST:'0.0.0.0'}});
+ f.send({id:1,ok:false,error_code:'service_must_stop',error:'SyntheticSecret'});
+ await assert.rejects(work,error=>error.message.includes('必须先停止服务')&&!error.message.includes('SyntheticSecret'));
+ f.child.emit("close",0);
+});

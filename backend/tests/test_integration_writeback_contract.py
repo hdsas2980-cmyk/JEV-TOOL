@@ -157,9 +157,6 @@ def test_external_writeback_exposes_separate_source_and_target_results():
 
 
 def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch):
-    monkeypatch.setattr(
-        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
-    )
     service = KingdeeService.in_memory()
     config = IntegrationConfig(
         id="task-stable-key",
@@ -199,7 +196,7 @@ def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch
             return "UG001"
 
         @staticmethod
-        def integration_trigger_guard(_config, record_key):
+        def integration_trigger_guard(_config, record_key, **kwargs):
             assert record_key == "UG001"
             return {}
 
@@ -232,6 +229,9 @@ def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch
 
     service.sources = Source()
     service.targets = SimpleNamespace(
+        readonly_inspection=lambda config: (SimpleNamespace(business_info=lambda form: {
+            "Id": form, "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": [{"Key": "FBillNo"}, {"Key": "FNumber"}]}]
+        }), "isolated-target"),
         dispatch_client=lambda _config: Client(),
         ensure_new_record=lambda *_args: None,
         command_binding=lambda _config: {
@@ -261,9 +261,6 @@ def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch
 
 
 def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
-    monkeypatch.setattr(
-        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
-    )
     service = KingdeeService.in_memory()
     config = IntegrationConfig(
         id="task-retry-before-write",
@@ -303,7 +300,7 @@ def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
             return "UG-RETRY"
 
         @staticmethod
-        def integration_trigger_guard(_config, record_key):
+        def integration_trigger_guard(_config, record_key, **kwargs):
             assert record_key == "UG-RETRY"
             return {}
 
@@ -321,6 +318,10 @@ def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
             }
 
     class Targets:
+        readonly_inspection = staticmethod(lambda config: (SimpleNamespace(business_info=lambda form: {
+            "Id": form, "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": [{"Key": "FBillNo"}, {"Key": "FNumber"}]}]
+        }), "isolated-target"))
+
         @staticmethod
         def dispatch_client(_config):
             return SimpleNamespace(configured=True)
@@ -362,9 +363,6 @@ def test_preflight_rejection_releases_unbound_claims_for_retry(monkeypatch):
 
 
 def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch):
-    monkeypatch.setattr(
-        "jev_workspace.core.integrations.preview.validate_target", lambda _config: None
-    )
     service = KingdeeService.in_memory()
     config = IntegrationConfig(
         id="task-recreate-after-target-delete",
@@ -406,7 +404,7 @@ def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch)
             return "UG-RECREATE"
 
         @staticmethod
-        def integration_trigger_guard(_config, record_key):
+        def integration_trigger_guard(_config, record_key, **kwargs):
             assert record_key == "UG-RECREATE"
             return {"revision": Source.revision}
 
@@ -444,6 +442,10 @@ def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch)
             )
 
     class Targets:
+        readonly_inspection = staticmethod(lambda config: (SimpleNamespace(business_info=lambda form: {
+            "Id": form, "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": [{"Key": "FBillNo"}, {"Key": "FNumber"}]}]
+        }), "isolated-target"))
+
         @staticmethod
         def dispatch_client(_config):
             return Client()
@@ -458,7 +460,7 @@ def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch)
             }
 
         @staticmethod
-        def command_document_status(binding, form_id, fid, document_type):
+        def command_document_status(binding, form_id, fid, document_type, original_data=None):
             return {
                 "kingdee_query_status": "not_found",
                 "kingdee_status_verified": False,

@@ -1,3 +1,4 @@
+import {operationError} from './operation-errors.mjs';
 import {spawn} from 'node:child_process';
 import {isAbsolute} from 'node:path';
 import {helperEnvironment} from './read-session.mjs';
@@ -44,7 +45,7 @@ export class DesktopCommands {
     try{
      const response=JSON.parse(Buffer.concat(chunks).toString('utf8'));chunks=[];
      if(code===0&&response.ok===true&&Object.hasOwn(response,'result'))resolve(response.result);
-     else reject(new Error('操作未完成，请核对配置、权限和当前服务状态。'));
+     else reject(operationError(response));
     }catch{reject(new Error('本机控制响应无效，请核对状态后再操作。'));}
    });
    try{child.stdin.end(input,'utf8');}catch{rejectUnknown();}
