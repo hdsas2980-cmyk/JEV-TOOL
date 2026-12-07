@@ -44,4 +44,10 @@
 
 ### 远端发布
 
-远端上传、匿名下载及latest确认将在执行后补录。标签必须指向上述实际构建源码提交，文档验收提交可以随后追加，不冒充重编译。
+- GitHub正式发布：`https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/tag/v0.3.9`；标题`JEV 0.3.9`，非草稿、非预发布，已设为Latest。
+- 发布时间：2026-12-07 16:55:05（Asia/Shanghai）。tag v0.3.9精确指向源码提交f6def7c；验收文档随后追加，不冒充重编译。
+- 11项远端资产的大小与GitHub SHA256 digest全部等于本地已审计资产。先draft上传并核验，再公开为Latest。
+- 无认证从latest入口取得0.3.9清单，并下载Bootstrap、完整portable及core组件：SHA256全部一致。下载包内sqlite.db摘要仍为上述脱敏基线，13任务完整，initial-data逻辑内容相同。
+- 网络与验收记录：首次单流下载在本机链路停滞，改用匿名HTTP Range逐段验证后重组成完整包并核对全文件SHA256。辅助脚本起初错误要求两个SQLite文件逐字节一致，已改为逻辑内容一致（SQLite页布局可不同），原失败日志保留；既有本地交付门禁原本即检查逻辑一致。
+- 原正式sqlite.db发布前后SHA256未变；没有替换用户正在使用的数据库，没有启动残留服务。远端Git与Release发布完成，历史tag和Release未删除。
+- 私有核验：`backend/dist/evidence/v0.3.9-release/`下`uploaded-asset-verification.json`、`remote-latest.json`、`anonymous-download-report.json`、`built-database-parity.json`、`delivery/report.json`、`frozen/report.json`、`external-cleanup.json`。
