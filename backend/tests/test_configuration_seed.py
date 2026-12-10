@@ -70,6 +70,21 @@ def test_public_database_preserves_configuration_without_secrets_or_history(tmp_
         assert task["source_database"] == "RECONFIGURE"
 
 
+
+
+def test_deleted_connection_recovery_archive_is_private_history_and_not_public(tmp_path):
+    source = tmp_path / "private.db"
+    database(source)
+    target = tmp_path / "public.db"
+    report = PUBLIC.export_public(source, target)
+    raw = target.read_bytes()
+    for secret in (b"ENCRYPTED-PRIVATE-CREDENTIAL", b"privateuser", b"10.20.30.40"):
+        assert secret not in raw
+    with sqlite3.connect(target) as db:
+        assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name LIKE 'integration-deleted-connection:%'").fetchone()[0] == 0
+    assert report["history_rows"] == 0
+
+
 def test_export_observes_committed_wal(tmp_path):
     source = tmp_path / "wal.db"
     database(source)
@@ -216,3 +231,31 @@ def test_public_seed_excludes_reviewed_maintenance_history_but_keeps_latest_task
         for key in ['version','filters','joins','target_actions','mappings']:assert actual[key]==raw[key]
         assert actual['_release']['published'] is False and actual['enabled'] is False
     assert b'PRIVATE-BACKUP' not in (tmp_path/'public.db').read_bytes()
+
+
+def test_candidate_delivery_checks_task_contract_exactly_and_reports_paths_without_values(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    source = tmp_path / "source.db"
+    database(source)
+    candidate = tmp_path / "candidate.db"
+    with sqlite3.connect(source) as src, sqlite3.connect(candidate) as dst:
+        src.backup(dst)
+    checker = Path(__file__).parents[1] / "packaging" / "check_configuration_delivery.py"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
+    ok = subprocess.run([sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)],
+                        capture_output=True, text=True, env=env)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    with sqlite3.connect(candidate) as db:
+        row = db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()
+        value = json.loads(row[0]); value["mappings"][0]["expression"]["value"] = "CHANGED-PRIVATE-VALUE"
+        db.execute("UPDATE kingdee_settings SET value_json=? WHERE name='integration-config:t1'", (json.dumps(value),))
+    rejected = subprocess.run([sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)],
+                              capture_output=True, text=True, env=env)
+    assert rejected.returncode != 0
+    assert "integration-config:t1" in rejected.stdout
+    assert "$.mappings[0].expression.value" in rejected.stdout
+    assert "CHANGED-PRIVATE-VALUE" not in rejected.stdout

@@ -25,7 +25,7 @@ HISTORY_TABLES = {
     "attendance_sync_jobs", "gateway_logs", "integration_test_evidence",
 }
 CONFIG_TABLES = {"kingdee_settings", "gateway_objects", "_jev_storage_layout", "_jev_sequence_counters", "sqlite_sequence"}
-HISTORY_NAMESPACES = {"integration-command-target", "integration-maintenance"}
+HISTORY_NAMESPACES = {"integration-command-target", "integration-maintenance", "integration-deleted-connection"}
 NAMESPACES = {"source", "integration-target", "integration-config", "suspended-integration-config",
               "collection-workspace-v1", "workspace-module-settings-v1", "integration-write-policy", "ocr-templates"}
 PRIVATE_KEYS = {"password", "password_encrypted", "protected_secret", "secret", "app_secret", "app_key",
