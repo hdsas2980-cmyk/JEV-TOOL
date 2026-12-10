@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('080404B0', [
         StringStruct('CompanyName', 'JEV'),
         StringStruct('FileDescription', 'JEV Workspace Web Service'),
-        StringStruct('FileVersion', '0.3.9.0'),
+        StringStruct('FileVersion', '0.3.10.0'),
         StringStruct('InternalName', 'jev-workspace'),
         StringStruct('LegalCopyright', 'Copyright JEV'),
         StringStruct('OriginalFilename', 'jev-runtime.exe'),
         StringStruct('ProductName', 'JEV Workspace'),
-        StringStruct('ProductVersion', '0.3.9')
+        StringStruct('ProductVersion', '0.3.10')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

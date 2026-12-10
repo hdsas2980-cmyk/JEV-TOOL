@@ -170,30 +170,28 @@ def get_command(
     request: Request,
     command_id: str | None = Query(default=None, min_length=1, max_length=128),
     task_id: str | None = Query(default=None, min_length=1, max_length=64),
-    record_id: str | None = Query(default=None, min_length=1, max_length=128),
     target_id: str | None = Query(default=None, min_length=1, max_length=128),
     target_number: str | None = Query(default=None, min_length=1, max_length=128),
 ) -> JSONResponse:
     if not has_valid_access_token(request):
         return invalid_access_token_response("命令查询需要有效的 JWT；仅支持 Authorization: Bearer 请求头。")
-    allowed = {"command_id", "task_id", "record_id", "target_id", "target_number"}
+    allowed = {"command_id", "task_id", "target_id", "target_number"}
     unknown = set(request.query_params) - allowed
     repeated = [name for name in allowed if len(request.query_params.getlist(name)) > 1]
-    values = [command_id, task_id, record_id, target_id, target_number]
+    values = [command_id, task_id, target_id, target_number]
     invalid_value = any(value is not None and (not value.strip()
                         or any(ord(c) < 32 or ord(c) == 127 for c in value)) for value in values)
-    command_id, task_id, record_id, target_id, target_number = [
+    command_id, task_id, target_id, target_number = [
         value.strip() if value is not None else None for value in values]
     no_target = target_id is None and target_number is None
-    command_lookup = command_id is not None and task_id is None and record_id is None and no_target
-    source_lookup = command_id is None and task_id is not None and record_id is not None and no_target
-    target_lookup = (command_id is None and task_id is not None and record_id is None
+    command_lookup = command_id is not None and task_id is None and no_target
+    target_lookup = (command_id is None and task_id is not None
                      and ((target_id is None) != (target_number is None)))
-    if unknown or repeated or invalid_value or not (command_lookup or source_lookup or target_lookup):
+    if unknown or repeated or invalid_value or not (command_lookup or target_lookup):
         return JSONResponse(status_code=422, headers=NO_STORE, content={
             "error": "invalid_command_lookup",
-            "message": "查询参数必须四选一：command_id；task_id + record_id（JEV历史）；"
-                       "task_id + target_id（金蝶内码）；task_id + target_number（金蝶编码/单号）。禁止混用、缺项或重复参数。",
+            "message": "查询参数仅支持三种组合：command_id 单独提供；task_id + target_id 查询金蝶内码；"
+                       "task_id + target_number 查询金蝶编码/单号。RecordID 不用于此查询接口；禁止混用、缺项或重复参数。",
             "details": {},
         })
     service = request.app.state.kingdee_service
@@ -211,12 +209,9 @@ def get_command(
             })
         result["responseJson"] = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         return JSONResponse(headers=NO_STORE, content=result)
-    if source_lookup:
-        result = service.query_command_by_task_record(task_id, record_id)
-    else:
-        result = service.query_command(command_id)
-        if result is not None:
-            result["lookup_mode"] = "command_id"
+    result = service.query_command(command_id)
+    if result is not None:
+        result["lookup_mode"] = "command_id"
     if result is None:
         return JSONResponse(status_code=404, headers=NO_STORE, content={
             "error": "integration_command_not_found",

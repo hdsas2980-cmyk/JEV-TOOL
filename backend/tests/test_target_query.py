@@ -236,15 +236,17 @@ def test_api_target_read_without_outbox_and_legacy_miss_remain_distinct(client, 
     assert all(not isinstance(v, (dict, list)) for v in body.values())
     assert json.loads(body.pop("responseJson")) == body
     assert json.loads(body["target_data_json"])["Id"] == 120590
-    missing = client.get(url, params={"task_id": config["id"], "record_id": "1"}, headers=headers)
-    assert missing.status_code == 404
-    assert missing.json()["error"] == "integration_command_not_found"
-    assert missing.json()["details"]["target_queried"] is False
+    # Source RecordID is intentionally not a public lookup mode; callers use
+    # the returned command_id for delivery history, or target identifiers for Kingdee.
+    removed_mode = client.get(url, params={"task_id": config["id"], "record_id": "1"}, headers=headers)
+    assert removed_mode.status_code == 422
+    assert removed_mode.json()["error"] == "invalid_command_lookup"
+    assert "RecordID 不用于此查询接口" in removed_mode.json()["message"]
     service.store.close()
 
 
 @pytest.mark.parametrize("query", ["task_id=t&target_id=1&target_number=A", "task_id=t&record_id=1&target_id=1",
-                                  "command_id=c&target_id=1", "target_id=1", "task_id=t",
+                                  "command_id=c&target_id=1", "task_id=t&record_id=1", "target_id=1", "task_id=t",
                                   "task_id=t&target_id=1&target_id=2", "task_id=t&target_number=%20",
                                   "task_id=t&target_number=A%0A", "task_id=t&target_id=1&FormId=BD_STOCK"])
 def test_api_rejects_ambiguous_unsafe_or_duplicate_parameters(client, query):
@@ -254,6 +256,20 @@ def test_api_rejects_ambiguous_unsafe_or_duplicate_parameters(client, query):
         assert result.json()["code"] == "invalid_parameters"
     else:
         assert result.json()["error"] == "invalid_command_lookup"
+
+
+def test_api_command_id_history_lookup_remains_available(client, app, monkeypatch, config):
+    service, _reader = make_service(monkeypatch, config)
+    monkeypatch.setattr(app.state, "kingdee_service", service)
+    monkeypatch.setattr(service, "query_command", lambda command_id: {
+        "outbox_id": command_id, "status": "saved", "source_system": "nx-task:" + config["id"]
+    })
+    result = client.get("/v1/nx/integration/commands", params={"command_id": "cmd-existing"},
+                        headers=token_headers(client))
+    assert result.status_code == 200
+    assert result.json()["command_id"] == "cmd-existing"
+    assert result.json()["lookup_mode"] == "command_id"
+    service.store.close()
 
 
 def test_api_requires_short_token_even_for_existing_target(client):

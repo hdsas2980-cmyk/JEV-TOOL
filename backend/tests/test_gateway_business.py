@@ -83,6 +83,20 @@ def test_integration_alias_preserves_legacy_response_and_business_identity(busin
     assert log["status"] == 200 and "business-id" not in json.dumps(log)
 
 
+def test_gateway_command_lookup_rejects_record_id_without_misrouting(business):
+    client, calls = business
+    removed = client.get(COMMAND, params={"task_id": "published-task", "record_id": "source-row"})
+    assert removed.status_code == 422
+    assert removed.json()["error"] == "invalid_command_lookup"
+    assert "RecordID 不用于此查询接口" in removed.json()["message"]
+    assert not calls
+
+    history = client.get(COMMAND, params={"command_id": "original-command"})
+    assert history.status_code == 200
+    assert history.json()["lookup_mode"] == "command_id"
+    assert calls == [("query", "original-command")]
+
+
 def test_unknown_command_requires_review_and_does_not_use_collection_retry(business, monkeypatch):
     client, calls = business
     def reject(*args, **kwargs):

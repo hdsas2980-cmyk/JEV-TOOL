@@ -1,11 +1,13 @@
-import {createApp,h,reactive,ElForm,ElFormItem,ElInput,ElButton,ElSelect,ElOption} from './shared/form-components.js';
+import {createApp,h,reactive,Teleport,ElForm,ElFormItem,ElInput,ElButton,ElSelect,ElOption} from './shared/form-components.js';
 import {taskFilterOptions} from './task-list-model.js';
+import {icon} from './ui.js';
 import './task-list-filters.css';
 
 /** Mount once per page; filter updates keep input focus, IME and caret intact. */
-export function mountTaskFilters(host,{items,filters,labels={},onChange}) {
+export function mountTaskFilters(host,{advancedHost,items,filters,connections,onChange}) {
   const model=reactive({...filters});
-  const options=taskFilterOptions(items,labels);
+  const view=reactive({expanded:false});
+  const options=taskFilterOptions(items,connections);
   const changed=(key,value)=>{model[key]=value||'';onChange({...model});};
   const select=(key,label,rows)=>{
     const choices=[{value:'',label:'全部'+label},...rows];
@@ -15,16 +17,29 @@ export function mountTaskFilters(host,{items,filters,labels={},onChange}) {
       placeholder:'全部'+label,'onUpdate:modelValue':value=>changed(key,value),
     },()=>choices.map(row=>h(ElOption,{key:row.value,...row}))));
   };
-  const app=createApp({render:()=>h(ElForm,{class:'task-list-filters',labelPosition:'top',size:'small',onSubmit:event=>event.preventDefault()},()=>[
-    select('source','来源',options.sources),select('target','目标',options.targets),
-    h(ElFormItem,{label:'搜索',class:'task-filter-search'},()=>h(ElInput,{
-      modelValue:model.query,clearable:true,placeholder:'任务名称、ID、实体或账套',maxlength:200,
-      'aria-label':'搜索集成任务','onUpdate:modelValue':value=>changed('query',value),
-    })),
-    h(ElButton,{class:'task-filter-reset',disabled:!Object.values(model).some(Boolean),onClick:()=>{
-      Object.assign(model,{source:'',target:'',query:''});onChange({...model});
-    }},()=> '清空筛选'),
-  ])});
+  const app=createApp({render:()=>{
+    const count=Number(Boolean(model.source))+Number(Boolean(model.target));
+    return [
+      h('div',{class:'task-filter-heading'},[
+        h(ElInput,{class:'task-filter-search',modelValue:model.query,clearable:true,
+          placeholder:'搜索任务',maxlength:200,'aria-label':'搜索集成任务',
+          'onUpdate:modelValue':value=>changed('query',value),
+        },{prefix:()=>h('span',{class:'task-filter-search-icon',innerHTML:icon('search',16)})}),
+        h(ElButton,{class:['task-filter-toggle',{'has-filters':count>0}],
+          'aria-expanded':view.expanded,'aria-controls':advancedHost.id,
+          onClick:()=>{view.expanded=!view.expanded;},
+        },()=>count?`高级筛选 (${count})`:'高级筛选'),
+      ]),
+      h(Teleport,{to:advancedHost},view.expanded?[h(ElForm,{
+        class:'task-list-filters',labelPosition:'top',onSubmit:event=>event.preventDefault(),
+      },()=>[
+        select('source','来源链接',options.sources),select('target','目标链接',options.targets),
+        h(ElButton,{class:'task-filter-reset',disabled:!count,onClick:()=>{
+          Object.assign(model,{source:'',target:''});onChange({...model});
+        }},()=> '清空条件'),
+      ])]:[]),
+    ];
+  }});
   app.mount(host);
   return ()=>app.unmount();
 }

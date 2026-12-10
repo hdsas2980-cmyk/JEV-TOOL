@@ -1,9 +1,14 @@
-.task-list-filters { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) minmax(220px, 1.5fr) auto; align-items: end; gap: var(--space-3); padding: var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+.task-list-page > .page-heading, .task-list-page .page-actions { flex-wrap: wrap; }
+.task-list-page .page-actions { min-width: 0; max-width: 100%; }
+.task-filter-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.task-filter-heading .task-filter-search { width: clamp(140px, 18vw, 240px); max-width: 100%; }
+.task-filter-search-icon { display: inline-flex; }
+.task-filter-heading .el-button, .task-list-filters .el-button { margin: 0; height: var(--size-control); }
+.task-filter-toggle.has-filters { color: var(--color-primary); border-color: var(--color-primary-border); background: var(--color-primary-soft); }
+.task-list-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: var(--space-3); padding: var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
 .task-list-filters .el-form-item { margin: 0; min-width: 0; }
 .task-list-filters .el-form-item__label { padding: 0; margin-bottom: var(--space-1); font-size: var(--font-size-sm); line-height: 1.4; }
 .task-list-filters .el-select { width: 100%; }
-.task-list-filters .task-filter-reset { margin: 0; height: var(--size-control); }
 .task-filter-count { color: var(--color-text-muted); font-size: var(--font-size-sm); font-weight: normal; }
-@media (max-width: 850px) { .task-list-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .task-list-filters .task-filter-search { grid-column: 1; } }
 @media (max-width: 520px) { .task-list-filters { grid-template-columns: minmax(0, 1fr); } .task-list-filters .task-filter-reset { justify-self: start; } }
-.task-list-filters :is(.el-select__wrapper, .el-input__wrapper) { min-height: var(--size-control); }
+.task-list-filters .el-select__wrapper, .task-filter-heading .el-input__wrapper { min-height: var(--size-control); }

@@ -364,8 +364,8 @@ function renderIntegration() {
   if (state.context === 'sources') return pageFrame('来源链接', '来源连接、真实目录发现与只读凭据维护', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-source-connection">新增来源连接</button>');
   if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-target-connection">新增目标连接</button>');
   if (state.context === 'logs') { const suffix = state.integrationLogTask ? ` · ${escapeHtml(state.integrationLogTask)}` : ''; return pageFrame('任务日志', '只展示后端持久化的只读运行与集成投递状态，不暴露凭据和请求正文' + suffix, renderLogTable(state.data, 'integration'), '<button type="button" class="button secondary" data-action="refresh">刷新</button>' + (state.integrationLogTask ? '<button type="button" class="button secondary" data-action="clear-log-filter">查看全部日志</button>' : '')); }
-  const filtered=filterTasks(items,state.integrationTaskFilters,integrationTypeLabels);
-  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="task-filter-count" data-task-filter-count role="status">' + filtered.length + ' / ' + items.length + ' 项</span></div><span class="toolbar-note">创建时间倒序 · 保存草稿 · 发布生效</span></div><div data-task-filters></div><div data-task-filter-results>' + renderTaskResults(filtered,items.length) + '</div></section>', '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>');
+  const filtered=filterTasks(items,state.integrationTaskFilters,integrationTypeLabels,state.data?.connections);
+  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="task-filter-count" data-task-filter-count role="status">' + filtered.length + ' / ' + items.length + ' 项</span></div><span class="toolbar-note">创建时间倒序 · 保存草稿 · 发布生效</span></div><div id="task-advanced-filters"></div><div data-task-filter-results>' + renderTaskResults(filtered,items.length) + '</div></section>', '<div data-task-filters></div><button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>', 'task-list-page');
 }
 function renderTaskResults(items,total) {
   return !items.length&&total ? renderEmpty('没有匹配的任务','请调整来源、目标或搜索条件。') : renderTaskTable(items);
@@ -393,9 +393,9 @@ function renderContent() {
   const filtersHost=target.querySelector('[data-task-filters]');
   if(filtersHost){
     const items=Array.isArray(state.data?.items)?state.data.items:[];
-    disposeTaskFilters=mountTaskFilters(filtersHost,{items,filters:state.integrationTaskFilters,labels:integrationTypeLabels,onChange:filters=>{
+    disposeTaskFilters=mountTaskFilters(filtersHost,{advancedHost:target.querySelector('#task-advanced-filters'),items,filters:state.integrationTaskFilters,connections:state.data?.connections,onChange:filters=>{
       state.integrationTaskFilters=filters;
-      const filtered=filterTasks(items,filters,integrationTypeLabels);
+      const filtered=filterTasks(items,filters,integrationTypeLabels,state.data?.connections);
       target.querySelector('[data-task-filter-results]').innerHTML=renderTaskResults(filtered,items.length);
       target.querySelector('[data-task-filter-count]').textContent=`${filtered.length} / ${items.length} 项`;
     }});
@@ -432,7 +432,10 @@ async function loadModule({background=false}={}) {
 
     if (module === 'integration') {
       if (context === 'overview') data = {};
-      else if (context === 'tasks') data = await api.integration.tasks();
+      else if (context === 'tasks') {
+        const [tasks,sources,targets] = await Promise.all([api.integration.tasks(),api.integration.sources(),api.integration.targets()]);
+        data = {...tasks,connections:{sources:sources.items,targets:targets.items}};
+      }
       else if (context === 'sources') data = await api.integration.sources();
       else if (context === 'targets') data = await api.integration.targets();
       else if (context === 'logs') data = await api.integration.logs();
