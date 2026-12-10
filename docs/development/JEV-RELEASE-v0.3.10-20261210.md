@@ -37,3 +37,9 @@
 - Release 包未进行代码签名。
 - 回滚节点：版本 tag `v0.3.10` 指向构建源码提交 `7e73fbe389dec2aee62631be07c36feb2bb7965c`；前一正式 tag `v0.3.9` 保留不变。用户数据升级继续遵循备份与不覆盖策略。
 - 机器证据目录：`backend/dist/evidence/v0.3.10-release/`。该目录及私有候选不上传。
+
+## 发布后匿名下载复核
+
+- Release 发布后，不带 GitHub 认证，按 Range 分 35 段下载完整 portable；重组后的 SHA-256 与 Release asset digest 一致。
+- 下载文件内 `sqlite.db` 与 `initial-data/sqlite.db` 逻辑内容一致，`PRAGMA integrity_check=ok`，保留13条集成任务。
+- 在线 manifest、bootstrap、portable 的 Release asset 大小与 SHA-256 已在发布前与 GitHub 资产元数据比对一致；portable 另经匿名下载复验。
