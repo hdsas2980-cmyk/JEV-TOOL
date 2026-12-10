@@ -102,3 +102,22 @@ def test_unknown_target_command_blocks_even_after_task_deleted(monkeypatch):
         service.store.retire_reconciled_dedupe(command)
         assert connections.usage(service,'target','target')['can_delete']
     finally:service.close()
+
+
+def test_source_connection_saves_nx_token_sync_configuration_without_returning_token(admin):
+    config = {'id':'nx-sync-source','name':'NX','server':'db.invalid','port':1433,'database':'NX','username':'writer',
+              'nx_token_sync':{'enabled':True,'schema':'dbo','table':'JU_VER','token_field':'access_token','expires_field':'expires_in',
+                               'key_field':'FId','key_value':'1','refresh_interval_hours':12}}
+    response=admin.put('/v1/integration/sources/nx-sync-source',json={'config':config,'password':'Synthetic-only!'})
+    assert response.status_code==200,response.text
+    assert response.json()['nx_token_sync']==config['nx_token_sync']
+    status=admin.get('/v1/integration/sources/nx-sync-source/nx-token-sync')
+    assert status.status_code==200 and status.json()['enabled'] is True
+    assert 'access_token' not in status.text and 'Synthetic-only!' not in response.text
+
+
+def test_source_connection_rejects_nx_sync_without_unique_row(admin):
+    config = {'id':'nx-sync-invalid','name':'NX','server':'db.invalid','port':1433,'database':'NX','username':'writer',
+              'nx_token_sync':{'enabled':True,'table':'JU_VER','token_field':'access_token','refresh_interval_hours':12}}
+    response=admin.put('/v1/integration/sources/nx-sync-invalid',json={'config':config,'password':'Synthetic-only!'})
+    assert response.status_code==400 and '唯一定位' in response.text

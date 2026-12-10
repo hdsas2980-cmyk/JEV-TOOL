@@ -127,3 +127,10 @@ test('successful target testing preserves the directory and selected account ins
   runInNewContext(code.slice(code.indexOf('async function test('),code.indexOf('async function discover(')),context);
   await context.test();assert.equal(calls.includes('replace-directory'),false);assert.ok(calls.some(text=>text.includes('连接测试完成')));
 });
+
+test('source connection exposes optional NX token publishing configuration',()=>{
+  const source=readFileSync(new URL('../src/connection-editor.js',import.meta.url),'utf8');
+  assert.match(source,/NX 令牌同步/);assert.match(source,/data-nx-table/);assert.match(source,/data-nx-token-field/);
+  assert.match(source,/data-nx-expires-field/);assert.match(source,/expires_field/);assert.match(source,/data-nx-key-field/);assert.match(source,/data-nx-key-value/);assert.match(source,/每 12 小时/);
+  assert.match(source,/避免正在执行的 NX 请求因换令牌中断/);
+});

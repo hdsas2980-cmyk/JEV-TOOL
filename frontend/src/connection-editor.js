@@ -6,7 +6,7 @@ import { notifyFeedback, confirmAction } from './component-library.js';
 import { esc } from './editor-model.js';
 import { icon, makeDialogWindow, openPicker, toggleDialogMaximized } from './ui.js';
 
-let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false,selectedAccount=null,viewOnly=false;
+let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false,selectedAccount=null,viewOnly=false,nxSyncStatus=null;
 const $=selector=>dialog?.querySelector(selector);
 const fieldHints={id:'连接的固定标识，任务通过此标识引用连接。',server:'填写数据库主机名或IP，不要填写网页地址。',base_url:'填写金蝶服务根地址，例如http://host/K3Cloud，再点击发现账套。',port:'SQL Server默认1433；使用自定义端口时填写实际值。',database:'先发现数据库，再选择本连接使用的数据库。',account_id:'从发现账套结果中选择后自动填入，无需手写ID。',tds_version:'SQL Server连接协议版本；无特殊要求保持默认。'};
 const field=(label,key,value,extra='')=>`<label class="editor-field" for="connection-field-${esc(key)}"><span>${esc(label)}${helpTip(label,fieldHints[key])}</span><input id="connection-field-${esc(key)}" data-connection-field="${esc(key)}" value="${esc(value??'')}" ${extra}></label>`;
@@ -34,7 +34,7 @@ function ensure(){
   dialog.addEventListener('click',event=>{
     const action=event.target.closest('[data-connection-action]')?.dataset.connectionAction;
     if(action==='edit'){viewOnly=false;render();return;}
-    if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='test')test();if(action==='discover')discover();
+    if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='test')test();if(action==='discover')discover();if(action==='nx-refresh')refreshNxToken();
     const account=event.target.closest('[data-discover-value]');if(account)selectDiscovery(account);
   });
 }
@@ -70,6 +70,7 @@ function read(mode='save'){
     throw new Error((node.labels?.[0]?.textContent?.trim()||'当前字段')+'：'+(node.validationMessage||'请填写必填内容。'));
   }
   const next={...draft};dialog.querySelectorAll('[data-connection-field]').forEach(node=>{const value=node.value.trim();next[node.dataset.connectionField]=node.type==='number'&&value!==''?Number(value):value;});
+  if(kind==='source'){const nxField=selector=>dialog?.querySelector?.(selector);const nxValue=(selector,fallback)=>String(nxField(selector)?.value||fallback);next.nx_token_sync={enabled:Boolean(nxField('[data-nx-enabled]')?.checked),schema:nxValue('[data-nx-schema]','dbo').trim()||'dbo',table:nxValue('[data-nx-table]','JU_VER').trim()||'JU_VER',token_field:nxValue('[data-nx-token-field]','access_token').trim()||'access_token',expires_field:nxValue('[data-nx-expires-field]','expires_in').trim()||'expires_in',key_field:nxValue('[data-nx-key-field]','').trim(),key_value:nxValue('[data-nx-key-value]','').trim(),refresh_interval_hours:Number(nxValue('[data-nx-interval]','12'))};}
   if(kind==='target'&&mode!=='discover'&&!String(next.account_id||'').trim()){
     $('[data-connection-action="discover"]')?.focus();throw new Error('请先发现账套并选择一项，再测试或保存连接。');
   }
@@ -110,6 +111,7 @@ function render(){
       <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'测试与发现':'账套发现与绑定'}</h3><p data-help-description="发现与绑定">${isSource?'发现数据库后点击条目回填。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。'}</p></div></div>
         <div id="connection-feedback" class="connection-inline-feedback muted" role="status" aria-live="polite">未执行</div>
         <div id="connection-result" class="connection-result">${isSource?'填写服务器与凭据，点击“发现数据库”。':'点击“发现账套”读取目录，无需预先填写账套 ID。'}</div>
+        ${isSource?`<section class="nx-token-sync" aria-labelledby="nx-token-sync-title"><div class="nx-token-sync-head"><div><h3 id="nx-token-sync-title">NX 令牌同步</h3><span>由 JEV 定时更新 JU_VER，NX 模板直接读取。</span></div><label class="nx-token-toggle"><input type="checkbox" data-nx-enabled ${draft.nx_token_sync?.enabled?'checked':''} ${viewOnly?'disabled':''}><span>启用</span></label></div><div class="nx-token-sync-grid"><label class="editor-field"><span>表架构</span><input data-nx-schema value="${esc(draft.nx_token_sync?.schema||'dbo')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>表名</span><input data-nx-table value="${esc(draft.nx_token_sync?.table||'JU_VER')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>令牌字段</span><input data-nx-token-field value="${esc(draft.nx_token_sync?.token_field||'access_token')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>到期时间字段</span><input data-nx-expires-field value="${esc(draft.nx_token_sync?.expires_field||'expires_in')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>唯一定位字段</span><input data-nx-key-field value="${esc(draft.nx_token_sync?.key_field||'')}" placeholder="例如：FId" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>定位值</span><input data-nx-key-value value="${esc(draft.nx_token_sync?.key_value||'')}" placeholder="仅更新匹配的一行" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>刷新周期</span><select data-nx-interval ${viewOnly?'disabled':''}><option value="1" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===1?'selected':''}>每 1 小时</option><option value="6" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===6?'selected':''}>每 6 小时</option><option value="12" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===12?'selected':''}>每 12 小时</option></select></label></div><p class="nx-token-sync-note">令牌有效 24 小时；刷新会保留旧令牌至其到期，避免正在执行的 NX 请求因换令牌中断。建议 expires_in 使用 DATETIME2，来源账号需有该行令牌与到期时间字段的更新权限。</p><div class="nx-token-sync-status" data-nx-status>${esc(nxStatusText(nxSyncStatus))}</div><div class="nx-token-sync-actions"><button type="button" class="button secondary" data-connection-action="nx-refresh" ${!original?.password_saved||viewOnly?'disabled':''}>立即刷新</button></div></section>`:''}
         ${isSource?'':`<section class="connection-account-binding" aria-label="账套绑定"><div class="connection-account-heading"><strong id="connection-account-label">尚未选择账套</strong><span id="connection-account-status" class="tag tag-muted">待选择</span></div>${field('账套 ID','account_id',draft.account_id,'readonly placeholder="选择上方账套后自动填入" aria-describedby="connection-account-help"')}<small id="connection-account-help">${saved?'切换账套需确认引用影响并重新输入密码。':'选择只更新当前表单，点击“保存连接”后生效。'}</small></section>`}
       </section></div>
     </section>
@@ -148,6 +150,11 @@ async function test(){
 async function discover(){
   return run('discover',async(config,active)=>{setFeedback('正在读取真实目录…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.discoverAccounts(config.base_url,config.system||'kingdee');if(!active())return;result({items:value.items||value});setFeedback('目录已返回，请选择一项。');});
 }
+function nxStatusText(status){if(!status)return '尚未同步';if(status.status==='ready')return '已同步 · 最近更新 '+(status.last_success_at||'')+' · 下次 '+(status.next_refresh_at||'');if(status.status==='error')return '同步失败 · '+(status.last_error||'请检查配置');if(status.status==='pending')return '已启用 · 等待首次同步';return '未启用';}
+async function refreshNxToken(){
+  if(viewOnly||!original?.id)return;
+  return run('nx-refresh',async(_config,active)=>{setFeedback('正在更新 JU_VER 令牌…');const status=await api.integration.refreshNxToken(original.id);if(!active())return;nxSyncStatus=status;const node=$('[data-nx-status]');if(node)node.textContent=nxStatusText(status);setFeedback('NX 令牌已更新。');});
+}
 async function save(){
   if(viewOnly)return;
   return run('save',async(config,active)=>{
@@ -162,9 +169,24 @@ async function save(){
       if(!active())return;
     }
     const options={expected_revision:original.connection_revision||null,confirm_rebind:rebind};
-    setFeedback('正在保存连接…');const password=config.password||'';delete config.password;const saved=kind==='source'?await api.integration.saveSource(original.id,config,password,options):await api.integration.saveTarget(original.id,config,password,options);if(!active())return;original=saved;draft={...config,password:''};dirty=false;dialog.dataset.dirty='false';render();setFeedback('已保存；密码不会在页面回显。');onSaved(saved);});
+    setFeedback('正在保存连接…');
+    const password=config.password||'';delete config.password;
+    const saved=kind==='source'?await api.integration.saveSource(original.id,config,password,options):await api.integration.saveTarget(original.id,config,password,options);
+    if(!active())return;
+    original=saved;draft={...config,password:''};dirty=false;dialog.dataset.dirty='false';render();
+    setFeedback('已保存；密码不会在页面回显。');onSaved(saved);
+    if(kind==='source'&&saved.nx_token_sync?.enabled){
+      setFeedback('连接已保存，正在同步首个NX令牌…');
+      try{nxSyncStatus=await api.integration.refreshNxToken(saved.id);}
+      catch(error){nxSyncStatus=await api.integration.nxTokenSyncStatus(saved.id).catch(()=>({status:'error',last_error:error.message}));}
+      if(!active())return;
+      const statusNode=$('[data-nx-status]');if(statusNode)statusNode.textContent=nxStatusText(nxSyncStatus);
+      setFeedback(nxSyncStatus.status==='ready'?'NX令牌已同步。':'配置已保存；令牌同步失败，请查看状态。',nxSyncStatus.status!=='ready');
+    }
+  });
 }
 export function openConnectionEditor(connectionKind,value,callback,options={}){
   ensure();if(dialog.open){dialog.focus();return;}
-  epoch++;setBusy(false);dirty=false;dialog.dataset.dirty='false';kind=connectionKind;viewOnly=Boolean(options.readOnly);selectedAccount=null;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
+  epoch++;setBusy(false);dirty=false;nxSyncStatus=null;dialog.dataset.dirty='false';kind=connectionKind;viewOnly=Boolean(options.readOnly);selectedAccount=null;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
+  if(connectionKind==='source'&&original.id&&original.password_saved){const token=epoch;api.integration.nxTokenSyncStatus(original.id).then(status=>{if(token===epoch&&dialog.open){nxSyncStatus=status;const node=$('[data-nx-status]');if(node)node.textContent=nxStatusText(status);}}).catch(()=>{});}
 }

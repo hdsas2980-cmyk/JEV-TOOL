@@ -230,6 +230,25 @@ class JwtAuth:
             token = jwt.encode(claims, key, algorithm=ALGORITHM)
             return token, self._compact_session(claims, account, key)
 
+    def issue_admin_token(self, lifetime_seconds: int = 86400):
+        """Mint a long-lived JWT for NX's shared token slot without replaying a password."""
+        if type(lifetime_seconds) is not int or not 300 <= lifetime_seconds <= 86400:
+            raise ValueError("NX令牌有效期必须为300～86400秒。")
+        with self._lock:
+            identity = self.store.read()
+            if not identity or not identity.get("password_hash"):
+                raise ValueError("尚未设置管理员口令，不能签发NX调用令牌。")
+            account = self._account(identity["username"], identity)
+            if not account or account.get("role") != "admin":
+                raise ValueError("管理员身份不可用，不能签发NX调用令牌。")
+            now = int(time.time())
+            claims = {"iss": identity["issuer"], "aud": AUDIENCE, "sub": identity["username"],
+                      "iat": now, "nbf": now, "exp": now + lifetime_seconds,
+                      "jti": secrets.token_urlsafe(24), "ver": identity["version"],
+                      "av": account["version"], "v": 2}
+            key = _protect(identity["signing_key"], True)
+            return jwt.encode(claims, key, algorithm=ALGORITHM), claims["exp"]
+
     @staticmethod
     def _compact_session(claims, account, key):
         # Derive CSRF independently from the signing key, never use jti or JWT as CSRF.

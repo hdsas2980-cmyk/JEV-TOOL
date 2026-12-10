@@ -81,7 +81,7 @@ class SourceMappings:
             raise ValueError("服务器必须是主机名、IP 或 SQL Server 实例名，不接受连接串。")
         identifier(config.get("database", ""))
         if not str(config.get("username", "")).strip():
-            raise ValueError("请配置仅具有 SELECT 权限的来源账号。")
+            raise ValueError("请配置来源数据库账号；JEV来源查询使用只读连接。")
         # SQL Server 2012 is still present in the authorized read-only source
         # network.  TDS 7.4 fails before login there; 7.0 remains compatible
         # with both that source and newer SQL Server versions.
@@ -98,12 +98,19 @@ class SourceMappings:
             old = self.store.setting("source:" + source_id) or {}
             secret = protect_secret(password) if password else old.get("password_encrypted", "")
             if not secret:
-                raise ValueError("首次保存来源需要输入只读账号密码。")
+                raise ValueError("首次保存来源连接需要输入数据库账号密码。")
             target = {"server": server, "port": port, "database": config["database"]}
             if old and not allow_rebind and any(old.get(k) != v for k, v in target.items()):
                 raise ValueError("已有来源连接不能修改服务器、数据库或端口；请新建连接 ID。")
+            from jev_workspace.nx_token_sync import (
+                validate_config as validate_nx_token_sync,
+            )
+
+            token_sync = validate_nx_token_sync(
+                config.get("nx_token_sync", old.get("nx_token_sync", {}))
+            )
             value = {"id": source_id, "name": label, **target, "username": config["username"], "tds_version": tds_version,
-                     "password_encrypted": secret}
+                     "password_encrypted": secret, "nx_token_sync": token_sync}
             self.store.put_setting("source:" + source_id, value)
         return next(row for row in self.sources() if row["id"] == source_id)
 

@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖26个唯一接口（运行参数迁至GUI）（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 26);
+test('覆盖28个唯一接口（运行参数迁至GUI）（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 28);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
@@ -23,6 +23,13 @@ test('覆盖26个唯一接口（运行参数迁至GUI）（旧考勤管理和外
     }
   }
 });
+test('NX令牌同步接口只返回状态，不回显令牌',()=>{
+  const status=get('integration-nx-token-status'),refresh=get('integration-nx-token-refresh');
+  assert.equal(status.path,'/v1/integration/sources/{source_id}/nx-token-sync');
+  assert.equal(refresh.method,'POST');assert.match(refresh.notes.join(' '),/有效期重叠/);
+  assert.equal(refresh.responseFields.some(field=>field.name==='access_token'),false);
+});
+
 test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () => {
   const ex = apiExample(get('integration-execute'));
   assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});

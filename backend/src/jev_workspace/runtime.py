@@ -59,7 +59,7 @@ async def lifespan(app):
     if not guard.acquire():
         raise RuntimeError("该工作台目录已有服务进程，请勿重复启动。")
     host_lease = None
-    kingdee = managed = backups = collection = None
+    kingdee = managed = backups = collection = token_sync = None
     app.state.ready = False
     try:
         if os.name == "nt" and callable(getattr(app.state, "request_shutdown", None)):
@@ -67,7 +67,9 @@ async def lifespan(app):
             host_lease = acquire_host_service()
         from .collection.storage_retirement_alignment import assert_local_ready
         assert_local_ready(settings.root)
-        from .collection.storage_retirement_external import assert_ready as assert_storage_ready
+        from .collection.storage_retirement_external import (
+            assert_ready as assert_storage_ready,
+        )
         assert_storage_ready({key: value for key, value in os.environ.items() if key.startswith("JEV_STORAGE_")})
         from .data_management import BackupScheduler, legacy, migrate, paths, unified
         if not legacy(settings.root) and not unified(settings.root):
@@ -81,6 +83,10 @@ async def lifespan(app):
         app.state.access_tokens = app.state.auth
         kingdee = KingdeeService.from_environment()
         app.state.kingdee_service = kingdee
+        from .nx_token_sync import NxTokenSynchronizer
+        token_sync = NxTokenSynchronizer(kingdee.store, app.state.auth)
+        app.state.nx_token_sync = token_sync
+        token_sync.start()
         from .collection.principals import Principals
         app.state.auth.collection_accounts = lambda: Principals(kingdee.store)
         from .module_settings import activate_modules
@@ -125,11 +131,13 @@ async def lifespan(app):
         app.state.ready = False
         if backups is not None:
             backups.close()
+        if token_sync is not None:
+            token_sync.close()
         gateway = getattr(app.state, "gateway_host", None)
         if gateway is not None:
             try:
                 await gateway.aclose()
-            except Exception:
+            except RuntimeError:
                 logger.warning("Gateway shutdown failed safely")
         try:
             if collection is not None:

@@ -777,6 +777,30 @@ def save_source(request: Request, source_id: str, payload: ConnectionRequest):
     return result
 
 
+@router.get("/v1/integration/sources/{source_id}/nx-token-sync")
+def nx_token_sync_status(request: Request, source_id: str):
+    synchronizer = getattr(request.app.state, "nx_token_sync", None)
+    if synchronizer is None:
+        raise HTTPException(503, "NX令牌同步服务尚未就绪。")
+    try:
+        return synchronizer.status(source_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@router.post("/v1/integration/sources/{source_id}/nx-token-sync/refresh")
+def nx_token_sync_refresh(request: Request, source_id: str):
+    synchronizer = getattr(request.app.state, "nx_token_sync", None)
+    if synchronizer is None:
+        raise HTTPException(503, "NX令牌同步服务尚未就绪。")
+    try:
+        result = synchronizer.refresh(source_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    log_activity(request, "integration", "刷新NX调用令牌", "success", object_id=source_id)
+    return result
+
+
 @router.post("/v1/integration/sources/discover-databases")
 def discover_databases(request: Request, payload: ConnectionRequest):
     return {

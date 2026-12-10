@@ -132,6 +132,8 @@ export const api = {
     sourceColumns: (id, schema, table) => request(`/v1/integration/sources/${encodeURIComponent(id)}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`),
     discoverDatabases: (config, password = '') => request('/v1/integration/sources/discover-databases', {method: 'POST', body: JSON.stringify({config, password})}),
     saveSource: (id, config, password = '', options = {}) => request(`/v1/integration/sources/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify({config, password, ...options})}),
+    nxTokenSyncStatus: (id) => request(`/v1/integration/sources/${encodeURIComponent(id)}/nx-token-sync`),
+    refreshNxToken: (id) => request(`/v1/integration/sources/${encodeURIComponent(id)}/nx-token-sync/refresh`, {method:'POST', body: JSON.stringify({})}),
     connectionUsage: (kind, id) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}/usage`),
     connection: (kind, id) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}`),
     deleteConnection: (kind, id, revision) => request(`/v1/integration/${kind === 'source' ? 'sources' : 'targets'}/${encodeURIComponent(id)}?expected_revision=${encodeURIComponent(revision)}`, {method:'DELETE'}),

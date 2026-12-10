@@ -497,6 +497,20 @@ dialog::backdrop { background: var(--color-scrim); }
 .connection-result-panel { display: flex; flex-direction: column; min-height: 0; }
 .connection-result { min-height: 0; flex: 1; overflow: auto; padding: 10px; border: 1px solid var(--color-border); background: var(--color-surface-subtle); color: var(--color-text-muted); font: var(--font-size-code)/1.45 var(--font-mono); white-space: pre-wrap; }
 .connection-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); font-family: var(--font-ui); font-size: var(--font-size-xs); }
+
+.nx-token-sync { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); font-family: var(--font-ui); }
+.nx-token-sync-head { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); }
+.nx-token-sync-head h3 { margin:0; font-size:var(--font-size-sm); color:var(--color-text-primary); }
+.nx-token-sync-head span { color:var(--color-text-muted); font-size:var(--font-size-xs); }
+.nx-token-toggle { display:flex; align-items:center; gap:6px; white-space:nowrap; color:var(--color-text-secondary); font-size:var(--font-size-xs); }
+.nx-token-sync-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-2); margin-top:var(--space-2); }
+.nx-token-sync-grid .editor-field > span { font-size:var(--font-size-xs); }
+.nx-token-sync-grid input,.nx-token-sync-grid select { min-width:0; width:100%; }
+.nx-token-sync-note { margin:var(--space-2) 0 0; color:var(--color-text-muted); font-size:var(--font-size-xs); line-height:1.45; }
+.nx-token-sync-status { margin-top:var(--space-2); color:var(--color-text-secondary); font-size:var(--font-size-xs); overflow-wrap:anywhere; }
+.nx-token-sync-actions { display:flex; justify-content:flex-end; margin-top:var(--space-2); }
+@media (max-width: 760px) { .nx-token-sync-grid { grid-template-columns:minmax(0,1fr); } }
+
 .discovery-list { display: grid; gap: 4px; }
 .discovery-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); text-align: left; font: var(--font-size-sm)/1.2 var(--font-ui); }
 .discovery-item:hover { border-color: var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary); }
