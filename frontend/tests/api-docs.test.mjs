@@ -36,9 +36,9 @@ test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () =
   assert.match(integrationCommandFields.find(x => x.name === 'delivery_status').description, /不是目标对象/);
   assert.match(integrationCommandFields.find(x => x.name === 'kingdee_status_verified').description, /false/);
 });
-test('commands四场景互斥，切换时没有遗留参数', () => {
+test('commands三场景互斥，切换时没有遗留参数', () => {
   const entry = get('integration-query');
-  const keys = {task_record:['task_id','record_id'],command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
+  const keys = {command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
   for (const [mode, expected] of Object.entries(keys)) {
     const ex = apiExample(entry, mode), url = new URL(ex.request.url, origin);
     assert.deepEqual([...url.searchParams.keys()].filter(k => k !== 'access_token'), expected);
@@ -59,7 +59,7 @@ test('独立读取的缺失与失败不是同一种结果，保持来源身份�
   assert.equal(ex.responses[1].status,200);assert.equal(ex.responses[1].body.kingdee_document_exists,false);
   assert.equal(ex.responses[1].body.target_data_json,null);
   assert.ok(ex.responses.some(x => x.status === 502));
-  assert.match(get('integration-query').notes.join(' '), /没有JEV历史不等于金蝶没有数据/);
+  assert.match(get('integration-query').notes.join(' '), /没有对应历史不能证明金蝶目标不存在/);
 });
 test('鉴权仅支持Bearer JWT，请求示例只含占位符', () => {
   for (const module of ['integration','ocr']) {
@@ -181,3 +181,4 @@ test('external image debugger fetches templates through the same gateway entranc
  assert.match(source,/executeTokenExample\('\/g\/modules\/ocr\/templates'/);
  assert.doesNotMatch(source,/executeTokenExample\('\/v1\/ocr\/templates'/);
 });
+

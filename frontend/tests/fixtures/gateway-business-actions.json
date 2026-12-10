@@ -161,7 +161,7 @@
     "module": "integration",
     "method": "GET",
     "path": "/g/modules/integration/commands",
-    "title": "查询投递命令或目标状态",
+    "title": "查询JEV命令历史或金蝶目标",
     "authorization": "管理员 JWT",
     "formats": [
       "query"
@@ -172,13 +172,12 @@
       }
     },
     "query": {
-      "command_id": "模式一：仅传原命令标识",
-      "task_id": "模式二/三/四：与下列一个标识组合",
-      "record_id": "模式二：来源记录键，查询命令历史",
-      "target_id": "模式三：金蝶内码，独立读取目标",
-      "target_number": "模式四：金蝶编码/单号，歧义返回409"
+      "command_id": "JEV命令ID：查询JEV内部命令历史",
+      "task_id": "金蝶独立读取时，与下列一个标识组合",
+      "target_id": "金蝶内码：独立读取目标",
+      "target_number": "金蝶编码/单号：独立读取目标，歧义返回409"
     },
-    "retry": "四种查询条件互斥；历史投递结果不是实时目标状态，not_found不等于未执行过",
+    "retry": "三种方式互斥：command_id；task_id + target_id；task_id + target_number。无JEV命令历史不代表金蝶目标不存在",
     "legacy_path": "/v1/nx/integration/commands"
   },
   {
