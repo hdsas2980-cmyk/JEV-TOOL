@@ -181,4 +181,3 @@ test('external image debugger fetches templates through the same gateway entranc
  assert.match(source,/executeTokenExample\('\/g\/modules\/ocr\/templates'/);
  assert.doesNotMatch(source,/executeTokenExample\('\/v1\/ocr\/templates'/);
 });
-
