@@ -25,13 +25,13 @@ HISTORY_TABLES = {
     "attendance_sync_jobs", "gateway_logs", "integration_test_evidence",
 }
 CONFIG_TABLES = {"kingdee_settings", "gateway_objects", "_jev_storage_layout", "_jev_sequence_counters", "sqlite_sequence"}
-HISTORY_NAMESPACES = {"integration-command-target", "integration-maintenance", "integration-deleted-connection"}
+HISTORY_NAMESPACES = {"integration-command-target", "integration-maintenance", "integration-deleted-connection", "nx-token-sync-status"}
 NAMESPACES = {"source", "integration-target", "integration-config", "suspended-integration-config",
               "collection-workspace-v1", "workspace-module-settings-v1", "integration-write-policy", "ocr-templates"}
 PRIVATE_KEYS = {"password", "password_encrypted", "protected_secret", "secret", "app_secret", "app_key",
                 "access_token", "refresh_token", "api_key", "token", "username", "server", "host", "base_url",
                 "account_id", "target_account", "database", "source_database", "tls_ca", "tls_server_name",
-                "user_ids", "date_from", "date_to", "remark", "description", "provenance"}
+                "user_ids", "date_from", "date_to", "remark", "description", "provenance", "key_value"}
 HISTORY_KEYS = {"confirmation_records", "confirmation_review_binding", "external_interface_observation",
                 "source_rule_history", "target_default_evidence", "target_metadata_review", "deferred_issues",
                 "release_gate", "yp_review", "migration", "source_contract", "organization_aliases", "organizations", "target_org", "source_record_id", "last_run", "last_error", "last_result"}
@@ -126,7 +126,7 @@ def export_public(source, destination):
             raise ReleaseError("公开库存在未审计配置命名空间。")
         gateway = list(src.execute("SELECT kind,id,payload,sequence FROM gateway_objects")) if "gateway_objects" in {n for t,n,s in schema} else []
         payloads = [v for n,v in settings] + [json.loads(row[2]) for row in gateway]
-        secrets = sorted(set(s for v in payloads for s in sensitive_values(v)), key=len, reverse=True)
+        secrets = sorted({s for v in payloads for s in sensitive_values(v)}, key=len, reverse=True)
         before = counts(src)
         with closing(sqlite3.connect(destination)) as dst:
             for t,n,sql in schema:
@@ -191,3 +191,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

@@ -23,13 +23,14 @@ def database(path):
         db.execute("INSERT INTO integration_runs VALUES ('PRIVATE-BUSINESS-HISTORY')")
         db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("source:s1", json.dumps({
             "id": "s1", "host": "10.20.30.40", "username": "privateuser", "password_encrypted": "ENCRYPTED-PRIVATE-CREDENTIAL",
-            "database": "PRIVATE_DB", "note": "server:10.20.30.40", "nested": {"app_secret": "PRIVATE-SECRET"}})))
+            "database": "PRIVATE_DB", "note": "server:10.20.30.40", "nested": {"app_secret": "PRIVATE-SECRET"}, "nx_token_sync": {"enabled": True, "key_field": "FId", "key_value": "PRIVATE-NX-ROW"}})))
         db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("integration-config:t1", json.dumps({
             "id": "t1", "version": 3, "enabled": True, "schedule": "every hour", "source_id": "s1",
             "source_database": "PRIVATE_DB", "target_account": "PRIVATE-ACCOUNT",
             "mappings": [{"target": "Model.FName", "expression": {"kind": "field", "value": "Name"}}],
             "_release": {"published": True, "draft": {"password": "PRIVATE-SECRET", "enabled": True}},
             "target_options": {"external_interface_observation": {"business_no": "PRIVATE-BUSINESS-HISTORY"}}})))
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("nx-token-sync-status:s1", json.dumps({"status": "ready", "last_error": "PRIVATE-NX-ERROR"})))
         db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("collection-workspace-v1", json.dumps({
             "applications": {"a1": {"id": "a1", "app_key": "PRIVATE-APP", "protected_secret": "PRIVATE-SECRET"}},
             "checkpoints": {"edit1": {"editor": {"values": {"name": "unfinished", "user_ids": ["private-person"]}}}}})))
@@ -60,10 +61,13 @@ def test_public_database_preserves_configuration_without_secrets_or_history(tmp_
     assert source.read_bytes() == before
     assert report["configuration_counts"]["collection_checkpoints"] == 1
     raw = target.read_bytes()
-    for secret in (b"PRIVATE", b"private-person", b"privateuser", b"10.20.30.40"):
+    for secret in (b"PRIVATE", b"private-person", b"privateuser", b"10.20.30.40", b"PRIVATE-NX-ROW", b"PRIVATE-NX-ERROR"):
         assert secret not in raw
     with sqlite3.connect(target) as db:
         assert db.execute("SELECT count(*) FROM integration_runs").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name LIKE 'nx-token-sync-status:%'").fetchone()[0] == 0
+        nx = json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='source:s1'").fetchone()[0])
+        assert nx["nx_token_sync"]["enabled"] is False and nx["nx_token_sync"]["key_value"] == ""
         task = json.loads(db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()[0])
         assert task["mappings"][0]["target"] == "Model.FName"
         assert task["enabled"] is False and task["_release"]["published"] is False
@@ -268,3 +272,6 @@ def test_candidate_delivery_checks_task_contract_exactly_and_reports_paths_witho
     assert "integration-config:t1" in rejected.stdout
     assert "$.mappings[0].expression.value" in rejected.stdout
     assert "CHANGED-PRIVATE-VALUE" not in rejected.stdout
+
+
+
