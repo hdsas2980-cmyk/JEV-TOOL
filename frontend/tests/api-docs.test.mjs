@@ -39,13 +39,16 @@ test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () =
 test('commands三场景互斥，切换时没有遗留参数', () => {
   const entry = get('integration-query');
   const keys = {command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
+  assert.deepEqual(entry.requestFields.map(field => field.name).sort(),
+    ['command_id','target_id','target_number','task_id']);
+  assert.deepEqual(entry.scenarios.map(scene => scene.id).sort(), Object.keys(keys).sort());
   for (const [mode, expected] of Object.entries(keys)) {
     const ex = apiExample(entry, mode), url = new URL(ex.request.url, origin);
     assert.deepEqual([...url.searchParams.keys()].filter(k => k !== 'access_token'), expected);
     assert.equal(ex.responses[0].body.lookup_mode, mode);
     const request = renderRequestReference(entry, ex);
     for (const name of expected) assert.match(request,new RegExp('<code>'+name+'</code>'));
-    for (const name of Object.keys(keys).filter(x => !expected.includes(x))) assert.equal(request.includes('<code>'+name+'</code>'),false);
+    for (const name of entry.requestFields.map(field => field.name).filter(name => !expected.includes(name))) assert.equal(request.includes('<code>'+name+'</code>'),false);
     assert.doesNotMatch(request, /<code>delivery_status<\/code>|<code>target_data_json<\/code>/);
   }
   assert.match(renderResponseReference(entry), /target_data_json/);

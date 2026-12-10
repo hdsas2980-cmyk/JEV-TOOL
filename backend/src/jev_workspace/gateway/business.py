@@ -35,7 +35,7 @@ CATALOG = (
      "path": "/g/modules/integration/commands", "title": "查询JEV命令历史或金蝶目标",
      "authorization": "管理员 JWT", "formats": ["query"],
      "example": {"query": {"command_id": "original-command-id"}},
-     "query": {"command_id": "JEV命令ID：查询JEV内部命令历史", "task_id": "金蝶独立读取时，与下列一个标识组合", "target_id": "金蝶内码：独立读取目标", "target_number": "金蝶编码/单号：独立读取目标，歧义返回409"},
+     "query": {"command_id": "JEV命令ID：查询历史，有目标内码和原绑定时核对金蝶状态", "task_id": "金蝶独立读取时，与下列一个标识组合", "target_id": "金蝶内码：独立读取目标", "target_number": "金蝶编码/单号：独立读取目标，歧义返回409"},
      "retry": "三种方式互斥：command_id；task_id + target_id；task_id + target_number。无JEV命令历史不代表金蝶目标不存在"},
     {"id": "integration.run", "module": "integration", "method": "GET",
      "path": "/g/modules/integration/runs/{run_id}", "title": "查询集成运行记录",

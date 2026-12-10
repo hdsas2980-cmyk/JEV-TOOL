@@ -64,6 +64,11 @@ def test_static_routes_reuse_business_callable_and_schema(gateway):
     assert set(paths[COMMAND]) == {"get"}
     catalog = gateway.get("/v1/gateway/actions").json()["items"]
     assert {item["module"] for item in catalog} == {"collection", "integration", "ocr"}
+    fields = {"command_id", "task_id", "target_id", "target_number"}
+    command_action = next(item for item in catalog if item["path"] == COMMAND)
+    assert set(command_action["query"]) == fields
+    for path in (COMMAND, "/v1/nx/integration/commands"):
+        assert {param["name"] for param in paths[path]["get"]["parameters"]} == fields
 
 
 @pytest.mark.parametrize("transport", ["json", "query"])

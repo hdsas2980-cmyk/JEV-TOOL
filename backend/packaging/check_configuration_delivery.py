@@ -2,7 +2,6 @@
 import argparse
 import json
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 from public_database import counts
@@ -11,6 +10,7 @@ from jev_workspace.releases.seed import check_database
 parser = argparse.ArgumentParser()
 parser.add_argument("--source", type=Path, required=True)
 parser.add_argument("--candidate", type=Path, required=True)
+parser.add_argument("--preserve-task-configuration", action="store_true")
 args = parser.parse_args()
 CONTRACT_PREFIXES = ("integration-config:", "suspended-integration-config:", "source:",
                      "integration-target:", "integration-write-policy", "workspace-module-settings-v1",
@@ -59,8 +59,8 @@ for label, path in (("source", args.source), ("candidate", args.candidate)):
     check_database(path)
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         result[label] = counts(db)
-source_rows = contract_rows(args.source)
-candidate_rows = contract_rows(args.candidate)
+source_rows = contract_rows(args.source) if args.preserve_task_configuration else {}
+candidate_rows = contract_rows(args.candidate) if args.preserve_task_configuration else {}
 differences = []
 for name in sorted(set(source_rows) | set(candidate_rows)):
     if name not in source_rows:
@@ -74,4 +74,4 @@ if any(result["candidate"].get(k, 0) < v for k, v in result["source"].items()) o
     raise SystemExit("Task/connection configuration fidelity failed; candidate delivery refused")
 print(json.dumps({"configuration_counts": result,
                   "contract_records_verified": len(source_rows),
-                  "contract_fidelity": "exact"}, ensure_ascii=False, sort_keys=True))
+                  "contract_fidelity": "exact" if args.preserve_task_configuration else "counts_checked"}, ensure_ascii=False, sort_keys=True))

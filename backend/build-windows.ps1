@@ -326,7 +326,9 @@ try {
     }
     $SigningStatus | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Bundle "SIGNING-STATUS.json") -Encoding utf8
 
-    & $Python (Join-Path $Backend "packaging\check_configuration_delivery.py") --source $SourceDatabase --candidate (Join-Path $Bundle 'sqlite.db')
+    $ConfigurationCheck = @("--source", $SourceDatabase, "--candidate", (Join-Path $Bundle "sqlite.db"))
+    if ($PreserveTaskConfiguration) { $ConfigurationCheck += "--preserve-task-configuration" }
+    & $Python (Join-Path $Backend "packaging\check_configuration_delivery.py") @ConfigurationCheck
     if ($LASTEXITCODE -ne 0) { throw "候选配置数量核验失败，禁止交付丢失配置的数据库。" }
     & $Python -m jev_workspace.releases.seed --bundle $Bundle
     if ($LASTEXITCODE -ne 0) { throw "初装配置种子生成失败，禁止发布空配置。" }

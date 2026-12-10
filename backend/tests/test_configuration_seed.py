@@ -70,15 +70,21 @@ def test_public_database_preserves_configuration_without_secrets_or_history(tmp_
         assert task["source_database"] == "RECONFIGURE"
 
 
-
-
 def test_deleted_connection_recovery_archive_is_private_history_and_not_public(tmp_path):
     source = tmp_path / "private.db"
     database(source)
+    archive_name = "integration-deleted-connection:source:old:archive1"
+    with sqlite3.connect(source) as db:
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", (archive_name, json.dumps({
+            "deleted_at": "2026-12-10T00:00:00Z",
+            "config": {"id": "old", "password_encrypted": "ARCHIVED-CONNECTION-CREDENTIAL"},
+        })))
+    before = source.read_bytes()
     target = tmp_path / "public.db"
     report = PUBLIC.export_public(source, target)
     raw = target.read_bytes()
-    for secret in (b"ENCRYPTED-PRIVATE-CREDENTIAL", b"privateuser", b"10.20.30.40"):
+    assert source.read_bytes() == before
+    for secret in (b"ARCHIVED-CONNECTION-CREDENTIAL", b"archive1"):
         assert secret not in raw
     with sqlite3.connect(target) as db:
         assert db.execute("SELECT count(*) FROM kingdee_settings WHERE name LIKE 'integration-deleted-connection:%'").fetchone()[0] == 0
@@ -246,15 +252,18 @@ def test_candidate_delivery_checks_task_contract_exactly_and_reports_paths_witho
     checker = Path(__file__).parents[1] / "packaging" / "check_configuration_delivery.py"
     env = os.environ.copy()
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
-    ok = subprocess.run([sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)],
-                        capture_output=True, text=True, env=env)
+    command = [sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)]
+    preserve = [*command, "--preserve-task-configuration"]
+    ok = subprocess.run(preserve, capture_output=True, text=True, env=env)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     with sqlite3.connect(candidate) as db:
         row = db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()
-        value = json.loads(row[0]); value["mappings"][0]["expression"]["value"] = "CHANGED-PRIVATE-VALUE"
+        value = json.loads(row[0])
+        value["mappings"][0]["expression"]["value"] = "CHANGED-PRIVATE-VALUE"
         db.execute("UPDATE kingdee_settings SET value_json=? WHERE name='integration-config:t1'", (json.dumps(value),))
-    rejected = subprocess.run([sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)],
-                              capture_output=True, text=True, env=env)
+    migration = subprocess.run(command, capture_output=True, text=True, env=env)
+    assert migration.returncode == 0, migration.stdout + migration.stderr
+    rejected = subprocess.run(preserve, capture_output=True, text=True, env=env)
     assert rejected.returncode != 0
     assert "integration-config:t1" in rejected.stdout
     assert "$.mappings[0].expression.value" in rejected.stdout
