@@ -63,6 +63,7 @@ test('独立读取的缺失与失败不是同一种结果，保持来源身份�
   assert.equal(ex.responses[1].body.target_data_json,null);
   assert.ok(ex.responses.some(x => x.status === 502));
   assert.match(get('integration-query').notes.join(' '), /没有对应历史不能证明金蝶目标不存在/);
+  assert.match(get('integration-query').notes.join(' '), /已保存金蝶内码及原绑定/);
 });
 test('鉴权仅支持Bearer JWT，请求示例只含占位符', () => {
   for (const module of ['integration','ocr']) {
