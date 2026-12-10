@@ -12,8 +12,12 @@
     }
   ],
   "tags": [
-    { "name": "身份认证" },
-    { "name": "集成服务" }
+    {
+      "name": "身份认证"
+    },
+    {
+      "name": "集成服务"
+    }
   ],
   "components": {
     "securitySchemes": {
@@ -28,154 +32,579 @@
       "LoginRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["username", "password"],
+        "required": [
+          "username",
+          "password"
+        ],
         "properties": {
-          "username": { "type": "string", "minLength": 1, "maxLength": 80 },
-          "password": { "type": "string", "minLength": 1, "maxLength": 256, "format": "password" }
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "format": "password"
+          }
         }
       },
       "LoginResponse": {
         "type": "object",
-        "required": ["authenticated", "username", "role", "access_token", "token_type", "expires_in", "csrf_token"],
+        "required": [
+          "authenticated",
+          "username",
+          "role",
+          "access_token",
+          "token_type",
+          "expires_in",
+          "csrf_token"
+        ],
         "properties": {
-          "authenticated": { "type": "boolean", "example": true },
-          "username": { "type": "string" },
-          "role": { "type": "string", "example": "admin" },
-          "access_token": { "type": "string", "description": "短期有效的 Bearer JWT。仅存于 Apifox 本地运行变量，不要提交或分享。" },
-          "token_type": { "type": "string", "example": "bearer" },
-          "expires_in": { "type": "integer" },
-          "csrf_token": { "type": "string", "description": "仅用于受保护的 Cookie 管理写请求；不用于这里的 Bearer 外部接口。" }
+          "authenticated": {
+            "type": "boolean",
+            "example": true
+          },
+          "username": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "example": "admin"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "短期有效的 Bearer JWT。仅存于 Apifox 本地运行变量，不要提交或分享。"
+          },
+          "token_type": {
+            "type": "string",
+            "example": "bearer"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "csrf_token": {
+            "type": "string",
+            "description": "仅用于受保护的 Cookie 管理写请求；不用于这里的 Bearer 外部接口。"
+          }
         }
       },
       "ExecuteByRecordId": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task_id", "record_id"],
+        "required": [
+          "task_id",
+          "record_id"
+        ],
         "properties": {
-          "task_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "必须是当前已发布的集成任务ID。" },
-          "record_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "来源主表 RecordID，按字符串传递。每个任务用独立且确认未投递的测试样本。" }
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "必须是当前已发布的集成任务ID。"
+          },
+          "record_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "来源主表 RecordID，按字符串传递。每个任务用独立且确认未投递的测试样本。"
+          }
         }
       },
       "ExecuteByBusinessNo": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task_id", "business_no"],
+        "required": [
+          "task_id",
+          "business_no"
+        ],
         "properties": {
-          "task_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "business_no": { "type": "string", "minLength": 1, "maxLength": 128, "description": "仅当该任务明确配置并支持按业务单号定位时使用。" }
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "business_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "仅当该任务明确配置并支持按业务单号定位时使用。"
+          }
         }
       },
       "IntegrationExecutionResult": {
         "type": "object",
-        "description": "实际投递结果。delivery_status 不等同于金蝶实时审核状态；需继续查询命令和目标状态。",
+        "description": "contract_version=2。NX回填以kingdee_fid为目标内码、kingdee_document_status为目标状态码；只有kingdee_status_verified=true时状态可信。响应不重复嵌套responseJson，非适用字段省略。",
         "properties": {
-          "command_id": { "type": "string" },
-          "request_id": { "type": "string" },
-          "task_id": { "type": "string" },
-          "source_record_id": { "type": "string" },
-          "delivery_status": { "type": "string", "enum": ["received", "sending", "saved", "submitted", "audited", "completed", "failed", "unknown"] },
-          "deduplicated": { "type": "boolean" },
-          "kingdee_fid": { "type": "string", "nullable": true },
-          "kingdee_bill_no": { "type": "string", "nullable": true },
-          "kingdee_status_verified": { "type": "boolean" },
-          "kingdee_document_status": { "type": "string", "nullable": true },
-          "kingdee_query_status": { "type": "string" },
-          "nx_writeback_persisted": { "type": "boolean", "example": false }
+          "contract_version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "NX来源主表RecordID，用于将返回结果写回同一来源行。"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "delivery_status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "sending",
+              "saved",
+              "submitted",
+              "audited",
+              "completed",
+              "failed",
+              "unknown",
+              "not_applicable"
+            ]
+          },
+          "target_system": {
+            "type": "string",
+            "enum": [
+              "kingdee"
+            ]
+          },
+          "target_type": {
+            "type": "string"
+          },
+          "target_form_id": {
+            "type": "string"
+          },
+          "kingdee_fid": {
+            "type": "string",
+            "description": "金蝶目标主表内码；NX写入主表kdCode。"
+          },
+          "kingdee_bill_no": {
+            "type": "string"
+          },
+          "kingdee_document_status": {
+            "type": "string",
+            "description": "金蝶状态码；只有已核实才返回。NX按既定状态映射写入kdStatus。"
+          },
+          "kingdee_document_status_name": {
+            "type": "string"
+          },
+          "kingdee_forbid_status": {
+            "type": "string"
+          },
+          "kingdee_status_verified": {
+            "type": "boolean"
+          },
+          "kingdee_document_exists": {
+            "type": "boolean"
+          },
+          "kingdee_query_status": {
+            "type": "string"
+          },
+          "kingdee_status_checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kingdee_entry_ids": {
+            "type": "array",
+            "description": "目标实体元数据声明的分录主键；按实体及View返回顺序列出，不承诺可单独推导NX来源行映射。",
+            "items": {
+              "$ref": "#/components/schemas/TargetEntryIdentity"
+            }
+          },
+          "failed_operation": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "error_message": {
+            "type": "string"
+          },
+          "nx_writeback_persisted": {
+            "type": "boolean",
+            "example": false
+          },
+          "target_data": {
+            "type": "object",
+            "description": "仅目标查询响应携带的金蝶原生View模型。"
+          },
+          "target_data_format": {
+            "type": "string"
+          }
         },
-        "additionalProperties": true
+        "additionalProperties": false
       },
       "ApiError": {
         "type": "object",
         "properties": {
-          "error": { "type": "string" },
-          "message": { "type": "string" },
-          "details": { "type": "object", "additionalProperties": true }
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
         },
         "additionalProperties": true
+      },
+      "TargetEntryIdentity": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "index"
+        ],
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "金蝶目标分录内码。"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       }
     }
   },
   "paths": {
     "/v1/auth/login": {
       "post": {
-        "tags": ["身份认证"],
+        "tags": [
+          "身份认证"
+        ],
         "summary": "用户名密码登录并取得访问令牌",
         "operationId": "jevLogin",
         "security": [],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } }
-        },
-        "responses": {
-          "200": { "description": "登录成功；后续请求使用 access_token。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } } } },
-          "401": { "description": "用户名或密码无效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "403": { "description": "请求来源不符合 JEV 同源策略。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } }
-        }
-      }
-    },
-    "/g/modules/integration/executions": {
-      "post": {
-        "tags": ["集成服务"],
-        "summary": "执行一个已发布的集成任务",
-        "description": "真实业务写入入口。Body 只允许 task_id 与 record_id/business_no 二选一；禁止把任务ID拼入URL或附加忽略锁定参数。发生 unknown、409 或超时必须先查询原命令及目标，禁止换编号重投。",
-        "operationId": "executePublishedIntegrationTask",
-        "security": [{ "JEVBearer": [] }],
-        "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
-              "schema": { "oneOf": [{ "$ref": "#/components/schemas/ExecuteByRecordId" }, { "$ref": "#/components/schemas/ExecuteByBusinessNo" }] },
-              "examples": {
-                "byRecordId": { "summary": "按来源RecordID定位", "value": { "task_id": "{{task_id}}", "record_id": "{{record_id}}" } },
-                "byBusinessNo": { "summary": "仅供已配置业务单号定位的任务使用", "value": { "task_id": "{{task_id}}", "business_no": "{{business_no}}" } }
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
               }
             }
           }
         },
         "responses": {
-          "200": { "description": "同步完成。仍需验证金蝶实际目标状态。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IntegrationExecutionResult" } } } },
-          "202": { "description": "已受理或仍在处理中；按返回的 command_id 查询。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IntegrationExecutionResult" } } } },
-          "401": { "description": "缺失、无效或非管理员 Bearer JWT。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "409": { "description": "任务门禁、失败、未知结果或人工核对要求；不可自动重投。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "422": { "description": "请求参数或定位条件不符合任务契约。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "503": { "description": "网关未启用或暂不可用。写请求必须先核查是否已形成命令。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } }
+          "200": {
+            "description": "登录成功；后续请求使用 access_token。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户名或密码无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源不符合 JEV 同源策略。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/integration/executions": {
+      "post": {
+        "tags": [
+          "集成服务"
+        ],
+        "summary": "执行一个已发布的集成任务",
+        "description": "真实业务写入入口。Body 只允许 task_id 与 record_id/business_no 二选一；禁止把任务ID拼入URL或附加忽略锁定参数。发生 unknown、409 或超时必须先查询原命令及目标，禁止换编号重投。",
+        "operationId": "executePublishedIntegrationTask",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ExecuteByRecordId"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ExecuteByBusinessNo"
+                  }
+                ]
+              },
+              "examples": {
+                "byRecordId": {
+                  "summary": "按来源RecordID定位",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}"
+                  }
+                },
+                "byBusinessNo": {
+                  "summary": "仅供已配置业务单号定位的任务使用",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "business_no": "{{business_no}}"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "同步完成。仍需验证金蝶实际目标状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationExecutionResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已受理或仍在处理中；按返回的 command_id 查询。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationExecutionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失、无效或非管理员 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "任务门禁、失败、未知结果或人工核对要求；不可自动重投。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数或定位条件不符合任务契约。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "网关未启用或暂不可用。写请求必须先核查是否已形成命令。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/g/modules/integration/commands": {
       "get": {
-        "tags": ["集成服务"],
+        "tags": [
+          "集成服务"
+        ],
         "summary": "查询原命令或金蝶目标状态",
-        "description": "只读查询，不触发投递。仅支持三种方式：command_id 单独查询 JEV 投递历史；task_id+target_id 按金蝶内码读取目标；task_id+target_number 按金蝶编码/单号读取目标。RecordID 不属于查询参数。不同方式不可混用。",
+        "description": "contract_version=2。只读查询，不触发投递。仅支持三种方式：command_id 单独查询 JEV 投递历史；task_id+target_id 按金蝶内码读取目标；task_id+target_number 按金蝶编码/单号读取目标。RecordID 不用于查询。返回精简字段和结构化target_data，不再重复嵌套responseJson。NX新增记录不需先查询，提交结果直接回填；必要时再读目标核对。",
         "operationId": "queryIntegrationCommandOrTarget",
-        "security": [{ "JEVBearer": [] }],
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
         "parameters": [
-          { "name": "command_id", "in": "query", "required": false, "schema": { "type": "string" }, "example": "执行接口返回的 command_id", "description": "方式1：仅填写执行接口返回的 command_id。不要同时填写其他参数。" },
-          { "name": "task_id", "in": "query", "required": false, "schema": { "type": "string" }, "example": "yp-review-20261031-supplier", "description": "读取金蝶目标时必填；与 target_id、target_number 中且仅一个组合。" },
-          { "name": "target_id", "in": "query", "required": false, "schema": { "type": "string" }, "example": "金蝶返回的内码", "description": "方式2：与 task_id 组合，按金蝶内码读取目标。不要同时填写 target_number。" },
-          { "name": "target_number", "in": "query", "required": false, "schema": { "type": "string" }, "example": "VEN00419", "description": "方式3：与 task_id 组合，按金蝶编码/单号读取目标；结果有歧义时返回409。不要同时填写 target_id。" }
+          {
+            "name": "command_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "执行接口返回的 command_id",
+            "description": "方式1：仅填写执行接口返回的 command_id。不要同时填写其他参数。"
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "yp-review-20261031-supplier",
+            "description": "读取金蝶目标时必填；与 target_id、target_number 中且仅一个组合。"
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "金蝶返回的内码",
+            "description": "方式2：与 task_id 组合，按金蝶内码读取目标。不要同时填写 target_number。"
+          },
+          {
+            "name": "target_number",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "VEN00419",
+            "description": "方式3：与 task_id 组合，按金蝶编码/单号读取目标；结果有歧义时返回409。不要同时填写 target_id。"
+          }
         ],
         "responses": {
-          "200": { "description": "JEV 命令历史或金蝶当前目标查询结果。", "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
-          "401": { "description": "缺失或无效的管理员 Bearer JWT。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "404": { "description": "command_id 无对应 JEV 命令，或 task_id 不存在。命令历史不存在不能证明金蝶目标不存在。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "409": { "description": "目标编码/单号有歧义或目标绑定不满足查询要求。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "422": { "description": "仅接受三种参数组合：command_id；task_id+target_id；task_id+target_number。RecordID 不可用于此查询。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } }
+          "200": {
+            "description": "精简的命令摘要或金蝶目标状态；目标读取时包含结构化target_data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationExecutionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失或无效的管理员 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "command_id 无对应 JEV 命令，或 task_id 不存在。命令历史不存在不能证明金蝶目标不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "目标编码/单号有歧义或目标绑定不满足查询要求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "仅接受三种参数组合：command_id；task_id+target_id；task_id+target_number。RecordID 不可用于此查询。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/g/modules/integration/runs/{run_id}": {
       "get": {
-        "tags": ["集成服务"],
+        "tags": [
+          "集成服务"
+        ],
         "summary": "读取已保存的集成运行摘要",
         "description": "只读；不会重新采集或投递。",
         "operationId": "getIntegrationRun",
-        "security": [{ "JEVBearer": [] }],
-        "parameters": [{ "name": "run_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
-          "200": { "description": "运行摘要。", "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
-          "401": { "description": "缺失或无效的 Bearer JWT。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } },
-          "404": { "description": "运行记录不存在。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } } }
+          "200": {
+            "description": "运行摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失或无效的 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "运行记录不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
         }
       }
     }

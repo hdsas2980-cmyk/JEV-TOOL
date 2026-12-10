@@ -133,27 +133,24 @@ def test_only_stale_request_without_document_claim_can_be_reclaimed():
         store.close()
 
 
-def test_external_writeback_exposes_separate_source_and_target_results():
-    payload = _external_writeback_payload(
-        {
-            **outbox_values(),
-            "command_id": "kdx-record-identity",
-            "trigger_task_id": "unit-group",
-            "kingdee_query_status": "not_queried",
-            "kingdee_status_verified": False,
-        }
-    )
-    assert payload["record_id"] == payload["source_record_id"] == "4571"
-    assert payload["source_document_id"] == "UG001"
+def test_external_writeback_is_compact_and_preserves_nx_keys():
+    payload = _external_writeback_payload({
+        **outbox_values(), "command_id": "kdx-record-identity",
+        "trigger_task_id": "unit-group", "kingdee_query_status": "not_queried",
+        "kingdee_status_verified": False,
+    })
+    assert payload["contract_version"] == 2
+    assert payload["record_id"] == "4571"
+    assert payload["command_id"] == "kdx-record-identity"
     assert payload["target_type"] == "unit_group"
     assert payload["target_form_id"] == "BD_UNITGROUP"
-    assert payload["target_workflow"] == "audit"
-    assert payload["kingdee_save_status"] == "success"
-    assert payload["kingdee_submit_status"] == "success"
-    assert payload["kingdee_audit_status"] == "success"
-    assert json.loads(payload["responseJson"]) == {
-        key: value for key, value in payload.items() if key != "responseJson"
-    }
+    assert payload["delivery_status"] == "audited"
+    assert payload["kingdee_fid"] == "1066645"
+    assert "kingdee_document_status" not in payload
+    assert payload["kingdee_status_verified"] is False
+    assert "source_record_id" not in payload and "source_document_id" not in payload
+    assert "responseJson" not in payload
+    assert "kingdee_save_status" not in payload
 
 
 def test_trigger_persists_original_record_id_when_stable_key_differs(monkeypatch):

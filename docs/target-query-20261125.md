@@ -42,11 +42,12 @@ Authorization: Bearer <access_token>
 
 - 独立读取的 lookup_mode 为 target_id 或 target_number。
 - command_id/record_id 为 null，delivery_status=not_applicable，command_history_queried=false；不伪造历史记录或保存成功状态。
-- target_data_json 为 JSON 字符串，保持 NX 外层扁平标量契约；包含金蝶 View 返回的业务模型及明细，使用金蝶原生属性名，并不等同 Save 请求字段格式。
-- 金蝶返回的 Decimal 值在该 JSON 中按字符串保精度；整数保持整数，消费者须按业务类型解析，不应强制转为有损浮点数。
-- target_data_format 为 kingdee_view 或 kingdee_group。组目录没有单据审核状态，not_applicable 不表示查不到组。
-- kingdee_document_status 及禁用状态取自同一次 View 模型，显示名称取自当前账套元数据，不从 JEV 投递结果推断。
-- responseJson 包含其余响应字段的 JSON 字符串；nx_writeback_persisted 始终为 false。
+- 当前NX外部查询和投递响应统一为 contract_version=2：不再返回重复的 responseJson；不适用字段直接省略，不使用大量 null 占位。
+- 目标读取返回结构化对象 target_data，包含金蝶 View 原生模型及分录，Decimal 按字符串保精度；它不是 Save 请求格式。
+- 目标读取和投递后核验均返回 kingdee_fid、kingdee_bill_no、状态码/名称及 kingdee_status_verified。NX主表 kdCode 回填 kingdee_fid；仅状态已核实才按业务约定回填 kdStatus，未核实时不要覆盖。
+- kingdee_entry_ids 按目标元数据声明的实体和View顺序输出分录内码；数组下标不自动证明对应NX明细行。逐行回填必须根据稳定来源明细键/已验证的明细顺序建立对应关系，不能凭下标猜测。
+- target_data_format 为 kingdee_view 或 kingdee_group。分组目录没有单据审核状态，not_applicable 不表示查不到组。
+- nx_writeback_persisted=false 表示JEV只返回回填建议，不直接写NX。
 - 查询成功但无匹配数据：HTTP200，kingdee_query_status=not_found，kingdee_document_exists=false，target_data_json=null。
 - 编码命中多条：HTTP409 target_identity_ambiguous，要求使用目标内码，不取第一条。
 - 查询失败/返回结构无法核实：HTTP502 target_query_failed，不能当作目标不存在；不暴露上游凭据/诊断文本。
@@ -90,3 +91,10 @@ Authorization: Bearer <access_token>
 - 浏览器验收：自动登录、双菜单、12任务、新查询参数说明弹窗和关闭正常，无控制台错误。
 - 发布包没有docs目录，仅根README和第三方许可Markdown；接口说明和验证文档留在源码docs。
 - 未执行来源写入、金蝶Save/Submit/Audit/Delete或NX自动回填；真实抽查和回归不替代全部业务场景验收。
+
+
+## NX新增后直接提交与回填（contract v2）
+
+NX新增记录尚无金蝶内码时，不需要先调用目标查询接口。NX保存来源记录后调用提交接口；JEV返回金蝶内码，且通过原命令目标绑定进行只读状态核验。NX按 record_id 关联原主表行，将 kingdee_fid 写入 kdCode；仅当 kingdee_status_verified=true 且 kingdee_document_status 有值时，才按已确认状态规则写入 kdStatus。未核实状态时，NX不得据 delivery_status 推断金蝶状态。
+
+投递返回的 kingdee_entry_ids 用于NX明细内码回填候选，必须同时按目标实体和来源明细身份核对；不能跨实体或只按不稳定的数组序号关联。若金蝶保存返回的目标分录结构没有稳定来源关联字段，逐行回填规则需要按模板单独确认。

@@ -36,3 +36,9 @@
 - 每个场景在本地填写 `jev_username`、`jev_password`；业务场景另填 `jev_sample`，值为该任务配置的 RecordID 或业务单号。场景自行提取访问令牌。共享环境只保存环境地址。
 - 已投递目标使用「14 已投递任务回查」场景。本地变量为登录参数及 `jev_command_id`、`jev_task_id`、`jev_target_id`、`jev_expected_status`。分组保存使用 `saved`，已审核业务使用 `audited`。
 - 执行请求发出前，仅保留该任务所需的定位字段。原命令查询仅传 `command_id`；金蝶回读传 `task_id` 与 `target_id` 或 `target_number` 二选一。来源 RecordID 不用于命令查询。Apifox 自动带入的空参数也会触发 JEV 参数校验。
+
+## NX主表/明细回填（响应 contract v2）
+
+NX新增记录没有金蝶内码时不做预查询；保存NX来源记录后直接调用执行接口。响应里的 `record_id` 对应来源主表行，`kingdee_fid` 是金蝶主表内码（写入NX `kdCode`），已核验的 `kingdee_document_status` / `kingdee_document_status_name` 才能用于 `kdStatus`。投递状态 `delivery_status` 不等同目标状态。
+
+执行和目标查询响应均为精简结构，不再返回重复的 `responseJson`；非适用字段省略。仅目标只读查询返回结构化 `target_data`（不再是 JSON 字符串）。`kingdee_entry_ids` 来源于金蝶目标元数据的分录主键和当前View顺序；不能仅凭数组序号推断NX明细行身份。逐分录回填前必须验证目标实体与稳定明细身份对应。Apifox/JEV版本切换后，NX公式应从旧的 `responseJson`/`target_data_json` 迁移到v2顶层字段。

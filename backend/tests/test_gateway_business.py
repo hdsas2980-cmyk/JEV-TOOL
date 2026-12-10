@@ -39,6 +39,7 @@ def business(gateway, monkeypatch):
         return RecognitionResult("synthetic-request", RecognitionStatus.NEEDS_REVIEW, CardSide(requested_side),
             {}, ImageQuality(0.5, 10, 10))
     monkeypatch.setattr(gateway.app.state.kingdee_service, "trigger_task", trigger)
+    gateway.app.state.kingdee_service.query_command = query
     monkeypatch.setattr(gateway.app.state.kingdee_service, "query_command", query)
     monkeypatch.setattr(gateway.app.state.recognition_service, "recognize", recognize)
     return gateway, calls
@@ -80,12 +81,42 @@ def test_integration_alias_preserves_legacy_response_and_business_identity(busin
     new = client.post(EXECUTE, **kwargs)
     assert old.status_code == new.status_code == 200
     assert old.json() == new.json()
-    assert json.loads(new.json()["responseJson"])["command_id"] == "original-command"
-    assert calls == [("integration", "published-task", {"record_id": "business-id"})] * 2
+    assert new.json()["command_id"] == "original-command"
+    assert new.json()["contract_version"] == 2
+    assert "responseJson" not in new.json()
+    assert calls == [("integration", "published-task", {"record_id": "business-id"}), ("query", "original-command"),
+                    ("integration", "published-task", {"record_id": "business-id"}), ("query", "original-command")]
     assert new.headers["X-JEV-Trace"] and new.headers["Cache-Control"] == "no-store"
     log = client.app.state.gateway_host.service().store.logs()[0]
     assert log["endpoint"] == EXECUTE.removeprefix("/g/") and log["caller"] == "admin"
     assert log["status"] == 200 and "business-id" not in json.dumps(log)
+
+
+def test_trigger_response_includes_verified_target_writeback_fields(business, monkeypatch):
+    client, calls = business
+    def trigger(task, *, selector):
+        calls.append(("integration", task, selector))
+        return {"status": "audited", "command_id": "cmd-1", "outbox_id": "cmd-1",
+                "trigger_task_id": task, "source_record_id": selector["record_id"],
+                "kingdee_fid": "1066873", "kingdee_bill_no": "SUP-1"}
+    def verify(command):
+        calls.append(("query", command))
+        return {"kingdee_fid": "1066873", "kingdee_bill_no": "SUP-1",
+                "kingdee_document_status": "C", "kingdee_document_status_name": "已审核",
+                "kingdee_status_verified": True, "kingdee_document_exists": True,
+                "kingdee_query_status": "verified", "kingdee_entry_ids": []}
+    monkeypatch.setattr(client.app.state.kingdee_service, "trigger_task", trigger)
+    monkeypatch.setattr(client.app.state.kingdee_service, "query_command", verify)
+    response = client.post(EXECUTE, json={"task_id": "task-a", "record_id": "nx-row-1"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["contract_version"] == 2
+    assert body["record_id"] == "nx-row-1"
+    assert body["kingdee_fid"] == "1066873"
+    assert body["kingdee_document_status"] == "C"
+    assert body["kingdee_status_verified"] is True
+    assert "responseJson" not in body
+    assert not any(value is None for value in body.values())
 
 
 def test_gateway_command_lookup_rejects_record_id_without_misrouting(business):
@@ -389,7 +420,7 @@ def test_business_upload_capacity_is_reserved_before_buffering_body(business):
         await asyncio.sleep(0)
         assert not host._business_tasks
     asyncio.run(scenario())
-    assert calls == [("integration", "t", {"record_id": "r"})]
+    assert calls == [("integration", "t", {"record_id": "r"}), ("query", "original-command")]
 
 
 def test_cancelled_incomplete_body_is_not_preserved_as_business_work(gateway):
@@ -455,8 +486,8 @@ def test_explicit_business_number_reaches_service_without_becoming_record_id(bus
     payload = {"task_id":"t", "business_no":"CGDD000003"}
     response = client.post(EXECUTE, **({"json":payload} if transport == "json" else {"params":payload}))
     assert response.status_code == 200, response.text
-    assert calls == [("t", {"business_no":"CGDD000003"})]
-    assert response.json()["record_id"] is None
+    assert calls == [("t", {"business_no":"CGDD000003"}), ("query", "business-command")]
+    assert "record_id" not in response.json()
 
 
 @pytest.mark.parametrize("payload", [

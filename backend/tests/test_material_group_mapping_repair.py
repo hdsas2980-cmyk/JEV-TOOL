@@ -1,13 +1,13 @@
 """Pure mapping regression: no source database or Kingdee connection is used."""
-from copy import deepcopy
 import importlib.util
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
+from jev_workspace.core.api.integration_trigger import _external_writeback_payload
 from jev_workspace.core.integrations.configuration import IntegrationConfig
 from jev_workspace.core.integrations.preview import build_read_plan, preview_rows
-from jev_workspace.core.api.integration_trigger import _external_writeback_payload
 
 spec = importlib.util.spec_from_file_location("group_repair", Path(__file__).resolve().parents[2]
                                             / "scripts" / "repair_material_group_mappings.py")
@@ -224,7 +224,8 @@ def test_save_return_identifies_current_row_for_nx_kdcode_writeback():
     })
     assert result["record_id"] == "9001"
     assert result["kingdee_fid"] == "120001"
-    assert result["kingdee_save_status"] == "success"
+    assert result["delivery_status"] == "saved"
+    assert "kingdee_save_status" not in result
     assert result["nx_writeback_persisted"] is False
 
 

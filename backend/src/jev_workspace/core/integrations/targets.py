@@ -159,7 +159,12 @@ class TargetProfiles:
             observed = read_group_command(inspection, form_id, fid, original_data)
             return {key: value for key, value in observed.items()
                     if key not in {"target_data_json", "target_data_format"}}
-        return inspection.document_status(form_id, fid)
+        from jev_workspace.core.integrations.kingdee.target_query import (
+            read_target_document,
+        )
+        observed = read_target_document(inspection, form_id, document_type, target_id=fid)
+        return {key: value for key, value in observed.items()
+                if key not in {"target_data_json", "target_data_format"}}
 
     def inspection_fingerprint(self, config: IntegrationConfig) -> str:
         """Internal change token including credentials; never put it in a report."""

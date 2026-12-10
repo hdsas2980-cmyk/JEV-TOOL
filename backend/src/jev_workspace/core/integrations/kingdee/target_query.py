@@ -28,6 +28,24 @@ def _decimal_string(value):
     raise ValueError("目标返回了不支持的数值类型。")
 
 
+def _entry_identities(metadata, model):
+    """Extract only entry IDs declared by target entity metadata."""
+    result = []
+    for entity in metadata.get("Entrys", []):
+        if not isinstance(entity, dict) or str(entity.get("EntityType", "")).casefold() == "headentity":
+            continue
+        pk = entity.get("EntryPkFieldName")
+        if not isinstance(pk, str) or not pk:
+            continue
+        props = [p for p in (entity.get("EntryName"), entity.get("Key")) if isinstance(p, str) and p]
+        rows = next((model.get(prop) for prop in props if isinstance(model.get(prop), list)), None)
+        if isinstance(rows, list):
+            for index, row in enumerate(rows):
+                if isinstance(row, dict) and type(row.get(pk)) in (str, int) and str(row[pk]).strip():
+                    result.append({"entity": entity.get("Key"), "entry_id": str(row[pk]), "index": index})
+    return result
+
+
 def _data_json(model):
     return json.dumps(model, ensure_ascii=False, separators=(",", ":"),
                       default=_decimal_string, allow_nan=False)
@@ -142,7 +160,8 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
             "kingdee_query_status": "verified" if raw else "status_unavailable",
             "kingdee_document_exists": True, "kingdee_status_verified": bool(raw),
             "kingdee_document_status": raw, "kingdee_document_status_name": label,
-            "kingdee_forbid_status": forbid_value, "target_data_json": _data_json(model),
+            "kingdee_forbid_status": forbid_value,
+            "kingdee_entry_ids": _entry_identities(metadata, model), "target_data_json": _data_json(model),
             "target_data_format": "kingdee_view"}
 
 

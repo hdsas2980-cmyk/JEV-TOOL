@@ -25,12 +25,14 @@ class Reader:
         self.rows = [[120590, "01"]]
         self.model = {"Id": 120590, "Number": "01", "Name": "原料库",
                       "DocumentStatus": "C", "ForbidStatus": "A",
-                      "Entries": [{"Qty": Decimal("1.0000000000000000001")}]}
+                      "Entries": [{"FEntryID": 901, "Qty": Decimal("1.0000000000000000001")}]}
         self.metadata = {"PkFieldName": "FStockId", "Entrys": [{"EntityType": "HeadEntity", "Fields": [
             {"Key": "FNumber", "PropertyName": "Number"},
             {"Key": "FDocumentStatus", "PropertyName": "DocumentStatus",
              "Extends": [{"Value": "C", "Caption": "本账套审核状态"}]},
-            {"Key": "FForbidStatus", "PropertyName": "ForbidStatus"}]}]}
+            {"Key": "FForbidStatus", "PropertyName": "ForbidStatus"}]},
+            {"EntityType": " subentity ", "Key": "FEntity", "EntryName": "Entries",
+             "EntryPkFieldName": "FEntryID", "Fields": []}]}
 
     def business_info(self, form):
         self.calls.append(("QueryBusinessInfo", form))
@@ -58,6 +60,7 @@ def test_exact_target_read_returns_full_model_and_live_status(selector):
     assert result["kingdee_bill_no"] == "01"
     assert result["kingdee_document_status_name"] == "本账套审核状态"
     assert result["kingdee_forbid_status"] == "A"
+    assert result["kingdee_entry_ids"] == [{"entity": "FEntity", "entry_id": "901", "index": 0}]
     assert result["kingdee_document_exists"] is result["kingdee_status_verified"] is True
     assert result["target_data_format"] == "kingdee_view"
     assert json.loads(result["target_data_json"])["Entries"][0]["Qty"] == "1.0000000000000000001"
@@ -233,9 +236,13 @@ def test_api_target_read_without_outbox_and_legacy_miss_remain_distinct(client, 
     assert result.status_code == 200
     assert result.headers["Cache-Control"] == "no-store"
     body = result.json()
-    assert all(not isinstance(v, (dict, list)) for v in body.values())
-    assert json.loads(body.pop("responseJson")) == body
-    assert json.loads(body["target_data_json"])["Id"] == 120590
+    assert body["contract_version"] == 2
+    assert body["lookup_mode"] == "target_number"
+    assert body["delivery_status"] == "not_applicable"
+    assert not any(value is None for value in body.values())
+    assert body["kingdee_fid"] == "120590"
+    assert body["target_data"]["Id"] == 120590
+    assert "responseJson" not in body and "record_id" not in body and "command_id" not in body
     # Source RecordID is intentionally not a public lookup mode; callers use
     # the returned command_id for delivery history, or target identifiers for Kingdee.
     removed_mode = client.get(url, params={"task_id": config["id"], "record_id": "1"}, headers=headers)

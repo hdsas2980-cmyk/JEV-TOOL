@@ -40,67 +40,55 @@ class FixedExternalTriggerRequest(BaseModel):
 trigger_router = APIRouter(prefix="/v1/nx/integration", tags=["nx-integration"])
 
 
-def _external_writeback_payload(result: dict) -> dict:
-    """Flat scalar values supported by NX, never an instruction to lock its form.
-
-    Delivery history is not live Kingdee state. No ambiguous ``status`` or
-    inferred kdStatus is exposed by this external contract.
-    """
-    verified = result.get("kingdee_status_verified") is True
+def _external_writeback_payload(result: dict, *, include_target_data: bool = False) -> dict:
+    """Compact NX writeback projection with stable, flat target identifiers."""
     source_system = str(result.get("source_system") or "")
     task_id = result.get("trigger_task_id")
     if not task_id and source_system.startswith("nx-task:"):
         task_id = source_system.removeprefix("nx-task:")
-    record_id = result.get("source_record_id") or result.get("source_document_id")
-    envelope = {
-        "task_id": task_id,
-        "record_id": record_id,
-        "source_record_id": record_id,
-        "source_document_id": result.get("source_document_id"),
-        "source_document_no": result.get("source_document_no"),
-        "source_version": result.get("source_version"),
-        "mapping_version": result.get("mapping_version"),
-        "command_id": result.get("command_id") or result.get("outbox_id"),
-        "request_id": result.get("request_id"),
-        "delivery_status": result.get("status", "unknown"),
-        "deduplicated": bool(result.get("deduplicated", False)),
-        "target_system": "kingdee",
-        "target_type": result.get("document_type"),
-        "target_form_id": result.get("form_id"),
-        "target_workflow": result.get("workflow_target"),
-        "kingdee_fid": result.get("kingdee_fid"),
-        "kingdee_bill_no": result.get("kingdee_bill_no"),
-        "kingdee_save_status": result.get("kingdee_save_status"),
-        "kingdee_submit_status": result.get("kingdee_submit_status"),
-        "kingdee_audit_status": result.get("kingdee_audit_status"),
-        "kingdee_push_status": result.get("kingdee_push_status"),
-        "kingdee_document_status": result.get("kingdee_document_status") if verified else None,
-        "kingdee_document_status_name": result.get("kingdee_document_status_name") if verified else None,
-        "kingdee_forbid_status": result.get("kingdee_forbid_status"),
-        "kingdee_status_verified": verified,
-        "kingdee_document_exists": result.get("kingdee_document_exists"),
-        "kingdee_query_status": result.get("kingdee_query_status", "not_queried"),
-        "kingdee_query_error_code": result.get("kingdee_query_error_code"),
-        "kingdee_status_checked_at": result.get("kingdee_status_checked_at"),
-        "nx_writeback_persisted": False,
-    }
-    if result.get("lookup_mode"):
-        envelope.update(
-            lookup_mode=result["lookup_mode"],
-            history_count=int(result.get("history_count") or 0),
-            has_previous_commands=bool(result.get("has_previous_commands", False)),
-        )
+    record_id = result.get("source_record_id")
+    command_id = result.get("command_id") or result.get("outbox_id")
     failed_operation = next((op for op in ("push", "save", "submit", "audit")
                              if result.get(f"kingdee_{op}_status") in {"failed", "unknown"}), None)
-    envelope.update(
-        failed_operation=failed_operation,
-        error_code=result.get("error_code"),
-        # Do not expose upstream diagnostics, which can contain secrets or data.
-        error_message=(f"目标系统 {failed_operation} 执行失败或结果未确认；请查询命令并核查目标，勿重复创建。"
-                       if failed_operation else None),
-    )
-    envelope["responseJson"] = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-    return envelope
+    payload = {
+        "contract_version": 2,
+        "task_id": task_id,
+        "record_id": record_id,
+        "command_id": command_id,
+        "lookup_mode": result.get("lookup_mode"),
+        "delivery_status": result.get("status", result.get("delivery_status",
+            "not_applicable" if str(result.get("lookup_mode", "")).startswith("target_") else "unknown")),
+        "target_system": result.get("target_system") or "kingdee",
+        "target_type": result.get("document_type") or result.get("target_type"),
+        "target_form_id": result.get("form_id") or result.get("target_form_id"),
+        "kingdee_fid": result.get("kingdee_fid"),
+        "kingdee_bill_no": result.get("kingdee_bill_no"),
+        "kingdee_document_status": result.get("kingdee_document_status"),
+        "kingdee_document_status_name": result.get("kingdee_document_status_name"),
+        "kingdee_forbid_status": result.get("kingdee_forbid_status"),
+        "kingdee_status_verified": result.get("kingdee_status_verified") is True,
+        "kingdee_document_exists": result.get("kingdee_document_exists"),
+        "kingdee_query_status": result.get("kingdee_query_status", "not_queried"),
+        "kingdee_status_checked_at": result.get("kingdee_status_checked_at"),
+        "failed_operation": failed_operation,
+        "error_code": result.get("error_code"),
+        "error_message": (f"目标系统 {failed_operation} 执行失败或结果未确认；请查询命令并核查目标，勿重复创建。" if failed_operation else None),
+        "nx_writeback_persisted": False,
+    }
+    if "kingdee_entry_ids" in result:
+        payload["kingdee_entry_ids"] = result["kingdee_entry_ids"]
+    if include_target_data:
+        raw = result.get("target_data_json")
+        if isinstance(raw, str):
+            try:
+                payload["target_data"] = json.loads(raw)
+            except (TypeError, ValueError):
+                payload["target_data"] = None
+        elif raw is not None:
+            payload["target_data"] = raw
+        if result.get("target_data_format"):
+            payload["target_data_format"] = result["target_data_format"]
+    return {key: value for key, value in payload.items() if value is not None}
 
 
 def _error(error: KingdeeRequestError) -> JSONResponse:
@@ -159,6 +147,22 @@ async def execute_external_task_fixed(
         else:
             error.details.setdefault("business_no", payload.business_no)
         return _error(error)
+    # Verify current target state using the command's original target binding.
+    # This is read-only; a verification failure does not change delivery outcome.
+    command_id = result.get("command_id") or result.get("outbox_id")
+    if command_id:
+        try:
+            observed = await run_in_threadpool(request.app.state.kingdee_service.query_command, command_id)
+            if observed:
+                for key in ("kingdee_fid", "kingdee_bill_no", "kingdee_document_status",
+                            "kingdee_document_status_name", "kingdee_forbid_status",
+                            "kingdee_status_verified", "kingdee_document_exists",
+                            "kingdee_query_status", "kingdee_status_checked_at", "kingdee_entry_ids"):
+                    if key in observed:
+                        result[key] = observed[key]
+        except Exception:  # noqa: BLE001 - delivery result remains authoritative
+            result["kingdee_query_status"] = "query_failed"
+            result["kingdee_status_verified"] = False
     completed = result.get("status") in {"saved", "submitted", "audited", "completed"}
     status_code = 200 if completed else 409 if result.get("status") in {"failed", "unknown"} else 202
     return JSONResponse(status_code=status_code, headers=NO_STORE,
@@ -207,8 +211,7 @@ def get_command(
                             "nx_writeback_persisted": False, "kingdee_document_exists": None,
                             "kingdee_query_status": "query_failed"},
             })
-        result["responseJson"] = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-        return JSONResponse(headers=NO_STORE, content=result)
+        return JSONResponse(headers=NO_STORE, content=_external_writeback_payload(result, include_target_data=True))
     result = service.query_command(command_id)
     if result is not None:
         result["lookup_mode"] = "command_id"
