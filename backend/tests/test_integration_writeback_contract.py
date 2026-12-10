@@ -479,3 +479,18 @@ def test_deleted_target_allows_same_source_identity_to_be_recreated(monkeypatch)
         assert service.store.stats()["total"] == 2
     finally:
         service.close()
+
+
+def test_apifox_writeback_schema_inlines_entry_identity_for_response_validation():
+    from pathlib import Path
+
+    spec_path = Path(__file__).parents[2] / "docs" / "integration-nx-apifox.openapi.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    result = spec["components"]["schemas"]["IntegrationExecutionResult"]
+    item = result["properties"]["kingdee_entry_ids"]["items"]
+
+    assert "$ref" not in item
+    assert item["type"] == "object"
+    assert item["required"] == ["entry_id", "index"]
+    assert item["properties"]["entry_id"]["type"] == "string"
+    assert item["properties"]["index"]["minimum"] == 0

@@ -213,7 +213,25 @@
             "type": "array",
             "description": "目标实体元数据声明的分录主键；按实体及View返回顺序列出，不承诺可单独推导NX来源行映射。",
             "items": {
-              "$ref": "#/components/schemas/TargetEntryIdentity"
+              "type": "object",
+              "required": [
+                "entry_id",
+                "index"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entry_id": {
+                  "type": "string",
+                  "description": "金蝶目标分录内码。"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
             }
           },
           "failed_operation": {
@@ -254,27 +272,6 @@
           }
         },
         "additionalProperties": true
-      },
-      "TargetEntryIdentity": {
-        "type": "object",
-        "required": [
-          "entry_id",
-          "index"
-        ],
-        "properties": {
-          "entity": {
-            "type": "string"
-          },
-          "entry_id": {
-            "type": "string",
-            "description": "金蝶目标分录内码。"
-          },
-          "index": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false
       }
     }
   },
