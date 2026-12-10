@@ -5,11 +5,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from test_release_store import bundle
 
 from jev_workspace.releases.controller import ReleaseController
-from jev_workspace.releases.seed import snapshot, validate_seed, write_seed
-from jev_workspace.releases.store import ReleaseError, ReleaseStore, atomic_json, digest, immutable
-from test_release_store import bundle
+from jev_workspace.releases.seed import snapshot, write_seed
+from jev_workspace.releases.store import (
+    ReleaseError,
+    ReleaseStore,
+    atomic_json,
+    digest,
+    immutable,
+)
 
 SPEC = importlib.util.spec_from_file_location("public_database", Path(__file__).parents[1] / "packaging/public_database.py")
 PUBLIC = importlib.util.module_from_spec(SPEC)
@@ -258,20 +264,21 @@ def test_candidate_delivery_checks_task_contract_exactly_and_reports_paths_witho
     env["PYTHONPATH"] = str(Path(__file__).parents[1] / "src")
     command = [sys.executable, str(checker), "--source", str(source), "--candidate", str(candidate)]
     preserve = [*command, "--preserve-task-configuration"]
-    ok = subprocess.run(preserve, capture_output=True, text=True, env=env)
+    ok = subprocess.run(preserve, check=False, capture_output=True, text=True, env=env)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     with sqlite3.connect(candidate) as db:
         row = db.execute("SELECT value_json FROM kingdee_settings WHERE name='integration-config:t1'").fetchone()
         value = json.loads(row[0])
         value["mappings"][0]["expression"]["value"] = "CHANGED-PRIVATE-VALUE"
         db.execute("UPDATE kingdee_settings SET value_json=? WHERE name='integration-config:t1'", (json.dumps(value),))
-    migration = subprocess.run(command, capture_output=True, text=True, env=env)
+    migration = subprocess.run(command, check=False, capture_output=True, text=True, env=env)
     assert migration.returncode == 0, migration.stdout + migration.stderr
-    rejected = subprocess.run(preserve, capture_output=True, text=True, env=env)
+    rejected = subprocess.run(preserve, check=False, capture_output=True, text=True, env=env)
     assert rejected.returncode != 0
     assert "integration-config:t1" in rejected.stdout
     assert "$.mappings[0].expression.value" in rejected.stdout
     assert "CHANGED-PRIVATE-VALUE" not in rejected.stdout
+
 
 
 
