@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(0, 3, 11, 0),
-    prodvers=(0, 3, 11, 0),
+    filevers=(0, 3, 12, 0),
+    prodvers=(0, 3, 12, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('080404B0', [
         StringStruct('CompanyName', 'JEV'),
         StringStruct('FileDescription', 'JEV Workspace Web Service'),
-        StringStruct('FileVersion', '0.3.11.0'),
+        StringStruct('FileVersion', '0.3.12.0'),
         StringStruct('InternalName', 'jev-workspace'),
         StringStruct('LegalCopyright', 'Copyright JEV'),
         StringStruct('OriginalFilename', 'jev-runtime.exe'),
         StringStruct('ProductName', 'JEV Workspace'),
-        StringStruct('ProductVersion', '0.3.11')
+        StringStruct('ProductVersion', '0.3.12')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

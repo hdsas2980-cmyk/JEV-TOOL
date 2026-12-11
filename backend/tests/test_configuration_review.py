@@ -291,3 +291,14 @@ def test_dependency_api_rejects_numeric_shared_variable_as_filter(admin, config)
     response = admin.post("/v1/integration/tasks/dependencies", json=config)
     assert response.status_code == 200
     assert any(i["step"] == "filters" and "布尔" in i["message"] for i in response.json()["issues"])
+
+
+def test_dependency_review_accepts_target_parameters_without_treating_them_as_source_fields(config):
+    parameter = {"kind": "target_parameter", "value": "jev:kingdee.settle_currency_code"}
+    config["mappings"][0]["expression"] = parameter
+    config["target_options"]["action_parameters"] = {"currency": parameter}
+    result = dependency_review(config)
+    assert result["issues"] == []
+    assert result["source_fields"] == []
+    config["mappings"][0]["expression"] = {"kind": "unknown_node", "value": "x"}
+    assert any("unknown_node" in i["message"] for i in dependency_review(config)["issues"])

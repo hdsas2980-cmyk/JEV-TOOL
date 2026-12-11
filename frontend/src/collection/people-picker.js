@@ -1,9 +1,10 @@
 import {request} from '../api.js';
 import {esc} from '../editor-model.js';
+import {searchField} from '../ui.js';
 import {dialogShell} from './dialog.js';
 
 export function selectDingTalkPeople({revision,applicationRef,multiple=false,onSelect}) {
- const {dialog}=dialogShell('选择钉钉人员','<form class="collection-form"><p class="wide collection-hint">读取当前应用授权范围内的部门和人员，仅展示姓名与ID用于选择，不保存通讯录。每页最多50人；无人员时请检查应用通讯录权限和部门范围。</p><div class="wide"><button type="button" class="button primary" data-load>确认读取人员</button> <button type="button" class="button secondary" data-root hidden>返回应用根部门</button></div><div class="wide" data-departments></div><label class="wide">筛选本次已加载人员<input data-search placeholder="姓名或人员ID"></label><div class="wide people-list" data-people></div><output class="wide" role="status"></output><footer class="wide"><button type="button" class="button secondary" data-next hidden>加载下一页</button><button type="button" class="button primary" data-accept disabled>使用所选人员</button></footer></form>');
+ const {dialog}=dialogShell('选择钉钉人员',`<form class="collection-form"><p class="wide collection-hint">读取当前应用授权范围内的部门和人员，仅展示姓名与ID用于选择，不保存通讯录。每页最多50人；无人员时请检查应用通讯录权限和部门范围。</p><div class="wide"><button type="button" class="button primary" data-load>确认读取人员</button> <button type="button" class="button secondary" data-root hidden>返回应用根部门</button></div><div class="wide" data-departments></div><div class="wide">${searchField({label:'筛选本次已加载人员',placeholder:'按姓名或人员 ID 筛选已加载人员',data:'search'})}</div><div class="wide people-list" data-people></div><output class="wide" role="status"></output><footer class="wide"><button type="button" class="button secondary" data-next hidden>加载下一页</button><button type="button" class="button primary" data-accept disabled>使用所选人员</button></footer></form>`);
  const form=dialog.querySelector('form'),output=form.querySelector('output'),list=form.querySelector('[data-people]'),selected=new Map();
  const controller=new AbortController();let people=[],department=null,next=null,pending=false,seen=new Set();
  dialog.addEventListener('close',()=>{controller.abort();selected.clear();people=[];},{once:true});

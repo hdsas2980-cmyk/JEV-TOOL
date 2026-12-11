@@ -9,7 +9,7 @@ export function fixture(){
  const settings={revision:'1'.repeat(64),account:{username:'admin',revision:1},items:[
   item('JEV_HOST','监听地址','127.0.0.1'),item('JEV_PORT','服务端口','8766','integer','system',{minimum:1,maximum:65535}),
   item('JEV_DEPLOYMENT_PROFILE','部署模式','production','choice','security',{options:{production:'生产（默认允许局域网）',development:'开发（仅本机）'},help:'切换模式会设置默认监听地址；保存并重启生效，不自动修改防火墙。'}),
-  item('JEV_COOKIE_SECURE','仅HTTPS传输管理会话','false','boolean','system'),item('JEV_JWT_TTL_SECONDS','JWT有效期（秒）','1800','integer','security',{minimum:300,maximum:86400}),
+  item('JEV_COOKIE_SECURE','仅HTTPS传输管理会话','false','boolean','system'),item('JEV_JWT_TTL_SECONDS','登录会话有效期（秒）','28800','integer','security',{minimum:300,maximum:86400}),
   item('JEV_STORAGE_TARGET','运行数据库目标（迁移后切换）','sqlite','choice','data',{options:{sqlite:'SQLite',mssql:'SQL Server',mysql:'MySQL'}}),
   item('JEV_STORAGE_HOST','数据库主机','localhost','text','data'),item('JEV_STORAGE_PORT','数据库端口','0','integer','data'),item('JEV_STORAGE_DATABASE','数据库名称','JEV','text','data'),item('JEV_STORAGE_USERNAME','数据库账号','jev','text','data'),item('JEV_STORAGE_PASSWORD','数据库密码','','secret','data'),
   item('JEV_STORAGE_TLS_CA','MySQL TLS CA证书','','text','data'),item('JEV_STORAGE_BACKUP_TOOL','MySQL备份工具','','text','data'),

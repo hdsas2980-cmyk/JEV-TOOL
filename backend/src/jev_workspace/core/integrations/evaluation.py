@@ -53,6 +53,11 @@ def evaluate(node: ExpressionNode, fields: dict[str, Any], variables: dict[str, 
             if item.value not in source:
                 raise ExpressionTypeError(f"未找到{'字段' if item.kind == 'field' else '变量'}：{item.value}")
             return source[item.value]
+        if item.kind == "target_parameter":
+            key = f"__target_parameter__:{item.value}"
+            if key not in variables:
+                raise ExpressionTypeError(f"当前目标绑定无法解析参数引用：{item.value}")
+            return variables[key]
         name = item.value
         if name == "条件取值":
             return run(item.args[1 if boolean(run(item.args[0])) else 2])

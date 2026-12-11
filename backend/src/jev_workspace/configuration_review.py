@@ -90,22 +90,12 @@ def dependency_review(config: dict) -> dict:
         except (ValueError, TypeError, KeyError) as error:
             add("basic", "shared_context", f"共享变量 {name} 无法解析：{error}")
 
-    expression_kinds = {
-        "field",
-        "constant",
-        "variable",
-        "function",
-        "comparison",
-        "logical",
-        "conditional",
-    }
-
     def walk(node, step, key, label, stack=()):
         if not isinstance(node, dict):
             add(step, key, f"{label} 表达式节点格式无效，不能跳过检查。")
             return
         kind, value = node.get("kind"), str(node.get("value") or "")
-        if kind not in expression_kinds:
+        if not isinstance(kind, str) or kind not in ExpressionNode.KINDS:
             add(step, key, f"{label} 含不支持的表达式节点：{kind or '未指定'}。")
         args = node.get("args", [])
         if not isinstance(args, list):
@@ -163,15 +153,8 @@ def dependency_review(config: dict) -> dict:
     # when their property name makes that contract explicit.
     def scan_option_dependencies(value, path=()):
         if isinstance(value, dict):
-            if value.get("kind") in {
-                "field",
-                "constant",
-                "variable",
-                "function",
-                "comparison",
-                "logical",
-                "conditional",
-            } and ("value" in value or "args" in value):
+            kind = value.get("kind")
+            if isinstance(kind, str) and kind in ExpressionNode.KINDS and ("value" in value or "args" in value):
                 walk(value, "basic", "target_options/" + "/".join(path), "配置表达式")
                 return
             for key, child in value.items():

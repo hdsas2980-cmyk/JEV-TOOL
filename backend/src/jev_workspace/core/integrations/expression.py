@@ -168,6 +168,14 @@ class _Parser:
             name = token.value
             function_name = _FUNCTIONS.get(name) or _FUNCTIONS.get(name.upper())
             if self.current().kind == "lparen":
+                if name == "目标参数":
+                    self.take()
+                    argument = self.current()
+                    if argument.kind != "string":
+                        raise ExpressionSyntaxError("目标参数引用必须使用字符串参数身份。")
+                    self.take()
+                    self.take("rparen")
+                    return ExpressionNode("target_parameter", self._unquote(argument.value))
                 if function_name is None:
                     raise ExpressionSyntaxError(f"函数 {name} 不在内置函数目录中。")
                 self.take()
@@ -235,6 +243,8 @@ def infer_type(node: ExpressionNode, variable_types=None) -> str:
         return "unknown"
     if node.kind == "variable":
         return (variable_types or {}).get(str(node.value), _VARIABLE_TYPES.get(str(node.value), "unknown"))
+    if node.kind == "target_parameter":
+        return (variable_types or {}).get(f"目标参数:{node.value}", "text")
     if node.kind == "comparison" or node.kind == "logical":
         return "boolean"
     if node.kind != "function":
@@ -298,12 +308,14 @@ def validate_expression(node: ExpressionNode, variable_types=None) -> str:
         node.value not in {"and", "or", "not"} or len(node.args) != (1 if node.value == "not" else 2)
     ):
         raise ExpressionSyntaxError("逻辑表达式参数数量不正确。")
-    if node.kind in {"field", "constant", "variable"} and node.args:
+    if node.kind in {"field", "constant", "variable", "target_parameter"} and node.args:
         raise ExpressionSyntaxError("值节点不能包含子表达式。")
     if node.kind == "conditional":
         raise ExpressionSyntaxError("请使用条件取值函数。")
     if node.kind == "variable" and node.value not in _VARIABLE_TYPES and not str(node.value).startswith("任务."):
         raise ExpressionSyntaxError("变量不在内置目录中。")
+    if node.kind == "target_parameter" and not str(node.value).startswith(("jev:", "target.enum:", "target.reference:", "target.organization:", "target.bill_type:")):
+        raise ExpressionSyntaxError("目标参数引用身份不在受控目录中。")
     return infer_type(node, variable_types)
 
 
@@ -327,6 +339,9 @@ def format_expression(node: ExpressionNode) -> str:
                     or value in {"真", "假", "空"} or value in VARIABLE_TYPES or value.startswith("任务.")):
                 value = "[" + value + "]"
             return value, 100
+        if item.kind == "target_parameter":
+            value = str(item.value).replace("\\", "\\\\").replace("'", "\\'")
+            return f"目标参数('{value}')", 100
         args = [print_node(child) for child in item.args]
 
         def wrap(arg, precedence, equal=False):
@@ -363,7 +378,7 @@ def resolve_type(node: ExpressionNode, fields: dict[str, str], variable_types=No
         if kind == "unknown":
             raise ExpressionTypeError(f"字段类型未知或当前不支持：{node.value}")
         return kind
-    if node.kind in {"constant", "variable"}:
+    if node.kind in {"constant", "variable", "target_parameter"}:
         return infer_type(node, variable_types)
     types = [resolve_type(child, fields, variable_types) for child in node.args]
     name = str(node.value)

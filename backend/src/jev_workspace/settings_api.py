@@ -22,7 +22,7 @@ _config_lock = threading.RLock()
 SPECS = {
     "JEV_HOST": {"label": "监听地址", "kind": "host", "default": "0.0.0.0"},
     "JEV_PORT": {"label": "服务端口", "kind": "integer", "default": "8766", "minimum": 1, "maximum": 65535},
-    "JEV_JWT_TTL_SECONDS": {"label": "JWT有效期（秒）", "kind": "integer", "default": "1800", "minimum": 300, "maximum": 86400, "group": "system"},
+    "JEV_JWT_TTL_SECONDS": {"label": "登录会话有效期（秒）", "kind": "integer", "default": "28800", "minimum": 300, "maximum": 86400, "group": "system"},
     "JEV_COOKIE_SECURE": {"label": "仅HTTPS传输管理会话", "kind": "boolean", "default": "false", "help": "局域网 HTTP 直连请关闭；HTTPS 部署可开启。修改后重启服务生效。"},
     "JEV_OCR_WARMUP": {"label": "启动时预热识别模型", "kind": "boolean", "default": "false"},
     "JEV_DINGTALK_APP_KEY": {"label": "钉钉应用标识", "kind": "secret", "default": "", "help": "仅由考勤服务端调用钉钉，不在前端回显。"},

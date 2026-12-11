@@ -57,7 +57,7 @@ def transform(task):
     result = deepcopy(task)
     detail = "WMM" if kind == "material" else "MMPOD" if kind == "purchase_order" else "IOD"
     header = "WMM" if kind == "material" else "MMPO" if kind == "purchase_order" else "IO"
-    entities = {e["alias"]: e for e in result["source_entities"]}
+    entities = {(e.get("alias") or e["name"]): e for e in result["source_entities"]}
     if detail not in entities or entities[detail]["name"] != detail:
         raise ValueError("Unexpected source entity")
     expected_key = {"WMM": "RecordID", "MMPOD": "POID", "IOD": "IOID"}[detail]
@@ -81,16 +81,40 @@ def transform(task):
         if src.get("rtid") not in (None, old, new):
             raise ValueError("Conflicting business-parameter RTID")
         src["rtid"] = new
-    directory = {"kind": "table", "schema": "dbo", "name": "UNITTABLE", "alias": "unit_directory",
+    directory = {"kind": "table", "schema": "dbo", "name": "UNITTABLE", "alias": "UNITTABLE",
                  "key": "UnitID", "version_column": ""}
-    if "unit_directory" in entities:
-        if {**directory, **entities["unit_directory"]} != directory:
-            raise ValueError("Conflicting unit_directory entity")
+    existing_directories = [e for e in result["source_entities"] if e.get("name", "").casefold() == "unittable"]
+    if len(existing_directories) > 1:
+        raise ValueError("Duplicate UNITTABLE entities")
+    if existing_directories:
+        existing = existing_directories[0]
+        old_alias = existing.get("alias") or existing["name"]
+        if existing.get("kind", "table") != "table" or existing.get("schema", "dbo") != "dbo" or existing.get("key") != "UnitID":
+            raise ValueError("Conflicting UNITTABLE entity")
+        if old_alias != "UNITTABLE":
+            if any((e.get("alias") or e["name"]) == "UNITTABLE" for e in result["source_entities"] if e is not existing):
+                raise ValueError("UNITTABLE alias collides with another source entity")
+            existing["alias"] = "UNITTABLE"
+            if result.get("detail_entity") == old_alias:
+                result["detail_entity"] = "UNITTABLE"
+            for join_row in result["joins"]:
+                for side in ("left_entity", "right_entity"):
+                    if join_row.get(side) == old_alias:
+                        join_row[side] = "UNITTABLE"
+            for area in (result["filters"], result["mappings"], result["target_options"]):
+                for node in nodes(area):
+                    if node.get("kind") == "field" and isinstance(node.get("value"), str):
+                        node["value"] = node["value"].replace(old_alias + ".", "UNITTABLE.")
+                    for key in ("source_field", "join_key", "current_field", "base_field", "business_field"):
+                        if isinstance(node.get(key), str):
+                            node[key] = node[key].replace(old_alias + ".", "UNITTABLE.")
+            result["target_options"].setdefault("source_rule_history", []).append({
+                "date": "2026-12-10", "source_table_alias_migrated": {"from": old_alias, "to": "UNITTABLE"}})
     else:
         result["source_entities"].append(directory)
     join = {"left_entity": detail, "left_field": "UnitID", "join_type": "LEFT",
-            "right_entity": "unit_directory", "right_field": "UnitID"}
-    existing = [j for j in result["joins"] if j["right_entity"] == "unit_directory" or j["left_entity"] == "unit_directory"]
+            "right_entity": "UNITTABLE", "right_field": "UnitID"}
+    existing = [j for j in result["joins"] if j["right_entity"] == "UNITTABLE" or j["left_entity"] == "UNITTABLE"]
     if existing and existing != [join]:
         raise ValueError("Conflicting/reversed/non-LEFT unit directory join")
     if not existing:
@@ -106,7 +130,7 @@ def transform(task):
             raise ValueError("Duplicate unit role")
         seen.add(path)
         expr = row.get("expression", {})
-        destination = "unit_directory.UnitID2" if path in base else "unit_directory.UnitID"
+        destination = "UNITTABLE.UnitID2" if path in base else "UNITTABLE.UnitID"
         allowed = {detail + ".UnitID", "unit_material.UnitID", destination}
         if row.get("use_target_default") or expr.get("kind") != "field" or expr.get("value") not in allowed:
             raise ValueError("Conflicting unit mapping: " + path)
@@ -138,9 +162,9 @@ def transform(task):
                 result["mappings"].append(mapping)
     options = result["target_options"]
     options.setdefault("reference_resolution", {})["unit_mode"] = "explicit_unit_directory_join"
-    options.setdefault("source_contract", {})["unit_directory"] = {
-        "source_field": detail + ".UnitID", "join_key": "unit_directory.UnitID",
-        "current_field": "unit_directory.UnitID", "base_field": "unit_directory.UnitID2",
+    options.setdefault("source_contract", {})["UNITTABLE"] = {
+        "source_field": detail + ".UnitID", "join_key": "UNITTABLE.UnitID",
+        "current_field": "UNITTABLE.UnitID", "base_field": "UNITTABLE.UnitID2",
         "missing_unit": "reject", "auxiliary_unit_inferred": False,
         "quantity_conversion": "not_implemented", "verified_ratio": "1:1", "confirmed_on": "2026-12-07"}
     if states[0]["value"] in ("ge", ">="):
@@ -159,7 +183,7 @@ def transform(task):
     remark = result.get("remark", "")
     if kind == "material" and "库存/基本单位=WMM.mUn" in remark:
         options.setdefault("source_rule_history", []).append({"date": "2026-12-07", "superseded_unit_remark": remark})
-        result["remark"] = remark.replace("WMM.mUn2", "unit_directory.UnitID").replace("WMM.mUn", "unit_directory.UnitID2")
+        result["remark"] = remark.replace("WMM.mUn2", "UNITTABLE.UnitID").replace("WMM.mUn", "UNITTABLE.UnitID2")
     editor = result.get("editor_state")
     if editor:
         for key in ("filter_text", "filter_ast"):

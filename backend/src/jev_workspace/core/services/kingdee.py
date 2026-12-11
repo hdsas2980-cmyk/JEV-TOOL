@@ -332,7 +332,10 @@ class KingdeeService:
             from jev_workspace.target_catalog import prepare_target_configuration
             config, field_catalog = prepare_target_configuration(self.targets, config)
             binding = self.targets.binding(config)
-            result = self.sources.integration_preview(config, field_catalog=field_catalog, **options)
+            from jev_workspace.core.integrations.target_parameters import needs_organization_directory
+            organizations = self.targets.organizations(config.target_profile_id) if needs_organization_directory(config) else None
+            result = self.sources.integration_preview(config, field_catalog=field_catalog,
+                                                      organizations=organizations, **options)
             result["target_binding"] = binding
             if binding["status"] == "unbound":
                 result.setdefault("warnings", []).append(

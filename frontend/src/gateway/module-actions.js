@@ -1,3 +1,4 @@
+import {searchField} from '../ui.js';
 import {escapeHtml as e} from './model.js';
 const modules={collection:'采集',integration:'集成',ocr:'OCR'};
 export function moduleConflictNotice(conflicts=[]) {
@@ -13,7 +14,7 @@ export function moduleActionsPanel(items=[],conflicts=[],filters={}) {
  return moduleConflictNotice(conflicts)+`<section class="panel module-directory" aria-label="模块接口目录">
  <form class="toolbar" id="module-filter-form"><div class="toolbar-start">
  <label class="directory-filter">所属模块<select id="module-filter" aria-label="所属模块"><option value="">全部模块</option>${groups.map(id=>`<option value="${e(id)}" ${filters.module===id?'selected':''}>${e(modules[id]||id)}</option>`).join('')}</select></label>
- <input id="search-module" aria-label="搜索模块接口" placeholder="搜索动作、路径或请求方法" value="${e(filters.search||'')}">
+ ${searchField({id:'search-module',label:'搜索模块接口',placeholder:'搜索动作、路径或请求方法',value:filters.search||'',className:'gateway-search'})}
  <button type="submit" class="btn">搜索</button>${filters.module||filters.search?'<button type="button" class="btn quiet" data-act="clear-module-filter">清除筛选</button>':''}
  </div><span class="hint" role="status">${visible.length} / ${items.length} 个接口</span></form>
  ${visible.length?`<div class="table-scroll"><table><thead><tr><th>模块 / 动作</th><th>请求地址</th><th>调用权限</th><th>操作</th></tr></thead><tbody>${visible.map(item=>`<tr><td><span class="cell-sub module-label">${e(modules[item.module]||item.module)}</span><div class="cell-title">${e(item.title)}</div></td><td><div class="module-route"><span class="method ${item.method==='POST'?'post':''}">${e(item.method)}</span><code>${e(item.path)}</code></div></td><td class="module-authority">${e(item.authorization||'遵循模块授权')}</td><td><button type="button" class="btn quiet small" data-act="module-doc" data-id="${e(item.id)}">调用说明</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><h2>${items.length?'没有匹配的模块接口':'暂无模块接口'}</h2><p>${items.length?'请更换关键词或清除筛选。':'模块接口目录尚未提供，请刷新后重试。'}</p></div>`}

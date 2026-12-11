@@ -8,6 +8,39 @@ export function stepComplete(id, {issueCount=0, validation=null} = {}) {
   return issueCount === 0;
 }
 export const targetPath = field => field.path || field.code || field.name || '';
+const targetKey=path=>String(path||'').toLowerCase();
+export const sameTargetPath=(left,right)=>targetKey(left)===targetKey(right);
+export const findTargetField=(type,path)=>path?type?.fields?.find(field=>sameTargetPath(targetPath(field),path)):undefined;
+
+export function renameSourceAlias(config,index,requestedAlias){
+  const entity=config?.source_entities?.[index];
+  if(!entity)throw new Error('来源实体不存在。');
+  const alias=String(requestedAlias??'').trim()||String(entity.name||'').trim();
+  if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(alias))throw new Error('别名仅支持字母、数字和下划线，且不能以数字开头。');
+  const oldAlias=entity.alias||entity.name;
+  if(config.source_entities.some((item,i)=>i!==index&&(item.alias||item.name)===alias))throw new Error('来源别名重复，请使用不同别名。');
+  if(oldAlias===alias){entity.alias=alias===entity.name?'':alias;return false;}
+  const replacePath=value=>typeof value==='string'?value.replace(new RegExp(`(^|[^A-Za-z0-9_])${oldAlias.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\.`, 'g'),`$1${alias}.`):value;
+  entity.alias=alias===entity.name?'':alias;
+  if(config.detail_entity===oldAlias)config.detail_entity=alias;
+  for(const join of config.joins||[]){if(join.left_entity===oldAlias)join.left_entity=alias;if(join.right_entity===oldAlias)join.right_entity=alias;}
+  const rewrite=(value)=>{
+    if(Array.isArray(value)){for(let i=0;i<value.length;i++)value[i]=rewrite(value[i]);return value;}
+    if(!value||typeof value!=='object')return value;
+    for(const [key,item] of Object.entries(value)){
+      if(key==='value'&&typeof item==='string')value[key]=replacePath(item);
+      else if(key==='business_field'&&typeof item==='string')value[key]=replacePath(item);
+      else value[key]=rewrite(item);
+    }
+    return value;
+  };
+  rewrite(config.filters||[]);rewrite(config.mappings||[]);rewrite(config.target_options||{});
+  if(config.editor_state){
+    if(typeof config.editor_state.filter_text==='string')config.editor_state.filter_text=replacePath(config.editor_state.filter_text);
+    for(const item of config.editor_state.mapping_texts||[])if(typeof item.text==='string')item.text=replacePath(item.text);
+  }
+  return true;
+}
 // Precedence matches the server parser: OR < AND < comparison < +/- < */ < unary.
 // Keep equal-precedence right branches grouped: arithmetic is not freely associative.
 export function expressionText(node) {
@@ -19,6 +52,7 @@ export function expressionText(node) {
       const text=n.value==null?'空':typeof n.value==='boolean'?(n.value?'真':'假'):typeof n.value==='string'?`'${n.value.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}'`:String(n.value);
       return {text,precedence:100};
     }
+    if(n.kind==='target_parameter'){const value=String(n.value||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");return {text:`目标参数('${value}')`,precedence:100};}
     if(['field','variable'].includes(n.kind)){const value=String(n.value||'');return {text:n.kind==='field'&&(/^(true|false|null|none|真|假|空)$/i.test(value)||value.startsWith('任务.')||['当前日期','当前日期时间','当前时间','当前执行批次号','当前配置编号','上次成功执行时间'].includes(value))?`[${value}]`:value,precedence:100};}
     if(n.kind==='comparison') {
       const op={eq:'=',ne:'<>',gt:'>',lt:'<',ge:'>=',le:'<=',contains:'包含',not_contains:'不包含'}[n.value];
@@ -46,7 +80,7 @@ export function hasExpression(node) {
   if (!node || !node.kind) return false;
   // ExpressionNode.to_dict omits value for null; {kind:'constant'} is a valid null literal.
   if (node.kind === 'constant') return true;
-  if (['field','variable'].includes(node.kind)) return Boolean(String(node.value || '').trim());
+  if (['field','variable','target_parameter'].includes(node.kind)) return Boolean(String(node.value || '').trim());
   return Boolean(node.value) && (node.args || []).every(hasExpression);
 }
 export function filterText(filters = []) {
@@ -64,7 +98,7 @@ export function targetDefaultState(field) {
 export function detectTargetDefaults(config,type) {
   let selected=0, preserved=0;
   for(const row of config.mappings||[]) {
-    const field=type?.fields?.find(f=>targetPath(f)===row.target);
+    const field=findTargetField(type,row.target);
     if(!targetDefaultState(field).allowed||row.use_target_default)continue;
     if(hasExpression(row.expression)){preserved++;continue;}
     row.use_target_default=true;selected++;
@@ -72,8 +106,8 @@ export function detectTargetDefaults(config,type) {
   return {selected,preserved};
 }
 export function unmappedTargetFields(config,type) {
-  const mapped=new Set((config.mappings||[]).map(row=>row.target));
-  return (type?.fields||[]).filter(field=>targetCanMap(field)&&!mapped.has(targetPath(field)));
+  const mapped=new Set((config.mappings||[]).map(row=>targetKey(row.target)));
+  return (type?.fields||[]).filter(field=>targetCanMap(field)&&!mapped.has(targetKey(targetPath(field))));
 }
 export function mappingFilled(row) {
   return Boolean(row?.target) && (Boolean(row?.use_target_default) || hasExpression(row?.expression));
@@ -81,8 +115,8 @@ export function mappingFilled(row) {
 export function mappingChecks(config, type) {
   const rows = config.mappings || [];
   const required = (type?.fields || []).filter(f=>targetRequiredActive(f,rows));
-  const valid=r=>mappingFilled(r)&&(!r.use_target_default||targetDefaultState(type?.fields?.find(f=>targetPath(f)===r.target)).allowed);
-  const missing = required.filter(f=> !rows.some(r=>r.target === targetPath(f) && valid(r)));
+  const valid=r=>mappingFilled(r)&&(!r.use_target_default||targetDefaultState(findTargetField(type,r.target)).allowed);
+  const missing = required.filter(f=> !rows.some(r=>sameTargetPath(r.target,targetPath(f)) && valid(r)));
   return {total: rows.length, filled: rows.filter(valid).length, required: required.length, missing};
 }
 export function localIssues(config, {type, filterError='', filterPending=false, availableFields, uniqueKeyCandidates, sharedVariableNodes, dependencyIssues=[]} = {}) {
@@ -134,10 +168,10 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
   if(filterError) add('filters','filter',filterError);
   else if(filterPending) add('filters','filter','筛选表达式尚未解析。');
   (config.mappings || []).forEach((r,i)=>{
-    if(r.target&&type?.field_authority==='target'&&type?.fields?.length&&!type.fields.some(f=>targetPath(f)===r.target))add('mapping',`map-${i}`,`第 ${i+1} 行目标字段不属于当前对象：${r.target}。请重新选择或移除。`);
-    if(r.use_target_default&&!targetDefaultState(type?.fields?.find(f=>targetPath(f)===r.target)).allowed)add('mapping',`map-${i}`,`第 ${i+1} 行未确认目标默认值，请取消勾选并填写表达式，或刷新目标字段。`);
+    if(r.target&&type?.field_authority==='target'&&!findTargetField(type,r.target))add('mapping',`map-${i}`,`第 ${i+1} 行目标字段不属于当前目标对象：${r.target}。请重新选择或移除。`);
+    if(r.use_target_default&&!targetDefaultState(findTargetField(type,r.target)).allowed)add('mapping',`map-${i}`,`第 ${i+1} 行未确认目标默认值，请取消勾选并填写表达式，或刷新目标字段。`);
     if(!r.target || (!r.use_target_default && !hasExpression(r.expression))) add('mapping',`map-${i}`,`第 ${i+1} 行缺少目标字段或填充表达式；若使用目标默认值请勾选“目标默认值”。`);
-    if((config.mappings || []).filter(x=>x.target === r.target && x.scope === r.scope).length > 1) add('mapping',`map-${i}`,`第 ${i+1} 行目标字段重复。`);
+    if((config.mappings || []).filter(x=>sameTargetPath(x.target,r.target) && x.scope === r.scope).length > 1) add('mapping',`map-${i}`,`第 ${i+1} 行目标字段重复。`);
   });
   if (availableFields) {
     const known=new Set(availableFields.map(value=>String(value).toLowerCase()));
@@ -150,9 +184,8 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
     const push=config.target_options?.push?.source_fid_expression;if(push){const stale=invalid(push);if(stale.length)add('basic','push',`下推来源FID表达式引用失效字段：${stale.join('、')}。`);}
     entities.forEach((entity,i)=>{for(const key of ['key','version_column'])if(entity[key]&&!known.has(`${entity.alias||entity.name}.${entity[key]}`.toLowerCase()))add('source',`entity-${i}`,`${entity.name} 的${key==='key'?'记录唯一键':'变更检测字段'}已不在当前来源目录中。`);});
   }
-  for(const [index,row] of (config.mappings||[]).entries())if(row.target&&type?.field_authority==='target'&&!type.fields.some(field=>targetPath(field).toLowerCase()===row.target.toLowerCase()))add('mapping',`mapping-${index}`,'目标字段不属于当前目标对象，请重新选择或删除：'+row.target);
   if(type?.additional_required?.length)add('mapping','target_metadata',`目标账套存在当前适配器尚未覆盖的必填字段：${type.additional_required.map(f=>f.label||f.key).join('、')}。`);
-  for(const row of config.mappings||[]){const field=type?.fields?.find(f=>targetPath(f)===row.target&&f.available===false);if(field?.deprecated_path)add('mapping','target_metadata',`目标引用字段使用旧路径 ${row.target}；请改用 ${field.deprecated_path}。`);else if(field)add('mapping','target_metadata',`已映射目标字段不在当前账套元数据中：${row.target}。`);}
+  for(const row of config.mappings||[]){const field=findTargetField(type,row.target);if(field?.available!==false)continue;if(field?.deprecated_path)add('mapping','target_metadata',`目标引用字段使用旧路径 ${row.target}；请改用 ${field.deprecated_path}。`);else if(field)add('mapping','target_metadata',`已映射目标字段不在当前账套元数据中：${row.target}。`);}
   const check=mappingChecks(config,type);
   check.missing.forEach(f=>add('mapping','required',`目标必填字段未映射：${f.label || targetPath(f)}`));
   if(!config.mappings?.length) add('mapping','mappings','至少配置一个字段映射。');
@@ -176,7 +209,7 @@ export function entityIdentity(entity) { return `${entity.schema || 'dbo'}::${en
 
 /** Target constraints come from the catalog, never from an editable checkbox. */
 export function requiredMapping(row, type) {
-  const field=type?.fields?.find(f=>targetPath(f)===row?.target);
+  const field=findTargetField(type,row?.target);
   return targetCanMap(field)&&targetRequirement(field).required;
 }
 export function syncTargetFields(config, type, {addMissing=true,readOnly=false}={}) {
@@ -185,7 +218,7 @@ export function syncTargetFields(config, type, {addMissing=true,readOnly=false}=
   const rows = config.mappings ??= [];
   for (const field of type?.fields || []) {
     const path = targetPath(field);
-    const row = rows.find(item => item.target?.toLowerCase() === path.toLowerCase());
+    const row = rows.find(item => sameTargetPath(item.target,path));
     if (!row && addMissing && targetRequiredActive(field,rows)) {
       rows.push({target:path,expression:{kind:'field',value:''},scope:field.scope||'header',required:true,target_type:field.value_type||'text'});
       result.added++;
@@ -280,6 +313,18 @@ export function setMappingExpression(config,row,node) {
 const ORGANIZATION_TARGET_SUFFIXES=["fstockorgid.fnumber","fpurchaseorgid.fnumber","fuseorgid.fnumber","fcreateorgid.fnumber","frequireorgid.fnumber","fentrysettleorgid.fnumber","fsettleorgid.fnumber"];
 export const TARGET_ORGANIZATION_CODE_PATH='target_options/business_parameters/target/organization_code';
 export const isTargetOrganizationCodeParameter=path=>path===TARGET_ORGANIZATION_CODE_PATH;
+export function clearAccountBoundOrganizationMappings(config,oldCode){
+  const code=String(oldCode??'').trim();let cleared=0;
+  if(!code)return cleared;
+  for(const row of config.mappings||[]){
+    const target=String(row.target||'').toLowerCase();
+    if(!ORGANIZATION_TARGET_SUFFIXES.some(suffix=>target.endsWith(suffix)))continue;
+    if(row.expression?.kind==='constant'&&String(row.expression.value??'')===code){
+      row.expression={kind:'field',value:''};row.use_target_default=false;cleared++;
+    }
+  }
+  return cleared;
+}
 export function syncOrganizationMappings(config,{onlyEmpty=false}={}){
   const options=config.target_options||{},parameters=options.business_parameters||{};
   const code=String(parameters.target?.organization_code??'').trim();
@@ -371,7 +416,7 @@ export function invalidateConfirmations(config){
 
 // Labels are presentation evidence, never authority to grant a target mapping.
 export function mappingTargetDisplay(row, type, catalogTypes=[]) {
-  const path=String(row?.target||''),match=field=>targetPath(field).toLowerCase()===path.toLowerCase();
+  const path=String(row?.target||''),match=field=>sameTargetPath(targetPath(field),path);
   const field=path?type?.fields?.find(match):null;
   const descriptive=field=>field?.label && field.label.toLowerCase()!==path.toLowerCase();
   const known=descriptive(field)?field:catalogTypes.flatMap(item=>item.fields||[]).find(item=>match(item)&&descriptive(item));

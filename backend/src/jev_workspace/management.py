@@ -48,6 +48,7 @@ from jev_workspace.core.integrations.reconciliation_projection import (
 )
 from jev_workspace.core.integrations.task_draft import normalize_task_draft
 from jev_workspace.core.integrations.task_inspection import TaskInspection
+from jev_workspace.core.integrations.target_parameters import JEV_GLOBAL_PARAMETER_VALUES
 from jev_workspace.core.integrations.task_reconciliation import TaskReconciliation
 from jev_workspace.core.vision.card_numbers import (
     numbers_in_text,
@@ -1058,23 +1059,23 @@ def catalog():
             "label": "历史参数预设（待目标核对）",
             "description": "历史配置预设，不代表当前账套默认值；必须核对目标后显式选用。",
             "items": [
-                {"key": "kingdee.stock_status_code", "label": "库存状态编码", "value": "KCZT01_SYS",
+                {"key": "kingdee.stock_status_code", "label": "库存状态编码", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.stock_status_code"],
                  "type": "text", "description": "当前目标账套内的默认库存状态编码；如账套规则不同，应先调整JEV参数。"},
-                {"key": "kingdee.settle_currency_code", "label": "结算币别编码", "value": "PRE001",
+                {"key": "kingdee.settle_currency_code", "label": "结算币别编码", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.settle_currency_code"],
                  "type": "text", "description": "当前目标账套内的默认结算币别编码；如账套规则不同，应先调整JEV参数。"},
-                {"key": "kingdee.round_type_code", "label": "舍入类型编码", "value": "1",
+                {"key": "kingdee.round_type_code", "label": "舍入类型编码", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.round_type_code"],
                  "type": "text", "description": "当前目标账套内的默认舍入类型 Value；用于计量组、计量单位等主数据。必须传目标系统有效 Value，不是显示名称或序号。"},
-                {"key": "kingdee.barcode_type_default", "label": "条码类型 · 默认", "value": "0",
+                {"key": "kingdee.barcode_type_default", "label": "条码类型 · 默认", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.barcode_type_default"],
                  "type": "enum", "description": "BD_MATERIAL.FBarCodeEntity_CMK.FCodeType_CMK 的有效 Value：0=默认；只有建立条码明细行时使用。"},
-                {"key": "kingdee.barcode_type_auxiliary", "label": "条码类型 · 辅助", "value": "1",
+                {"key": "kingdee.barcode_type_auxiliary", "label": "条码类型 · 辅助", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.barcode_type_auxiliary"],
                  "type": "enum", "description": "BD_MATERIAL.FBarCodeEntity_CMK.FCodeType_CMK 的有效 Value：1=辅助；只有建立条码明细行时使用。"},
-                {"key": "kingdee.over_control_mode_min_issue", "label": "超额控制方式 · 最小发料批量", "value": "1",
+                {"key": "kingdee.over_control_mode_min_issue", "label": "超额控制方式 · 最小发料批量", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.over_control_mode_min_issue"],
                  "type": "enum", "description": "BD_MATERIAL.SubHeadEntity5.FOverControlMode 的有效 Value：1=最小发料批量。"},
-                {"key": "kingdee.over_control_mode_allow", "label": "超额控制方式 · 允许超发", "value": "2",
+                {"key": "kingdee.over_control_mode_allow", "label": "超额控制方式 · 允许超发", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.over_control_mode_allow"],
                  "type": "enum", "description": "BD_MATERIAL.SubHeadEntity5.FOverControlMode 的有效 Value：2=允许超发。"},
-                {"key": "kingdee.over_control_mode_loss", "label": "超额控制方式 · 按损耗率超发", "value": "4",
+                {"key": "kingdee.over_control_mode_loss", "label": "超额控制方式 · 按损耗率超发", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.over_control_mode_loss"],
                  "type": "enum", "description": "BD_MATERIAL.SubHeadEntity5.FOverControlMode 的有效 Value：4=按损耗率超发。"},
-                {"key": "kingdee.over_control_mode_forbid", "label": "超额控制方式 · 不允许超发", "value": "3",
+                {"key": "kingdee.over_control_mode_forbid", "label": "超额控制方式 · 不允许超发", "value": JEV_GLOBAL_PARAMETER_VALUES["kingdee.over_control_mode_forbid"],
                  "type": "enum", "description": "BD_MATERIAL.SubHeadEntity5.FOverControlMode 的有效 Value：3=不允许超发。"},
             ],
         },

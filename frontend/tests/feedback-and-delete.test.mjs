@@ -43,11 +43,14 @@ test('错误通知不自动消失，通知与确认复用组件库',()=>{
 });
 
 test('每个编辑器的操作提示使用统一组件库，输入和重绘不重复弹消息',async()=>{
-  for(const file of ['task-editor.js','connection-editor.js','expression-editor.js','review-dialogs.js']){
+  for(const file of ['task-editor.js','connection-editor.js','review-dialogs.js']){
     const text=await readFile(new URL('../src/'+file,import.meta.url),'utf8');
     assert.ok(text.includes("from './component-library.js'"),file);
     assert.ok(!text.includes('window.alert(') && !text.includes('window.confirm('));
   }
+  const expression=await readFile(new URL('../src/expression-editor.js',import.meta.url),'utf8');
+  assert.ok(expression.includes('data-expression-feedback role="status"'));
+  assert.doesNotMatch(expression, /\bnotify\(/);
   const task=await readFile(new URL('../src/task-editor.js',import.meta.url),'utf8');
   const connection=await readFile(new URL('../src/connection-editor.js',import.meta.url),'utf8');
   assert.ok(task.includes('feedback(ui.feedback,ui.feedbackError,true)'));

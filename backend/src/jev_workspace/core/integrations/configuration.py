@@ -130,10 +130,12 @@ class ExpressionNode:
     value: Any = None
     args: tuple[ExpressionNode, ...] = ()
 
-    _KINDS: ClassVar[set[str]] = {"field", "constant", "variable", "function", "comparison", "logical", "conditional"}
+    KINDS: ClassVar[frozenset[str]] = frozenset({
+        "field", "constant", "variable", "target_parameter", "function", "comparison", "logical", "conditional",
+    })
 
     def __post_init__(self) -> None:
-        if self.kind not in self._KINDS:
+        if self.kind not in self.KINDS:
             raise ValueError("表达式节点类型不在内置范围内。")
         if self.kind == "function" and not str(self.value or "").strip():
             raise ValueError("函数表达式必须指定函数名。")
@@ -141,6 +143,8 @@ class ExpressionNode:
             raise ValueError("字段表达式必须指定字段路径。")
         if self.kind == "variable" and not str(self.value or "").strip():
             raise ValueError("变量表达式必须指定变量名。")
+        if self.kind == "target_parameter" and not str(self.value or "").strip():
+            raise ValueError("目标参数引用必须指定稳定参数身份。")
         if any(not isinstance(item, ExpressionNode) for item in self.args):
             raise ValueError("表达式参数必须是表达式节点。")
 

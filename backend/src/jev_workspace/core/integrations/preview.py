@@ -18,6 +18,7 @@ from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_action_chains,
 )
+from jev_workspace.core.integrations.target_parameters import parameter_values_for_preview
 from jev_workspace.core.integrations.shared_context import (
     evaluate_shared_context,
     shared_variable_types,
@@ -327,7 +328,7 @@ def _source_preview_row(row: dict, plan: ReadPlan) -> dict:
 
 
 def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *, now: datetime | None = None,
-                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None) -> dict:
+                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None) -> dict:
     """A bounded sample is never a dispatch authorization or full-data validation."""
     validate_target(config, field_catalog=field_catalog)
     required_paths = {str(field.get("path")).casefold() for field in (field_catalog or {}).get("fields", [])
@@ -335,6 +336,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     clock = now or datetime.now().astimezone()
     variables = {"当前日期": clock.date(), "当前日期时间": clock, "当前时间": clock.time(),
                  "当前执行批次号": evaluation_id, "当前配置编号": config.id, "上次成功执行时间": None}
+    variables.update(parameter_values_for_preview(config, field_catalog, organizations))
     if unit_snapshot is not None:
         from jev_workspace.core.integrations.kingdee.unit_resolution import UnitSnapshot
         if not isinstance(unit_snapshot, UnitSnapshot) or unit_snapshot.account_id != config.target_account:
@@ -445,7 +447,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
 
 def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                  document_limit: int = 20, now: datetime | None = None, evaluation_id: str = "preview",
-                 preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None) -> dict:
+                 preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None) -> dict:
     """Consume only complete root-key groups; a keyset cursor never skips a partial document.
 
     SQL orders by root key then entity keys. The extra row proves whether the
@@ -483,7 +485,7 @@ def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     selected_groups = groups[:document_limit]
     selected = [row for _, group in selected_groups for row in group]
     result = preview_rows(config, replace(plan, limit=max(len(selected), 1)), selected, now=now, evaluation_id=evaluation_id,
-                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot, field_catalog=field_catalog)
+                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot, field_catalog=field_catalog, organizations=organizations)
     has_more = overflow or len(groups) > document_limit
     if boundary_error or (overflow and not selected_groups):
         result.update(status="blocked", documents=[], matched_count=0)

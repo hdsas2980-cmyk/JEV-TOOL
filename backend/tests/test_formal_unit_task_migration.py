@@ -64,13 +64,13 @@ def test_transform_is_idempotent_preserves_other_fields_and_roles(migration, kin
     assert result["id"] == before["id"]
     assert before["mappings"][-1] in result["mappings"]
     assert not any(e["alias"] == "unit_material" for e in result["source_entities"])
-    directory = [j for j in result["joins"] if j["right_entity"] == "unit_directory"]
+    directory = [j for j in result["joins"] if j["right_entity"] == "UNITTABLE"]
     assert len(directory) == 1 and directory[0]["join_type"] == "LEFT"
     for mapping in result["mappings"]:
         if mapping["target"] in migration.BASE_ROLES.get(kind, set()):
-            assert mapping["expression"]["value"] == "unit_directory.UnitID2"
+            assert mapping["expression"]["value"] == "UNITTABLE.UnitID2"
         if mapping["target"] in migration.CURRENT_ROLES[kind]:
-            assert mapping["expression"]["value"] == "unit_directory.UnitID"
+            assert mapping["expression"]["value"] == "UNITTABLE.UnitID"
 
 
 @pytest.mark.parametrize("kind,new,old", [("other_out_stock",225,106),("production_return",224,223)])
@@ -96,7 +96,7 @@ def test_unreviewed_conflicts_are_not_silently_overwritten(migration, fault):
     if fault == "default": value["mappings"][0]["use_target_default"] = True
     if fault == "missing_role": value["mappings"].pop(0)
     if fault == "duplicate_role": value["mappings"].append(deepcopy(value["mappings"][0]))
-    if fault == "reverse_join": value["joins"].append({"left_entity":"MMPOD","left_field":"UnitID","join_type":"LEFT","right_entity":"unit_directory","right_field":"UnitID2"})
+    if fault == "reverse_join": value["joins"].append({"left_entity":"MMPOD","left_field":"UnitID","join_type":"LEFT","right_entity":"UNITTABLE","right_field":"UnitID2"})
     with pytest.raises(ValueError): migration.transform(value)
 
 
@@ -170,9 +170,9 @@ def test_actual_planner_assembly_keeps_unit_roles_quantity_and_missing_unit_fail
         ("RecordID","int"),("UnitID","nvarchar"),("UnitID2","nvarchar"),("Qty","decimal"),
         ("price","decimal"),("taxPrice","decimal")]] for e in value["source_entities"]}
     plan = build_read_plan(config, metadata)
-    assert f"[{detail}].[UnitID] = [unit_directory].[UnitID]" in plan.sql
+    assert f"[{detail}].[UnitID] = [UNITTABLE].[UnitID]" in plan.sql
     row = {header+".RecordID": 42, header+".ReportStatus": 1, "IO.RTID": migration.REPLACEMENTS.get(kind,(0,0))[1],
-           "unit_directory.UnitID": "tiao", "unit_directory.UnitID2": "tai", detail+".UnitID":"tiao",
+           "UNITTABLE.UnitID": "tiao", "UNITTABLE.UnitID2": "tai", detail+".UnitID":"tiao",
            detail+".Qty":7, detail+".price":4.6, detail+".taxPrice":4.6}
     for e in value["source_entities"]:
         row.setdefault(e["alias"]+"."+e["key"], 7)
@@ -187,8 +187,8 @@ def test_actual_planner_assembly_keeps_unit_roles_quantity_and_missing_unit_fail
         assert actual == ("tai" if path in migration.BASE_ROLES.get(kind,set()) else "tiao")
     if kind != "material":
         assert model["Model"][section.split(".")[-1].replace("[]", "")][0]["FQty"] == 7
-    row["unit_directory.UnitID"] = None
-    row["unit_directory.UnitID2"] = None
+    row["UNITTABLE.UnitID"] = None
+    row["UNITTABLE.UnitID2"] = None
     missing = preview_rows(config, plan, [row])
     assert missing["errors"] and not missing["documents"]
 
@@ -202,3 +202,22 @@ def test_unit_migration_preserves_new_saved_or_audited_gate(migration,kind):
     assert 'required_report_status' not in result['target_options']['source_contract']
     assert result['target_options']['source_contract']['report_status']['operator']=='ge'
     assert migration.transform(result)==result
+
+def test_transform_upgrades_published_legacy_unit_directory_alias(migration):
+    value = migration.transform(task(migration, "purchase_order"))
+    directory = next(entity for entity in value["source_entities"] if entity["name"] == "UNITTABLE")
+    directory["alias"] = "unit_directory"
+    for join in value["joins"]:
+        for side in ("left_entity", "right_entity"):
+            if join[side] == "UNITTABLE": join[side] = "unit_directory"
+    for mapping in value["mappings"]:
+        if mapping["expression"].get("value", "").startswith("UNITTABLE."):
+            mapping["expression"]["value"] = mapping["expression"]["value"].replace("UNITTABLE.", "unit_directory.", 1)
+    value["target_options"]["source_contract"]["unit_directory"] = value["target_options"]["source_contract"].pop("UNITTABLE")
+    value["target_options"]["reference_resolution"]["unit_mode"] = "explicit_unit_directory_join"
+    result = migration.transform(value)
+    directory = next(entity for entity in result["source_entities"] if entity["name"] == "UNITTABLE")
+    assert directory["alias"] == "UNITTABLE"
+    assert any(join["right_entity"] == "UNITTABLE" for join in result["joins"])
+    assert all(not m["expression"].get("value", "").startswith("unit_directory.") for m in result["mappings"])
+    assert result["target_options"]["source_contract"]["UNITTABLE"]["join_key"] == "UNITTABLE.UnitID"

@@ -106,7 +106,7 @@ class ReleaseController:
                    f"JEV_DEPLOYMENT_PROFILE={'development' if test_only else 'production'}\n"
                    "JEV_OCR_WARMUP=false\nJEV_GATEWAY_ENABLED=true\nJEV_GATEWAY_ALLOW_WRITES=false\n"
                    "JEV_ATTENDANCE_SCHEDULER_ENABLED=false\nJEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false\n"
-                   "JEV_JWT_TTL_SECONDS=1800\n")
+                   "JEV_JWT_TTL_SECONDS=28800\n")
             (data / "jev.env").write_text(env, encoding="utf-8")
             if adopt_adjacent_databases and not test_only:
                 from ..cli import _upgrade_imported_unified_schema, import_database

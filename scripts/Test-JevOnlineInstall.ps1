@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [string]$Tag = 'v0.3.1',
+ [string]$Tag = 'v0.3.12',
  [string]$Repository = 'hdsas2980-cmyk/JEV-TOOL',
  [string]$BootstrapExe = '',
  [string]$UpdateServer = '',
@@ -21,6 +21,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw '无法下载在线启动器。' }
   Rename-Item -LiteralPath (Join-Path $Root 'Jev.Launcher.exe') -NewName (Split-Path $Remote -Leaf)
  }
+ $BootstrapBytes=(Get-Item -LiteralPath $Remote).Length
+ if($BootstrapBytes -le 0 -or $BootstrapBytes -gt 15MB){throw "下载的 Jev.Launcher.exe 不是小体积在线引导程序：$([math]::Round($BootstrapBytes/1MB,2)) MiB。拒绝启动。"}
+ $Occupied=Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+ if($Occupied){throw "测试端口 $Port 已被占用（PID=$($Occupied.OwningProcess)），为避免把已有服务误判为下载成功，已停止测试。"}
  $Arguments = @();if($UpdateServer){$Arguments += '--update-server';$Arguments += $UpdateServer}
  Start-Process -FilePath $Remote -WorkingDirectory $Root -ArgumentList $Arguments | Out-Null
  $Deadline = (Get-Date).AddSeconds($InstallTimeoutSeconds)

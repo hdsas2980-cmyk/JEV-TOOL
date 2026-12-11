@@ -105,7 +105,7 @@ def drill(candidate: Path, source_database: Path, source_attendance: Path, evide
                 "JEV_HOST=127.0.0.1",
                 f"JEV_PORT={port}",
                 "JEV_COOKIE_SECURE=false",
-                "JEV_JWT_TTL_SECONDS=1800",
+                "JEV_JWT_TTL_SECONDS=28800",
                 "JEV_OCR_WARMUP=false",
                 "JEV_ATTENDANCE_SCHEDULER_ENABLED=false",
                 "JEV_ATTENDANCE_SCHEDULER_RUN_ON_STARTUP=false",

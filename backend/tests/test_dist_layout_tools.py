@@ -162,6 +162,16 @@ def online(tmp_path):
     return script, output, args
 
 
+def test_online_rejects_full_desktop_binary_as_bootstrap(online):
+    script, output, args = online
+    bootstrap = Path(args[3])
+    bootstrap.write_bytes(b"\0" * (15 * 1024 * 1024 + 1))
+    result = run(script, *args)
+    assert result.returncode != 0
+    assert "15 MiB" in result.stderr
+    assert not output.exists()
+
+
 def test_online_default_naming_components_and_manifest(online):
     script, output, args = online
     ok(run(script, *args))
@@ -334,7 +344,7 @@ def test_portable_template_has_no_retired_attendance_or_gui_collection_config(tm
     ok(run(ROOT / "scripts/New-JevPortableRelease.ps1", "-Bundle", bundle, "-OutputZip", target, "-Version", "0.3.7"))
     with zipfile.ZipFile(target) as archive:
         config = archive.read("jev-workspace/jev.env").decode("utf-8-sig")
-        assert "JEV_JWT_TTL_SECONDS=" in config
+        assert "JEV_JWT_TTL_SECONDS=28800" in config
         assert not any(key in config for key in ("JEV_ATTENDANCE_", "JEV_DINGTALK_", "JEV_COLLECTION_", "do-not-distribute"))
         assert "jev-workspace/sqlite.db" in archive.namelist()
         assert "jev-workspace/initial-data/sqlite.db" in archive.namelist()

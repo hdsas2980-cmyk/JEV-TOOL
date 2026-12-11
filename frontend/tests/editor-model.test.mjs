@@ -1,7 +1,7 @@
 import {confirmationText} from '../src/editor-model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clone, cleanConfig, detachSourceReferences, requiredMapping, syncTargetFields, localIssues, referencedFields, previewRecordKey, expressionText, hasExpression, mappingFilled, mappingChecks, setConfigPath, sourceBusinessField,confirmationRows,applyConfirmationReview,invalidateConfirmations,confirmationBindingChanged,confirmationReviewMatches,isTargetOrganizationCodeParameter,TARGET_ORGANIZATION_CODE_PATH,stepComplete} from '../src/editor-model.js';
+import {clone, cleanConfig, detachSourceReferences, requiredMapping, syncTargetFields, localIssues, referencedFields, previewRecordKey, expressionText, hasExpression, mappingFilled, mappingChecks, setConfigPath, sourceBusinessField,confirmationRows,applyConfirmationReview,invalidateConfirmations,confirmationBindingChanged,confirmationReviewMatches,isTargetOrganizationCodeParameter,TARGET_ORGANIZATION_CODE_PATH,stepComplete,renameSourceAlias,clearAccountBoundOrganizationMappings} from '../src/editor-model.js';
 const requiredRule={level:'interface_required',hard_required:true,source:'isolated target operation definition'};
 const catalog={field_authority:'target',fields:[{path:'Model.FNumber',label:'编号',required:true,requirement:requiredRule,scope:'header',value_type:'text'},{path:'Model.Entry[].FQty',label:'数量',required:true,requirement:requiredRule,scope:'detail',value_type:'decimal'},{path:'Model.FNote',label:'备注',required:false,scope:'header',value_type:'text'}]};
 const field=value=>({kind:'field',value});
@@ -48,7 +48,7 @@ test('修改配置后逐项重新确认绑定当前草稿，后续改动会撤�
 
 test('打开既有任务只核对约束，不自动添加空白必填行阻断草稿保存',()=>{const c=base();c.mappings=[{target:'Model.FNumber',expression:field('p.poNo'),scope:'header'}];const result=syncTargetFields(c,catalog,{addMissing:false});assert.equal(result.added,0);assert.equal(c.mappings.length,1);assert.equal(c.mappings[0].required,undefined);assert.equal(requiredMapping(c.mappings[0],catalog),true);assert.ok(!localIssues(c,{type:catalog}).some(e=>e.field==='required'));});
 
-test('更换目标对象后旧必填字段不再锁死，但必须显式报告不属于新对象',()=>{const c=base();const row={target:'Model.OldRequired',required:true,expression:field('p.poNo')};c.mappings=[row];assert.equal(requiredMapping(row,catalog),false);assert.ok(localIssues(c,{type:catalog}).some(e=>e.message.includes('不属于当前对象')));});
+test('更换目标对象后旧必填字段不再锁死，但必须显式报告不属于新对象',()=>{const c=base();const row={target:'Model.OldRequired',required:true,expression:field('p.poNo')};c.mappings=[row];assert.equal(requiredMapping(row,catalog),false);assert.ok(localIssues(c,{type:catalog}).some(e=>e.message.includes('不属于当前目标对象')));});
 
 import {targetBillType,setMappingExpression} from '../src/editor-model.js';
 test('已有单据类型映射回显基本信息，改变枚举同步填充行',()=>{
@@ -182,4 +182,45 @@ test('业务规则修订显示当前依据且保留原审计身份',()=>{
  const row={item:'旧状态规则',revised_item:'以任务筛选条件为准',confirmed:true,evidence:'用户本轮修订'};
  assert.equal(confirmationText(row),'以任务筛选条件为准');assert.equal(row.item,'旧状态规则');
  assert.equal(confirmationText({item:'原规则',revised_item:''}),'原规则');
+});
+
+test('来源别名默认回归实际表名且修改时同步JOIN、映射、筛选和业务字段',()=>{
+ const c=base();c.source_entities[1].name='UNITTABLE';c.source_entities[1].alias='unit_directory';c.detail_entity='unit_directory';
+ c.joins=[{left_entity:'i',left_field:'UnitID',right_entity:'unit_directory',right_field:'UnitID',join_type:'LEFT'}];
+ c.mappings=[{target:'Model.FUnit',expression:field('unit_directory.UnitID')}];
+ c.filters=[{kind:'comparison',value:'eq',args:[field('unit_directory.UnitID'),{kind:'constant',value:'x'}]}];
+ c.target_options.business_parameters={source:{business_field:'unit_directory.UnitID'}};c.editor_state={filter_text:'unit_directory.UnitID = 1',mapping_texts:[{target:'x',ast:'stale',text:'unit_directory.UnitID'}]};
+ assert.equal(renameSourceAlias(c,1,''),true);assert.equal(c.source_entities[1].alias,'');assert.equal(c.detail_entity,'UNITTABLE');
+ assert.equal(c.joins[0].right_entity,'UNITTABLE');assert.equal(c.mappings[0].expression.value,'UNITTABLE.UnitID');
+ assert.equal(c.filters[0].args[0].value,'UNITTABLE.UnitID');assert.equal(c.target_options.business_parameters.source.business_field,'UNITTABLE.UnitID');assert.equal(c.editor_state.filter_text,'UNITTABLE.UnitID = 1');assert.equal(c.editor_state.mapping_texts[0].text,'UNITTABLE.UnitID');
+});
+test('来源别名拒绝非法标识符和与其他来源实体冲突的名称',()=>{const c=base();assert.throws(()=>renameSourceAlias(c,1,'bad alias'),/别名仅支持/);assert.throws(()=>renameSourceAlias(c,1,'p'),/别名重复/);});
+test('来源查询别名修改后下方关联关系两侧实体名同步更新',()=>{const c=base();c.source_entities[0].alias='header';c.source_entities[1].name='UNITTABLE';c.source_entities[1].alias='unit_directory';c.joins=[{left_entity:'unit_directory',left_field:'ParentID',right_entity:'p',right_field:'ID',join_type:'LEFT'},{left_entity:'header',left_field:'UnitID',right_entity:'unit_directory',right_field:'UnitID',join_type:'LEFT'}];assert.equal(renameSourceAlias(c,1,'UNITTABLE'),true);assert.deepEqual(c.joins.map(j=>[j.left_entity,j.right_entity]),[['UNITTABLE','p'],['header','UNITTABLE']]);});
+test('参数引用和手工填写相同字面值时仍保持不同表达式节点',()=>{const parameter={kind:'target_parameter',value:'target.enum:[\"Model.FStatus\",\"Active\"]'},literal={kind:'constant',value:'Active'};assert.notDeepEqual(parameter,literal);assert.equal(expressionText(parameter),"目标参数('target.enum:[\"Model.FStatus\",\"Active\"]')");assert.equal(expressionText(literal),"'Active'");});
+
+test('更换目标连接前清除来源目标账套的组织常量而保留人工不同表达式',()=>{
+ const c=base();c.mappings=[
+  {target:'Model.FPurchaseOrgId.FNumber',expression:{kind:'constant',value:'100'}},
+  {target:'Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber',expression:{kind:'constant',value:'100'}},
+  {target:'Model.FStockOrgId.FNumber',expression:field('MMPO.stockOrg')}
+ ];
+ assert.equal(clearAccountBoundOrganizationMappings(c,'100'),2);
+ assert.deepEqual(c.mappings[0].expression,{kind:'field',value:''});
+ assert.deepEqual(c.mappings[1].expression,{kind:'field',value:''});
+ assert.deepEqual(c.mappings[2].expression,field('MMPO.stockOrg'));
+});
+
+test('目标目录大小写差异不否定原映射，也不生成重复项',()=>{
+  const c=base(),saved='Model.FPOOrderEntry[].FUnitID.FNumber',current='Model.FPOOrderEntry[].FUnitId.FNumber';
+  const type={field_authority:'target',fields:[{path:current,label:'单位',scope:'detail',requirement:requiredRule}]};
+  c.mappings=[{target:saved,scope:'detail',expression:field('i.unit')}];
+  assert.equal(requiredMapping(c.mappings[0],type),true);
+  assert.equal(mappingChecks(c,type).missing.length,0);
+  assert.equal(syncTargetFields(c,type).added,0);
+  assert.equal(c.mappings[0].target,saved);
+  assert.ok(!localIssues(c,{type}).some(issue=>issue.step==='mapping'));
+  c.mappings.push({...c.mappings[0],target:current});
+  assert.equal(localIssues(c,{type}).filter(issue=>issue.message.includes('重复')).length,2);
+  c.mappings.pop();c.mappings[0].target='Model.FPOOrderEntry[].FWrong.FNumber';
+  assert.equal(localIssues(c,{type}).filter(issue=>issue.message.includes('不属于当前目标对象')).length,1);
 });

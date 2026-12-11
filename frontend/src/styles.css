@@ -607,6 +607,10 @@ dialog::backdrop { background: var(--color-scrim); }
 .entity-table td small { color: var(--color-text-muted); font-size: 10px; }
 .entity-table input { width: 100%; height: 28px; border: 1px solid transparent; background: transparent; }
 .entity-table input:focus { border-color: var(--color-primary-border); background: var(--color-surface); }
+.entity-alias-field { display:block; min-width:0; }
+.entity-alias-field > span { display:block; color:var(--color-text-muted); font-size:10px; line-height:14px; }
+.entity-alias-field input { height:26px; padding:2px 5px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface); font-family:var(--font-mono,monospace); font-size:11px; }
+.entity-alias-field small { margin-top:1px; }
 .table-scroll { overflow: auto; border: 1px solid var(--color-border); }
 .join-table { min-width: 720px; }
 .join-table .picker-trigger, .entity-table .picker-trigger { width: 100%; min-width: 0; }
@@ -692,8 +696,8 @@ dialog::backdrop { background: var(--color-scrim); }
 .choice-dialog { width: min(720px,calc(100vw - 64px)); height: min(620px,calc(100vh - 64px)); padding: 0; overflow: hidden; }
 .choice-shell { display: grid; grid-template-rows: 56px 50px minmax(0,1fr) 58px; height: 100%; }
 .choice-search { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
-.choice-search label { display: flex; align-items: center; gap: 6px; flex: 1; border: 1px solid var(--color-border-strong); border-radius: 4px; padding-inline: 8px; }
-.choice-search input { width: 100%; height: 30px; border: 0; outline: 0; }
+.choice-search > .jev-search { flex: 1 1 auto; }
+.choice-search > [data-count] { flex: none; white-space: nowrap; }
 .choice-results { min-height: 0; overflow: auto; padding: 8px 12px; }
 .choice-item { display: grid; grid-template-columns: minmax(0,1fr) auto 20px; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 8px; border: 1px solid transparent; border-radius: 4px; background: transparent; text-align: left; }
 .choice-item:hover, .choice-item.selected { border-color: var(--color-primary-border); background: var(--color-primary-soft); }
@@ -943,8 +947,7 @@ dialog::backdrop { background: rgba(24,40,62,.42); }
 .expression-workspace { display: grid; grid-template-rows: 38px minmax(100px,1fr) 42px minmax(160px,180px); height: clamp(380px, 55vh, 540px); min-height: 0; overflow: hidden; border: 1px solid var(--color-border); background: var(--color-surface); }
 .expression-toolbar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 8px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-subtle); }
 .expression-toolbar .segment-control { flex: 0 0 auto; }
-.expression-search { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 90px; height: 28px; padding: 0 7px; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface); color: var(--color-text-muted); }
-.expression-search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 12px; }
+.expression-search { --jev-search-height: 28px; --jev-search-font: 12px; flex: 1; }
 .expression-results { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px; }
 .expression-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid transparent; border-radius: 4px; background: transparent; text-align: left; }
 .expression-item:hover { border-color: var(--color-primary-border); background: var(--color-primary-soft); }
@@ -1622,3 +1625,32 @@ dialog.task-editor-dialog.jev-dialog .editor-head { display:grid; grid-template-
 
 /* Keep input baselines aligned whether a field has contextual help or not. */
 .editor-field > span { display:flex; align-items:center; min-height:24px; }
+
+/* Integration expression directory and validation remain inside the modal viewport. */
+.expression-filter-directory { grid-template-rows: auto minmax(0,1fr); min-height: 0; }
+.expression-filter-directory .expression-toolbar { flex-direction: column; align-items: stretch; gap: 5px; padding: 6px 8px; }
+.expression-filter-directory .segment-control { display: flex; flex-wrap: wrap; width: 100%; min-width: 0; }
+.expression-filter-directory .segment-control button { flex: 1 0 auto; }
+.expression-filter-directory .expression-search { flex: none; min-width: 0; }
+.expression-filter-directory .expression-results { overflow-x: hidden; }
+.expression-group summary > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.expression-group summary > small { flex: 0 0 auto; }
+.expression-source-group .expression-item { padding-inline-start: 22px; }
+.expression-item code { max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+.expression-dialog .expression-mapping-mode { height: 100%; min-height: 0; border: 0; }
+.expression-dialog .expression-mapping-mode .expression-text textarea { min-height: 0; }
+.expression-dialog .expression-text { grid-template-rows: auto minmax(0,1fr) auto; }
+.expression-dialog .expression-result { max-height: 80px; overflow: auto; overflow-wrap: anywhere; }
+.expression-dialog .editor-foot { justify-content: flex-end; }
+.task-editor-dialog .task-editor-shell { grid-template-rows: 60px 68px minmax(0,1fr) auto; }
+.task-editor-dialog .task-editor-shell.readonly-mode { grid-template-rows: 60px minmax(0,1fr) auto; }
+.task-editor-dialog .editor-foot { gap: 6px 12px; padding-block: 6px; }
+.task-editor-dialog .editor-foot .editor-actions { flex: 0 1 auto; min-width: 0; justify-content: flex-end; margin-inline-start: auto; }
+.task-editor-dialog .editor-foot .editor-actions button { flex: 0 0 auto; white-space: nowrap; }
+.step-validation-summary { flex: 0 0 auto; padding: 6px 10px; }
+.step-validation-summary summary { width: fit-content; cursor: pointer; }
+.step-validation-summary li { overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .task-editor-dialog .editor-foot { flex-wrap: wrap; }
+  .task-editor-dialog .editor-foot .editor-feedback { flex-basis: 100%; }
+}

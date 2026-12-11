@@ -19,6 +19,8 @@ $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 if([IO.Path]::GetFileName($OutputDirectory.TrimEnd('\','/')) -ne "$ReleaseId-remote"){throw 'OutputDirectory must be named <ReleaseId>-remote'}
 if(Test-Path -LiteralPath $OutputDirectory){throw 'OutputDirectory already exists; never overwrite published assets'}
 $PortableZip=(Resolve-Path -LiteralPath $PortableZip).Path;$BootstrapExe=(Resolve-Path -LiteralPath $BootstrapExe).Path
+$BootstrapBytes=(Get-Item -LiteralPath $BootstrapExe).Length
+if($BootstrapBytes -le 0 -or $BootstrapBytes -gt 15MB){throw "Jev.Launcher.exe 必须是在线引导下载器（不超过 15 MiB）；当前文件 $([math]::Round($BootstrapBytes/1MB,2)) MiB，疑似误用了完整桌面主程序。"}
 Add-Type -AssemblyName System.IO.Compression
 # A filename must never relabel a different frozen build.
 $Archive=[IO.Compression.ZipFile]::OpenRead($PortableZip)

@@ -66,7 +66,7 @@ $env:PYTHONPATH = 'E:\jev狗头军师\Jev-workspace\backend\src'
 
 首次安装通过 GUI「账户与部署」设置用户名和密码。默认用户名为 `admin`，没有共享默认密码。修改或忘记密码使用本机重置操作；密码不可查询原文。新密码为12～256字符，确认后旧 JWT 立即失效。主机身份保存于运行根目录 `.auth/identity.json`：Argon2密码哈希、签名密钥、撤销记录；Windows密钥由当前账户DPAPI保护。不要提交、公开分发或跨机器直接复制该目录。
 
-`POST /v1/auth/login`，JSON `{"username":"admin","password":"自己的密码"}`，取得 `access_token`、`token_type=bearer`、`expires_in`。随后模块请求统一携带 `Authorization: Bearer <access_token>`。默认有效期1800秒，可由GUI调整 `JEV_JWT_TTL_SECONDS`（300～86400）；到期重新登录，不提供refresh token。`/v1/workspace/login`是相同实现的别名，也必须填写用户名。
+`POST /v1/auth/login`，JSON `{"username":"admin","password":"自己的密码"}`，取得 `access_token`、`token_type=bearer`、`expires_in`。随后模块请求统一携带 `Authorization: Bearer <access_token>`。默认有效期28800秒（8小时），可由GUI调整 `JEV_JWT_TTL_SECONDS`（300～86400）；到期重新登录，不提供refresh token。`/v1/workspace/login`是相同实现的别名，也必须填写用户名。
 
 旧 API-Key 换 Token、URL `access_token`、开发免登录均废除；旧 `/v1/auth/tokens` 仅返回410迁移说明。已有旧管理员哈希/口令首次启动迁入本机身份文件，旧主机配置项退出；升级前必须完整备份旧数据与配置，不用旧运行时直接打开已迁移目录。
 

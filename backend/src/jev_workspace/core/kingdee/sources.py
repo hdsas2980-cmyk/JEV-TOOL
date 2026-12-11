@@ -292,7 +292,7 @@ class SourceMappings:
     @measured("source_assembly")
     def integration_preview(self, config, *, record_key=None, after_key=None,
                             document_limit=20, row_limit=2000, now=None, evaluation_id="preview",
-                            canonical_record_key=False, field_catalog=None) -> dict:
+                            canonical_record_key=False, field_catalog=None, organizations=None) -> dict:
         from jev_workspace.core.integrations.business_parameters import (
             apply_business_parameters,
         )
@@ -315,7 +315,7 @@ class SourceMappings:
         units = self.delivery.targets.unit_snapshot(config) if uses_target_units(config) else None
         result = preview_page(config, plan, self.reader.integration_sample(source, plan),
                               document_limit=document_limit, now=now, evaluation_id=evaluation_id,
-                              unit_snapshot=units, field_catalog=field_catalog)
+                              unit_snapshot=units, field_catalog=field_catalog, organizations=organizations)
         if units is not None:
             result["unit_snapshot_digest"] = units.digest
         result["target_observation"] = ({key: field_catalog.get(key) for key in (

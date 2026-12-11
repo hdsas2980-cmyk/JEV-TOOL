@@ -30,7 +30,7 @@ def test_management_requires_login_and_key_exchange_is_retired(client):
     token=client.post("/v1/auth/login",json={"username":"admin","password":PASSWORD}).json()["access_token"]
     assert client.get("/v1/integration/tasks",headers={"Authorization":"Bearer "+token}).status_code==200
     clock=client.get("/v1/auth/token-clock",headers={"Authorization":"Bearer "+token})
-    assert clock.status_code==200 and clock.json()["ttl_seconds"]==1800
+    assert clock.status_code==200 and clock.json()["ttl_seconds"]==28800
     assert token not in clock.text
 
 
@@ -50,7 +50,7 @@ def test_login_cookie_flags_and_safe_validation(client):
     assert client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD}, headers={"Origin": "http://evil.invalid"}).status_code == 403
     r = client.post("/v1/workspace/login", json={"username": "admin", "password": PASSWORD})
     flags = r.headers["set-cookie"]
-    assert "HttpOnly" in flags and "SameSite=strict" in flags and "Max-Age=1800" in flags
+    assert "HttpOnly" in flags and "SameSite=strict" in flags and "Max-Age=28800" in flags
     assert admin_cookie(r) != r.json()["csrf_token"]
 
 

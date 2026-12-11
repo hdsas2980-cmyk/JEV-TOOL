@@ -2,7 +2,7 @@
    New/migrated views use shared/form-components.js; this bridge preserves event contracts. */
 .jev-controls { --jev-control-height:32px; --jev-control-font:13px; }
 .jev-controls :is(.mapping-editor-row,.entity-table,.params-table) { --jev-control-height:28px; --jev-control-font:12px; }
-.jev-controls input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not(.el-input__inner):not(.el-select__input),
+.jev-controls input:not(.jev-search__input):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden]):not(.el-input__inner):not(.el-select__input),
 .jev-controls select:not([multiple]) {
   box-sizing:border-box; min-width:0; height:var(--jev-control-height); min-height:var(--jev-control-height);
   padding:0 10px; padding-inline:var(--jev-control-padding-inline,10px); border:1px solid var(--color-border-strong,#dcdfe6); border-radius:4px;
@@ -13,7 +13,7 @@
 .jev-controls .collection-form label > :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { width:100%; }
 .jev-controls :is(.editor-field,.field) > textarea,
 .jev-controls .collection-form textarea { box-sizing:border-box; padding:8px 10px; border:1px solid var(--color-border-strong,#dcdfe6); border-radius:4px; background:var(--color-surface,#fff); color:var(--color-text,#303133); font-size:13px; line-height:1.6; }
-.jev-controls :is(input,select,textarea):not(.el-input__inner):not(.el-select__input):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:1px; border-color:var(--color-primary,#00875f); }
+.jev-controls :is(input,select,textarea):not(.jev-search__input):not(.el-input__inner):not(.el-select__input):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:1px; border-color:var(--color-primary,#00875f); }
 .jev-controls :is(input,textarea)::placeholder { color:var(--color-text-muted,#909399); }
 .jev-controls :is(input,select,textarea):disabled { cursor:not-allowed; background:var(--color-disabled-bg,#f5f7fa); color:var(--color-text-secondary,#606266); }
 .jev-controls input[readonly]:not(.el-input__inner):not(.el-select__input) { background:var(--color-surface-subtle,#fafafa); color:var(--color-text-secondary,#606266); }
@@ -24,3 +24,25 @@
 .jev-controls :is(.button.primary,.btn.primary):hover:not(:disabled) { background:var(--color-primary-hover,#007a55); }
 .jev-controls :is(.button,.btn):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:2px; }
 @media (prefers-reduced-motion:reduce) { .jev-controls :is(.button,.btn,input,select) { transition:none; } }
+
+/* Search composite: no native border, background or ring on the inner input.
+   The same contract is loaded into document dialogs and the gateway shadow root. */
+.jev-controls .jev-search {
+  box-sizing:border-box; display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center;
+  min-width:0; height:var(--jev-search-height,var(--size-control,32px)); padding-inline:var(--space-2,8px); gap:var(--space-2,8px);
+  border:1px solid var(--color-border-strong,#dcdfe6); border-radius:var(--radius-sm,4px);
+  background:var(--color-surface,#fff); color:var(--color-text-muted,#606266); cursor:text;
+}
+.jev-controls .jev-search:hover { border-color:var(--color-primary-border,#8cc8b7); }
+.jev-controls .jev-search:focus-within {
+  border-color:var(--color-focus,#00875f); box-shadow:inset 0 0 0 1px var(--color-focus,#00875f); color:var(--color-focus,#00875f);
+}
+.jev-controls .jev-search > .jev-search__input {
+  appearance:none; box-sizing:border-box; display:block; min-width:0; width:100%; height:100%; min-height:0;
+  margin:0; padding:0; border:0; border-radius:0; outline:none; box-shadow:none; background:transparent;
+  color:var(--color-text,#303133); font-family:var(--font-ui,system-ui); font-size:var(--jev-search-font,var(--jev-control-font,13px));
+}
+.jev-controls .jev-search > .jev-search__input:disabled { cursor:not-allowed; color:var(--color-text-muted,#606266); }
+@media (forced-colors:active) {
+  .jev-controls .jev-search:focus-within { outline:2px solid Highlight; outline-offset:-2px; }
+}

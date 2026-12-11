@@ -15,7 +15,7 @@ class Settings:
     deployment_profile: str = "production"
     secure_cookie: bool = False
     warmup_ocr: bool = False
-    session_seconds: int = 1800
+    session_seconds: int = 28800
     dev_auto_login: bool = False
     frontend_dir: Path | None = None
     gateway_enabled: bool = False
@@ -43,7 +43,7 @@ class Settings:
                    deployment_profile=os.getenv("JEV_DEPLOYMENT_PROFILE", "production").lower(),
                    secure_cookie=os.getenv("JEV_COOKIE_SECURE", "false").lower() == "true",
                    warmup_ocr=os.getenv("JEV_OCR_WARMUP", "false").lower() == "true",
-                   session_seconds=int(os.getenv("JEV_JWT_TTL_SECONDS", "1800")),
+                   session_seconds=int(os.getenv("JEV_JWT_TTL_SECONDS", "28800")),
                    dev_auto_login=False,
                     gateway_enabled=os.getenv("JEV_GATEWAY_ENABLED", "false").lower() == "true",
                     gateway_allow_writes=os.getenv("JEV_GATEWAY_ALLOW_WRITES", "false").lower() == "true",
