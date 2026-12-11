@@ -284,7 +284,8 @@ def prepare_target_configuration(targets, config, *, allow_unbound=True):
     if not config.target_profile_id and not allow_unbound:
         raise ValueError("任务未绑定目标连接，不能以离线目录授权执行。")
     try:
-        catalog = refresh_target_catalog(targets, config.to_dict(), include_value_directories=False) if config.target_profile_id else None
+        from jev_workspace.core.integrations.target_parameters import needs_target_value_directories
+        catalog = refresh_target_catalog(targets, config.to_dict(), include_value_directories=needs_target_value_directories(config)) if config.target_profile_id else None
     except Exception:  # noqa: BLE001 - do not leak target connection/driver diagnostics
         raise ValueError("目标字段读取失败；请核对目标连接、账套、表单和只读权限。未以本地清单替代，未开始投递。") from None
     resolved = apply_business_parameters(config, field_catalog=catalog)

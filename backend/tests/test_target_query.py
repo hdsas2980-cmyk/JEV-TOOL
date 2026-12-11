@@ -307,3 +307,13 @@ def test_api_failures_sanitized_not_misreported_as_not_found(client, app, monkey
     assert result.json()["details"]["new_dispatch_started"] is False
     assert "private-secret" not in result.text
     service.store.close()
+
+
+def test_view_entry_id_alias_for_declared_business_entry():
+    reader = Reader()
+    reader.metadata["Entrys"][1].update(EntityType="EntryEntity", EntryPkFieldName="FEntryID")
+    reader.model["Entries"] = [{"Id": 289424, "Seq": 1, "MaterialId": {"Id": 777}}]
+    reader.metadata["Entrys"].append({"EntityType": "SubHeadEntity", "Key": "Finance", "EntryName": "Finance", "EntryPkFieldName": "FEntryID"})
+    reader.model["Finance"] = [{"Id": 999}]
+    result = read_target_document(reader, "BD_STOCK", "warehouse", target_id="120590")
+    assert result["kingdee_entry_ids"] == [{"entity": "FEntity", "entry_id": "289424", "index": 0}]

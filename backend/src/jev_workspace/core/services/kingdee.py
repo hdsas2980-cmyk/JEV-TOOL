@@ -342,12 +342,16 @@ class KingdeeService:
                     "未绑定目标连接；当前仅为离线目标结构预览。"
                 )
         except ValueError as error:
-            result = {"status": "failed", "documents": [], "errors": [str(error)]}
-        except Exception:  # noqa: BLE001 - keep connection secrets out of persisted diagnostics
+            message = " ".join(str(error).split())[:500]
             result = {
-                "status": "failed",
-                "documents": [],
-                "errors": ["预览内部错误，请检查来源连接和本地运行环境。"],
+                "status": "failed", "documents": [], "errors": [message],
+                "issues": [{"code": "preview_validation_failed", "stage": "preview", "message": message}],
+            }
+        except Exception:  # noqa: BLE001 - keep connection secrets out of persisted diagnostics
+            message = "预览内部错误，请检查来源连接和本地运行环境。"
+            result = {
+                "status": "failed", "documents": [], "errors": [message],
+                "issues": [{"code": "preview_internal_error", "stage": "preview", "message": message}],
             }
         return result
 
@@ -952,14 +956,40 @@ class KingdeeService:
                 or result.get("has_more")
                 or len(result.get("documents", [])) != 1
             ):
+                preview_errors = [
+                    " ".join(str(item).split())[:500]
+                    for item in (result.get("errors") or [])
+                    if str(item).strip()
+                ][:20]
+                preview_issues = [
+                    item for item in (result.get("issues") or [])
+                    if isinstance(item, dict) and str(item.get("message") or "").strip()
+                ][:20]
+                if preview_errors:
+                    reason = preview_errors[0]
+                elif result.get("has_more"):
+                    reason = "来源读取窗口未覆盖完整单据，无法确定全部分录。"
+                elif len(result.get("documents", [])) != 1:
+                    reason = f"本次触发应生成一张单据，实际生成 {len(result.get('documents', []))} 张。"
+                else:
+                    reason = f"报文组装状态为 {result.get('status') or '未返回'}。"
+                message = f"JEV 未生成可投递报文：{reason}未调用金蝶。"
                 raise KingdeeRequestError(
-                    "来源单据未通过完整性校验，未执行写入。",
+                    message,
                     code="source_document_incomplete",
                     details={
                         "stage": "source_validation",
                         "step": "preview",
                         "field": "source_document",
-                        "action": "在任务第五步使用同一 RecordID 读取预览并查看错误列表。",
+                        "action": "在任务第五步使用同一 RecordID 读取预览，并按下方问题列表修正来源字段、关联或映射后重试。",
+                        "blocking_scope": "jev_source_validation",
+                        "blocking_reason": "JEV 在来源预览未能生成一张完整目标报文，因此强制阻断；本次未调用金蝶。",
+                        "preview_status": result.get("status"),
+                        "preview_errors": preview_errors,
+                        "issues": preview_issues,
+                        "matched_count": result.get("matched_count", 0),
+                        "document_count": len(result.get("documents", [])),
+                        "has_more": bool(result.get("has_more")),
                         "new_dispatch_started": False,
                         "manual_review_required": False,
                     },

@@ -331,8 +331,12 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                  evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None) -> dict:
     """A bounded sample is never a dispatch authorization or full-data validation."""
     validate_target(config, field_catalog=field_catalog)
+    # Only target-operation interface requirements are JEV-side value blockers.
+    # Business-required, recommended and ordinary optional fields are assembled
+    # as-is and are validated by Kingdee during Save/Submit/Audit.
     required_paths = {str(field.get("path")).casefold() for field in (field_catalog or {}).get("fields", [])
-                      if field.get("path") and field.get("required") is True}
+                      if field.get("path") and (field.get("requirement", {}).get("hard_required") is True
+                                                  or field.get("requirement", {}).get("level") == "interface_required")}
     clock = now or datetime.now().astimezone()
     variables = {"当前日期": clock.date(), "当前日期时间": clock, "当前时间": clock.time(),
                  "当前执行批次号": evaluation_id, "当前配置编号": config.id, "上次成功执行时间": None}
@@ -350,13 +354,15 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
         "truncated": len(rows) > plan.limit, "source_fields": list(plan.fields),
         "source_rows": [{"fields": _source_preview_row(row, plan), "matched": False}
                         for row in rows[:plan.limit]],
-        "documents": [], "target_operations": [], "errors": [],
+        "documents": [], "target_operations": [], "errors": [], "issues": [],
         "warnings": ["仅对限量来源样本在本地执行筛选；无匹配不代表数据库中不存在匹配记录。",
                      "字段存在、报文组装与目标业务校验是不同结论；预览通过不代表目标保存、提交或审核通过。"],
     }
     if result["truncated"]:
         result["status"] = "blocked"
-        result["errors"].append("来源样本超过上限，可能截断单据明细；已停止生成目标报文。")
+        message = "来源样本超过上限，可能截断单据明细；已停止生成目标报文。"
+        result["errors"].append(message)
+        result["issues"].append({"code": "source_sample_limit", "stage": "source_validation", "message": message})
         return result
     detail_mappings = [mapping for mapping in config.mappings if mapping.scope == "detail"]
     root = config.source_entities[0]
@@ -396,7 +402,10 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                     continue
                 try:
                     value = target_value(evaluate(mapping.expression, fields, row_variables), mapping.target_type,
-                                         required=mapping.required or mapping.target.casefold() in required_paths,
+                                         # Business-required/nullability validation belongs to the
+                                         # target operation. Only confirmed interface-required paths
+                                         # are blocked before dispatch.
+                                         required=mapping.target.casefold() in required_paths,
                                          preserve_decimals=preserve_decimals)
                 except ValueError as error:
                     raise ValueError(f"目标 {mapping.target}：{error}") from error
@@ -408,22 +417,30 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                     _put(detail, field, value)
                 else:
                     _put(header, mapping.target, value)
-            if key in groups and not detail_mappings:
-                raise ValueError("主实体唯一键重复或关联产生多行；未配置聚合规则，不能静默去重。")
-            group = groups.setdefault(key, {"header": header, "details": [], "keys": set(), "path": detail_path,
+            group = groups.setdefault(key, {"header": header, "details": [], "keys": {}, "path": detail_path,
                                             "source_fid": source_fid})
+            # Do not guess which header to submit if the same root produces
+            # contradictory mapped values. Identical header projections are fine.
             if header != group["header"]:
-                raise ValueError("同一主键的单据头值不一致，禁止静默取第一行。")
+                raise ValueError(f"来源 {root_key}={key} 的映射表头不一致；请检查 JOIN 是否匹配多个不同表头值。")
             if push and source_fid != group["source_fid"]:
                 raise ValueError("同一来源单据的 Push FID 不一致，禁止选择第一行继续。")
             if detail_mappings:
                 entry_key = row.get(detail_key)
-                if entry_key is None or entry_key in group["keys"]:
-                    raise ValueError("明细唯一键为空或关联导致重复明细，请修正关系。")
-                group["keys"].add(entry_key)
+                if entry_key is not None and entry_key in group["keys"]:
+                    if group["keys"][entry_key] != detail:
+                        raise ValueError(f"来源明细 {detail_key}={entry_key} 映射出不同分录；请检查 JOIN 关系。")
+                    # The very same source entry and payload was returned twice
+                    # by a lookup JOIN. Do not double its financial quantity.
+                    result["warnings"].append(f"来源明细 {detail_key}={entry_key} 重复且映射相同，保留一条分录。")
+                    continue
+                if entry_key is not None:
+                    group["keys"][entry_key] = detail
                 group["details"].append(detail)
         except ValueError as error:
-            result["errors"].append(f"样本第 {index} 行：{error}")
+            message = f"样本第 {index} 行：{error}"
+            result["errors"].append(message)
+            result["issues"].append({"code": "source_row_invalid", "stage": "source_validation", "row": index, "message": message})
     if result["errors"]:
         result["status"] = "failed"
         return result
@@ -489,7 +506,9 @@ def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     has_more = overflow or len(groups) > document_limit
     if boundary_error or (overflow and not selected_groups):
         result.update(status="blocked", documents=[], matched_count=0)
-        result["errors"].append(boundary_error or "单张单据超过单页行数上限，无法证明明细完整；请按主键检查或调整来源视图。")
+        message = boundary_error or "单张单据超过单页行数上限，无法证明明细完整；请按主键检查或调整来源视图。"
+        result["errors"].append(message)
+        result["issues"].append({"code": "source_document_boundary", "stage": "source_validation", "message": message})
     can_continue = bool(selected_groups) and has_more and result["status"] in {"sample_validated", "empty"}
     result.update(
         source_document_count=len(selected_groups), source_count=len(selected),

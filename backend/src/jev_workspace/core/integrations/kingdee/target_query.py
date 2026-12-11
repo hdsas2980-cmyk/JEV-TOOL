@@ -32,7 +32,7 @@ def _entry_identities(metadata, model):
     """Extract only entry IDs declared by target entity metadata."""
     result = []
     for entity in metadata.get("Entrys", []):
-        if not isinstance(entity, dict) or str(entity.get("EntityType", "")).casefold() == "headentity":
+        if not isinstance(entity, dict) or str(entity.get("EntityType", "")).strip().casefold() in {"headentity", "subheadentity"}:
             continue
         pk = entity.get("EntryPkFieldName")
         if not isinstance(pk, str) or not pk:
@@ -41,8 +41,14 @@ def _entry_identities(metadata, model):
         rows = next((model.get(prop) for prop in props if isinstance(model.get(prop), list)), None)
         if isinstance(rows, list):
             for index, row in enumerate(rows):
-                if isinstance(row, dict) and type(row.get(pk)) in (str, int) and str(row[pk]).strip():
-                    result.append({"entity": entity.get("Key"), "entry_id": str(row[pk]), "index": index})
+                if not isinstance(row, dict):
+                    continue
+                # QueryBusinessInfo names the physical PK (e.g. FEntryID),
+                # while Kingdee View serializes that entity identity as Id.
+                # Use the declared entity, not arbitrary nested Id values.
+                identity = row.get(pk) if pk in row else row.get("Id")
+                if type(identity) in (str, int) and str(identity).strip() and str(identity) != "0":
+                    result.append({"entity": entity.get("Key"), "entry_id": str(identity), "index": index})
     return result
 
 

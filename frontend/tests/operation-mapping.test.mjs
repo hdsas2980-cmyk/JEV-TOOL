@@ -38,5 +38,6 @@ test('mapping markup keeps target paths/types read-only and preserves editor eve
  assert.match(view,/data-edit-expression=/);assert.match(view,/data-mapping-row=/);
  assert.doesNotMatch(view,/data-path="mappings\/\$\{i\}\/(target|scope)"/);
  assert.match(view,/\!valueType\?/); // Unknown conversion only, never overwrite known target type.
+ assert.match(view,/mappingRequirementDisplay/);assert.match(view,/mapping-nullability/);assert.match(view,/<th>允许为空<\/th>/);assert.doesNotMatch(view,/调整填写要求|data-path=\"mappings\/\$\{i\}\/required/);
  assert.doesNotMatch(view,/未验证协议|不是目标操作契约|无已确认默认值|约束待核对/);
 });

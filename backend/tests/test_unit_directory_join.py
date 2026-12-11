@@ -66,7 +66,7 @@ def test_missing_document_unitid_is_not_hidden_by_material_fallback(audit):
     assert result["target_business_acceptance"] == "not_proven_by_join_audit"
 
 
-def test_generic_preview_supports_current_and_base_from_one_source_unitid():
+def test_generic_preview_supports_current_and_base_from_one_source_unitid_and_forwards_missing():
     task = {"id": "unit-directory-test", "name": "test", "target_system": "kingdee", "target_type": "material",
             "source_id": "test", "source_database": "YP", "target_account": "test", "target_profile_id": "test", "target_actions": ["Save"],
             "source_entities": [{"kind": "table", "schema": "dbo", "name": "WMM", "alias": "m", "key": "RecordID"},
@@ -88,4 +88,5 @@ def test_generic_preview_supports_current_and_base_from_one_source_unitid():
     assert model["SubHeadEntity3"]["FPurchaseUnitId"]["FNumber"] == "tiao"
     assert result["target_written"] is False  # Assembly evidence, not Kingdee Save evidence.
     missing = preview_rows(config, plan, [{"m.RecordID": 2, "m.UnitID": None, "u.UnitID": None, "u.UnitID2": None}])
-    assert missing["errors"] and not missing["documents"]
+    assert missing["errors"] == [] and len(missing["documents"]) == 1
+    assert missing["documents"][0]["data"]["Model"]["SubHeadEntity"]["FBaseUnitId"]["FNumber"] is None

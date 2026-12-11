@@ -494,3 +494,15 @@ def test_apifox_writeback_schema_inlines_entry_identity_for_response_validation(
     assert item["required"] == ["entry_id", "index"]
     assert item["properties"]["entry_id"]["type"] == "string"
     assert item["properties"]["index"]["minimum"] == 0
+
+
+def test_external_writeback_returns_target_business_rejection():
+    payload = _external_writeback_payload(outbox_values(
+        status="failed", kingdee_save_status="failed",
+        error_code="kingdee_save_failed", error_message="采购单位不能为空"))
+    assert payload["failed_operation"] == "save"
+    assert payload["error_message"] == "采购单位不能为空"
+    private = _external_writeback_payload(outbox_values(
+        status="failed", kingdee_save_status="failed", error_code="kingdee_auth_failed",
+        error_message="credential detail"))
+    assert "credential detail" not in private["error_message"]

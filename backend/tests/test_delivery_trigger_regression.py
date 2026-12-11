@@ -152,6 +152,30 @@ def test_confirmed_deleted_target_allows_new_command(monkeypatch, automatic):
     service.close()
 
 
+def test_source_validation_block_includes_preview_reason_and_scope(monkeypatch):
+    service, target = configured_service(monkeypatch)
+    service.sources.integration_preview = lambda config, **kwargs: {
+        "status": "failed",
+        "errors": ["样本第 1 行：目标 Model.FUnitID：值不能为空。"],
+        "issues": [{
+            "code": "source_row_invalid", "stage": "source_validation", "row": 1,
+            "message": "样本第 1 行：目标 Model.FUnitID：值不能为空。",
+        }],
+        "has_more": False,
+        "documents": [],
+        "matched_count": 1,
+    }
+    with pytest.raises(KingdeeRequestError) as error:
+        trigger(service)
+    assert error.value.code == "source_document_incomplete"
+    assert "FUnitID" in str(error.value)
+    assert error.value.details["blocking_scope"] == "jev_source_validation"
+    assert error.value.details["preview_errors"] == ["样本第 1 行：目标 Model.FUnitID：值不能为空。"]
+    assert error.value.details["issues"][0]["code"] == "source_row_invalid"
+    assert not target.calls
+    service.close()
+
+
 def test_source_change_after_target_preflight_still_blocks_save(monkeypatch):
     service, target = configured_service(monkeypatch)
     states = iter([{}, {}, {"changed": True}])

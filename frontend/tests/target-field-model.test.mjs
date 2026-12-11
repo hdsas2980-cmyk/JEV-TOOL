@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {targetRequirement,targetCanMap,targetPickerItems,targetRequiredActive} from '../src/target-field-model.js';
+import {targetRequirement,targetCanMap,targetPickerItems,targetRequiredActive,mappingRequirementDisplay} from '../src/target-field-model.js';
 import {syncTargetFields,mappingChecks,localIssues} from '../src/editor-model.js';
 const field=(extra={})=>({path:'Model.FCustom',available:true,mapping_supported:true,scope:'header',...extra});
 test('historical required flags and form-required advice are not API required evidence',()=>{
@@ -47,9 +47,30 @@ test('target definitions are read-only; conversion is not a target-type selector
  assert.ok(source.includes('第${i+1}行值转换'));
 });
 
-test('task nonempty conversion check is shown separately from target requirement',async()=>{
+test('mapping allow-empty is readonly and follows only explicit target interface requirements',()=>{
+ const businessRequired=field({requirement:{level:'business_required',hard_required:false}});
+ assert.equal(mappingRequirementDisplay(businessRequired,{required:true}).allowEmpty,true);
+ const optional=mappingRequirementDisplay(field({requirement:{level:'optional',hard_required:false}}),{required:true});
+ assert.equal(optional.allowEmpty,true); assert.equal(optional.nullabilityLabel,'允许为空');
+ const apiRequired=mappingRequirementDisplay(field({requirement:{level:'interface_required',hard_required:true}}));
+ assert.equal(apiRequired.allowEmpty,false); assert.equal(apiRequired.nullabilityLabel,'');
+});
+
+test('mapping requirement UI has one compact readonly allow-empty control',async()=>{
  const {readFile}=await import('node:fs/promises');
  const source=await readFile(new URL('../src/mapping-view.js',import.meta.url),'utf8');
- assert.ok(source.includes('本任务的空值检查，不代表目标接口必填'));
- assert.ok(source.includes('第${i+1}行任务非空检查'));
+ assert.ok(source.includes('<th>允许为空</th>'));
+ assert.ok(source.includes('disabled><span>允许为空</span>'));
+ assert.ok(!source.includes('调整填写要求'));
+ assert.ok(!source.includes('data-path=\"mappings/${i}/required\"'));
+});
+
+test('rendered requirement cell omits classification copy and cannot edit nullability',async()=>{
+ const {renderMappingView}=await import('../src/mapping-view.js');
+ const field={path:'Model.Code',label:'编码',scope:'header',value_type:'text',available:true,mapping_supported:true,requirement:{level:'business_required',hard_required:false}};
+ const html=renderMappingView({mappings:[{target:field.path,target_type:'text',scope:'header',required:true,expression:{kind:'constant',value:'A'}}]},{operation:'Save',fields:[field]},{},[]);
+ const cell=html.match(/<td><label class=\"mapping-nullability[\s\S]*?<\/label><\/td>/)?.[0];
+ assert.ok(cell);assert.match(cell,/type=\"checkbox\"[^>]*checked disabled/);assert.match(cell,/>允许为空<\/span>/);
+ assert.doesNotMatch(cell,/业务必填|按业务选择|不允许为空|data-path/);
+ assert.doesNotMatch(html,/调整填写要求/);
 });

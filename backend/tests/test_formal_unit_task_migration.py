@@ -155,7 +155,7 @@ def test_editor_ast_is_regenerated_and_unrelated_expression_spelling_preserved(m
 
 
 @pytest.mark.parametrize("kind", ["material", "purchase_order", "purchase_in_stock", "purchase_return", "other_out_stock", "production_return"])
-def test_actual_planner_assembly_keeps_unit_roles_quantity_and_missing_unit_failure(migration, kind):
+def test_actual_planner_assembly_keeps_unit_roles_and_forwards_missing_unit(migration, kind):
     from jev_workspace.core.integrations.preview import build_read_plan, preview_rows
     value = migration.transform(task(migration, kind))
     header = value["source_entities"][0]["alias"]
@@ -190,7 +190,10 @@ def test_actual_planner_assembly_keeps_unit_roles_quantity_and_missing_unit_fail
     row["UNITTABLE.UnitID"] = None
     row["UNITTABLE.UnitID2"] = None
     missing = preview_rows(config, plan, [row])
-    assert missing["errors"] and not missing["documents"]
+    # A missing business value is not a JEV-side source-integrity blocker.
+    # The assembled payload is forwarded so Kingdee can return its authoritative
+    # operation error instead of forcing the caller to guess a local rule.
+    assert missing["errors"] == [] and len(missing["documents"]) == 1
 
 
 @pytest.mark.parametrize('kind', ['material','purchase_order','purchase_in_stock','purchase_return','other_out_stock','production_return'])

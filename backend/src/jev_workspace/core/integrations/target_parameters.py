@@ -148,16 +148,33 @@ def parameter_values_for_preview(config, field_catalog: dict[str, Any] | None, o
     return values
 
 
-def needs_organization_directory(config) -> bool:
-    """Return whether the saved expressions use account-bound organization references."""
+def _uses_parameter_prefix(config, prefixes: tuple[str, ...]) -> bool:
+    """Inspect only execution expressions, not editor text or omitted defaults."""
     from jev_workspace.core.integrations.configuration import IntegrationConfig
     value = config.to_dict() if isinstance(config, IntegrationConfig) else config
+
     def visit(node):
         if isinstance(node, dict):
-            if node.get("kind") == "target_parameter" and str(node.get("value", "")).startswith("target.organization:"):
+            if node.get("kind") == "target_parameter" and str(node.get("value", "")).startswith(prefixes):
                 return True
             return any(visit(child) for child in node.values())
         if isinstance(node, list):
             return any(visit(child) for child in node)
         return False
-    return visit(value.get("mappings", [])) or visit(value.get("filters", []))
+
+    mappings = [row.get("expression") for row in value.get("mappings", []) if not row.get("use_target_default")]
+    options = value.get("target_options", {})
+    return visit(mappings) or visit(value.get("filters", [])) or visit(options.get("shared_context")) or visit(options.get("push"))
+
+
+def needs_organization_directory(config) -> bool:
+    """Return whether execution needs the current account's organization directory."""
+    from jev_workspace.core.integrations.configuration import IntegrationConfig
+    value = config.to_dict() if isinstance(config, IntegrationConfig) else config
+    selected = value.get("target_options", {}).get("business_parameters", {}).get("target", {}).get("organization_code")
+    return bool(selected) or _uses_parameter_prefix(config, ("target.organization:",))
+
+
+def needs_target_value_directories(config) -> bool:
+    """Load remote enumeration/reference catalogs only when expressions use them."""
+    return _uses_parameter_prefix(config, ("target.reference:", "target.bill_type:"))

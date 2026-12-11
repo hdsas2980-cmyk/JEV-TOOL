@@ -50,6 +50,10 @@ def _external_writeback_payload(result: dict, *, include_target_data: bool = Fal
     command_id = result.get("command_id") or result.get("outbox_id")
     failed_operation = next((op for op in ("push", "save", "submit", "audit")
                              if result.get(f"kingdee_{op}_status") in {"failed", "unknown"}), None)
+    error_code = result.get("error_code")
+    business_rejection = error_code in {"kingdee_save_failed", "kingdee_group_save_failed",
+                                       "kingdee_submit_failed", "kingdee_audit_failed", "kingdee_push_failed"}
+    rejection_detail = " ".join(str(result.get("error_message") or "").split())[:500] if business_rejection else ""
     payload = {
         "contract_version": 2,
         "task_id": task_id,
@@ -72,7 +76,7 @@ def _external_writeback_payload(result: dict, *, include_target_data: bool = Fal
         "kingdee_status_checked_at": result.get("kingdee_status_checked_at"),
         "failed_operation": failed_operation,
         "error_code": result.get("error_code"),
-        "error_message": (f"目标系统 {failed_operation} 执行失败或结果未确认；请查询命令并核查目标，勿重复创建。" if failed_operation else None),
+        "error_message": (rejection_detail or f"目标系统 {failed_operation} 执行失败或结果未确认；请查询命令并核查目标，勿重复创建。") if failed_operation else None,
         "nx_writeback_persisted": False,
     }
     if "kingdee_entry_ids" in result:

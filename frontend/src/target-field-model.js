@@ -8,6 +8,20 @@ export function targetRequirement(field) {
 export function targetCanMap(field) {
   return Boolean(field?.path&&field.available!==false&&field.mapping_supported!==false&&!field.deprecated_path);
 }
+export function mappingRequirementDisplay(field) {
+  const rule = targetRequirement(field);
+  const allowEmpty = !rule.required;
+  return {
+    allowEmpty,
+    nullabilityLabel: allowEmpty ? '允许为空' : '',
+    nullabilityMark: allowEmpty ? '✔' : '',
+    nullabilityClass: allowEmpty ? 'is-optional' : 'is-required',
+    nullabilityTitle: allowEmpty
+      ? '目标接口未声明必须提供此字段。'
+      : '目标接口要求提供此字段。',
+  };
+}
+
 export function targetFieldDescription(field) {
   const requirement=targetRequirement(field);
   return [field?.entity||'操作参数',field?.scope==='detail'?'明细':'表头',requirement.label,

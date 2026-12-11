@@ -264,6 +264,12 @@ class SourceMappings:
             return {"source_snapshot": fingerprint({"fields": plan.fields, "rows": rows})}
         except TriggerGuardError:
             raise
+        except ValueError as error:
+            # SourceReader translates database/driver failures into safe messages.
+            # Keep the actual deterministic read-plan configuration error, instead
+            # of hiding the missing field or invalid association from the caller.
+            message = " ".join(str(error).split())[:500]
+            raise TriggerGuardError("guard_not_ready", f"来源读取计划失败：{message}未执行投递。") from None
         except Exception:  # noqa: BLE001 - source driver text must not cross the API boundary
             raise TriggerGuardError("guard_not_ready", "来源字段或关联读取失败；请检查任务的数据来源、筛选条件及映射，未执行投递。") from None
 
@@ -307,6 +313,9 @@ class SourceMappings:
         else:
             config = apply_business_parameters(config, field_catalog=field_catalog)
             validate_target(config, field_catalog=field_catalog)
+        from jev_workspace.core.integrations.target_parameters import needs_organization_directory
+        if organizations is None and needs_organization_directory(config):
+            organizations = self.delivery.targets.organizations(config.target_profile_id)
         source, plan = self._integration_read_plan(config, record_key=record_key, after_key=after_key,
                                                    row_limit=row_limit, canonical_record_key=canonical_record_key)
         from jev_workspace.core.integrations.kingdee.unit_resolution import (

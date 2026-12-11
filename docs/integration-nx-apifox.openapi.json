@@ -153,6 +153,11 @@
           "command_id": {
             "type": "string"
           },
+          "lookup_mode": {
+            "type": "string",
+            "enum": ["command_id", "target_id", "target_number"],
+            "description": "只读查询使用的定位方式，投递时省略。"
+          },
           "delivery_status": {
             "type": "string",
             "enum": [

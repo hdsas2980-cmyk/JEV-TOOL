@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [string]$Tag = 'v0.3.12',
+ [string]$Tag = 'v0.3.13',
  [string]$Repository = 'hdsas2980-cmyk/JEV-TOOL',
  [string]$BootstrapExe = '',
  [string]$UpdateServer = '',

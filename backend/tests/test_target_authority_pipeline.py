@@ -283,3 +283,19 @@ def test_task_nonempty_flag_cannot_disable_confirmed_target_operation_requiremen
     field["required"] = False
     field["requirement"] = {"level":"recommended","hard_required":False}
     assert not preview_rows(resolved, plan, [{"s.RecordID":1}], field_catalog=catalog)["errors"]
+
+
+def test_source_assembly_loads_live_organization_for_external_trigger(config):
+    from jev_workspace.core.kingdee.sources import SourceMappings
+    cfg = bound(config, fields=[{"target": "Model.FExtensionText", "expression": {
+        "kind": "target_parameter", "value": "target.organization:number:100"}}])
+    targets, _ = target_reader()
+    resolved, catalog = prepare_target_configuration(targets, cfg)
+    calls = []
+    targets.organizations = lambda profile_id: calls.append(profile_id) or [{"number": "100"}]
+    reader = SimpleNamespace(integration_sample=lambda source, plan: [{"s.RecordID": 1}])
+    mappings = SourceMappings(SimpleNamespace(store=None, targets=targets), reader=reader)
+    mappings._integration_read_plan = lambda *args, **kwargs: ({}, ReadPlan("", ("s.RecordID",), {"s.RecordID": "s.RecordID"}, 50))
+    result = mappings.integration_preview(resolved, field_catalog=catalog, record_key="1", canonical_record_key=True)
+    assert calls == ["bound-target"]
+    assert result["documents"][0]["data"]["Model"]["FExtensionText"] == "100"

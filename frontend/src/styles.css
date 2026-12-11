@@ -1577,7 +1577,14 @@ dialog .editor-head .editor-window-actions { flex: 0 0 auto; }
 .mapping-catalog-summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
 .mapping-catalog-summary > p { margin:0; }
 .mapping-catalog-summary > small { flex-basis:100%; color:var(--color-text-secondary); }
-.mapping-table td:nth-child(6) .tag { white-space:nowrap; }
+.mapping-table td:nth-child(6) { white-space:nowrap; }
+.mapping-nullability { display:inline-flex; align-items:center; gap:5px; min-height:24px; font-size:var(--font-size-xs); line-height:1; white-space:nowrap; }
+.mapping-nullability input { width:14px; height:14px; margin:0; accent-color:var(--color-accent); }
+.mapping-nullability input:disabled { opacity:1; cursor:default; }
+.mapping-nullability.is-optional { color:var(--color-text-secondary); }
+.mapping-nullability.is-required { color:var(--color-text-muted); }
+.mapping-focused .mapping-table td:nth-child(6) { height:40px; padding-block:4px; }
+
 .choice-item:disabled { cursor:not-allowed; opacity:0.75; }
 
 /* Integration mapping: one toolbar, target-owned definitions, table-first. */
