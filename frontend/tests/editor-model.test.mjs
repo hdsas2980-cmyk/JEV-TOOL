@@ -231,3 +231,37 @@ test('筛选字段无别名时仅接受来源目录中的唯一字段名',()=>{
   assert.deepEqual(fieldIssues(['p.ReportStatus']),[]);
   assert.match(fieldIssues(['p.ReportStatus','i.ReportStatus'])[0].message,/ReportStatus.*别名.字段/);
 });
+
+import {mappedBillTypeExpression} from '../src/editor-model.js';
+import {targetFieldPriority,addTargetMappings} from '../src/target-field-model.js';
+const billField=key=>({path:`Model.${key}.FNumber`,scope:'header',reference_form:'BOS_BillType',value_type:'text'});
+const billPath='target_options/route_review/bill_type';
+test('只按当前表单真实单据类型路径带入第四步，切换对象不改写旧映射',()=>{
+ const c=base(),sp={fields:[billField('FBillType')]},sal={fields:[billField('FBillTypeID')]};
+ setConfigPath(c,'target_type','production_in_stock');
+ setConfigPath(c,billPath,'JDSCRK01_SYS',sp);
+ assert.equal(c.mappings[0].target,'Model.FBillType.FNumber');
+ assert.equal(c.mappings[0].required,false);
+ assert.equal(addTargetMappings(c,sp.fields),0);
+ c.target_options.route_review.candidates=[{bill_type:'OLD'}];
+ setConfigPath(c,'target_type','sales_out_stock');
+ assert.equal(targetBillType(c,sal),'');assert.equal(targetBillType(c),'');
+ assert.equal(c.target_options.route_review.candidates,undefined);
+ setConfigPath(c,billPath,'XSCKD01_SYS',sal);
+ assert.deepEqual(c.mappings.map(row=>[row.target,row.expression.value]),[['Model.FBillType.FNumber','JDSCRK01_SYS'],['Model.FBillTypeID.FNumber','XSCKD01_SYS']]);
+ setMappingExpression(c,c.mappings[1],{kind:'target_parameter',value:'target.bill_type:["SAL_OUTSTOCK","标准销售出库单"]'});
+ assert.equal(mappedBillTypeExpression(c,sal),true);
+ setConfigPath(c,billPath,'OTHER',sal);
+ assert.equal(c.mappings[1].expression.kind,'target_parameter');assert.equal(targetBillType(c,sal),'');
+});
+test('未绑定或单据类型路径不唯一时不凭空生成映射；后选字段可带入显式选择',()=>{
+ const c=base(),sp=billField('FBillType');
+ setConfigPath(c,billPath,'TYPE',{fields:[]});
+ setConfigPath(c,billPath,'TYPE',{fields:[sp,billField('FBillTypeID')]});
+ assert.equal(c.mappings.length,0);addTargetMappings(c,[sp]);
+ assert.deepEqual(c.mappings[0].expression,{kind:'constant',value:'TYPE'});
+});
+test('销售出库未配置物流时，物流条件必填项不挤占常用字段',()=>{
+ const f={collection_paths:['Model.FOutStockTrace[]'],requirement:{level:'conditional_required',conditional_rule:{entity_participation:true}}};
+ assert.equal(targetFieldPriority(f),3);assert.equal(targetFieldPriority(f,[{target:'Model.FOutStockTrace[].FCarryBillNo'}]),1);
+});

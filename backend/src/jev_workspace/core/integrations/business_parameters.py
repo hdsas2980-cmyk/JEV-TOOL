@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
+from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.configuration import (
     ExpressionNode,
     FieldMapping,
@@ -27,8 +28,8 @@ _FORM_DEFAULTS = {
     "supplier": "BD_SUPPLIER", "material_group": "BD_MATERIAL", "material": "BD_MATERIAL",
     "purchase_order": "PUR_PurchaseOrder", "purchase_in_stock": "STK_InStock",
     "purchase_return": "PUR_MRB", "other_out_stock": "STK_MisDelivery",
-    "sales_order": "SAL_SaleOrder", "production_in_stock": "PRD_INSTOCK",
-    "sales_out_stock": "SAL_OUTSTOCK", "production_return": "STK_Miscellaneous",
+    "sales_order": "SAL_SaleOrder", "production_in_stock": OBJECTS["production_in_stock"][0],
+    "sales_out_stock": OBJECTS["sales_out_stock"][0], "production_return": "STK_Miscellaneous",
 }
 _BILL_TYPE_DEFAULTS = {"purchase_return": "TLD01_SYS", "other_out_stock": "QTCKD01_SYS",
                        "production_return": "QTRKD01_SYS"}
@@ -415,6 +416,7 @@ def materialize_blueprint_parameters(config: IntegrationConfig, *, field_catalog
         "Model.FEntity[].FKeeperTypeId": keeper_type,
         "Model.FStockDirect": mapping.get("stock_direction"),
         "Model.FBillTypeID.FNumber": target.get("bill_type"),
+        "Model.FBillType.FNumber": target.get("bill_type"),
     }
     for path, value in constants.items():
         if value not in (None, "") and path in mappings:

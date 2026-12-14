@@ -12,13 +12,14 @@ from jev_workspace.core.integrations.configuration import (
     IntegrationConfig,
 )
 from jev_workspace.core.integrations.evaluation import boolean, evaluate, number
-from jev_workspace.core.integrations.expression import resolve_type, validate_expression
+from jev_workspace.core.integrations.expression import format_expression, resolve_type, validate_expression
 from jev_workspace.core.integrations.expression_catalog import SQL_FIELD_TYPES
 from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_action_chains,
 )
 from jev_workspace.core.integrations.target_parameters import parameter_values_for_preview
+from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
 from jev_workspace.core.integrations.shared_context import (
     evaluate_shared_context,
     shared_variable_types,
@@ -165,8 +166,24 @@ def detail_source(config: IntegrationConfig):
     return config.source_entities[-1]
 
 
+def identity_source(config):
+    """Keep the task's selection predicate, not Save-only joins or expressions."""
+    root = config.source_entities[0]
+    prefix = (root.alias or root.name) + "."
+    refs = {ref for node in config.filters for ref in field_references(node)}
+    root_only = (all(ref.startswith(prefix) for ref in refs)
+                 and not (config.target_options.get("shared_context") or {}).get("variables"))
+    # Only this ephemeral read projection has no write mappings. The published
+    # task stays enabled and is checked again immediately before dispatch.
+    return replace(config, enabled=False, status="draft", mappings=[], detail_entity="",
+                   source_entities=[root] if root_only else config.source_entities,
+                   joins=[] if root_only else config.joins,
+                   target_actions=["Save"], target_options={k: v for k, v in config.target_options.items() if k not in {"push", "business_parameters"}})
+
+
 def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], *, limit: int = 50,
-                    record_key: Any = None, after_key: Any = None, row_limit: int | None = None) -> ReadPlan:
+                    record_key: Any = None, after_key: Any = None, row_limit: int | None = None,
+                    read_identity: bool = False) -> ReadPlan:
     config.validate()
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("预览上限必须为 1~200 行。")
@@ -248,6 +265,14 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
         joined.add(join.right_entity)
     if joined != set(entities):
         raise ValueError("存在未关联实体，禁止隐式笛卡尔积。")
+    if read_identity:
+        # Never take the current document identity from a joined reference table.
+        detail = detail_source(config) if any(m.scope == "detail" for m in config.mappings) else None
+        for entity, names in ((first, {"kdcode", "recordid"}), (detail, {"kdentryid"})):
+            if entity:
+                alias = entity.alias or entity.name
+                fields.update(f"{alias}.{col['name']}" for col in metadata[alias]
+                              if col["name"].casefold() in names)
     ordered = tuple(sorted(fields))
     select = ", ".join(f"{known[key]} AS [c{index}]" for index, key in enumerate(ordered))
     order = ", ".join(known[f"{alias}.{entity.key}"] for alias, entity in entities.items())
@@ -328,9 +353,10 @@ def _source_preview_row(row: dict, plan: ReadPlan) -> dict:
 
 
 def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *, now: datetime | None = None,
-                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None) -> dict:
+                 evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None, operation=None) -> dict:
     """A bounded sample is never a dispatch authorization or full-data validation."""
-    validate_target(config, field_catalog=field_catalog)
+    if operation not in IDENTITY_ONLY:
+        validate_target(config, field_catalog=field_catalog)
     # Only target-operation interface requirements are JEV-side value blockers.
     # Business-required, recommended and ordinary optional fields are assembled
     # as-is and are validated by Kingdee during Save/Submit/Audit.
@@ -370,13 +396,26 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     detail_entity = detail_source(config) if detail_mappings else None
     detail_key = f"{detail_entity.alias or detail_entity.name}.{detail_entity.key}" if detail_entity else root_key
     push = push_options(config)
+    dispatch = operation is not None
+    identity_only = operation in IDENTITY_ONLY
+    identity_columns = {f.casefold(): f for f in plan.fields} if dispatch else {}
+    def identity_field(entity, name):
+        return identity_columns.get(f"{entity.alias or entity.name}.{name}".casefold()) if entity else None
+    kd_code = identity_field(root, "kdCode")
+    record_id = identity_field(root, "RecordID")
+    kd_entry = identity_field(detail_entity, "kdEntryID")
     groups: dict[Any, dict] = {}
     for index, row in enumerate(rows, 1):
         try:
             result["source_rows"][index - 1]["source_key"] = _preview_value(row.get(root_key))
             fields = {ref: row[qualified] for ref, qualified in plan.references.items() if qualified in row}
             row_variables = evaluate_shared_context(config.target_options.get("shared_context"), fields, variables)
-            if not all(boolean(evaluate(node, fields, row_variables)) for node in config.filters):
+            rejected = next((node for node in config.filters if not boolean(evaluate(node, fields, row_variables))), None)
+            if rejected is not None:
+                if dispatch and "filter_miss" not in result:
+                    result["filter_miss"] = {"expression": format_expression(rejected), "row": index,
+                                             "values": {ref: _preview_value(fields.get(ref))
+                                                        for ref in sorted(field_references(rejected))}}
                 continue
             result["matched_count"] += 1
             result["source_rows"][index - 1]["matched"] = True
@@ -384,7 +423,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
             if key is None:
                 raise ValueError("主实体唯一键为空，不能将孤立明细组装成单据。")
             source_fid = None
-            if push:
+            if push and not identity_only:
                 source_fid_value = evaluate(push["source_fid_expression"], fields, row_variables)
                 if source_fid_value is None or (isinstance(source_fid_value, str) and not source_fid_value.strip()):
                     raise ValueError("Push 来源单据 FID 不能为空。")
@@ -394,7 +433,7 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
             header: dict = {}
             detail: dict = {}
             detail_path = ""
-            for mapping in config.mappings:
+            for mapping in (() if identity_only else config.mappings):
                 # A target-default row is deliberately omitted from the local
                 # payload. Kingdee Save then applies the bound account's default
                 # instead of receiving a guessed or stale source value.
@@ -418,25 +457,29 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                 else:
                     _put(header, mapping.target, value)
             group = groups.setdefault(key, {"header": header, "details": [], "keys": {}, "path": detail_path,
-                                            "source_fid": source_fid})
+                                            "source_fid": source_fid, "entries": [],
+                                            "fid": row.get(kd_code), "record_id": row.get(record_id)})
+            if dispatch and (row.get(kd_code), row.get(record_id)) != (group["fid"], group["record_id"]):
+                raise ValueError(f"来源 {root_key}={key} 匹配多个 RecordID 或 kdCode，请核对主表唯一键。")
             # Do not guess which header to submit if the same root produces
             # contradictory mapped values. Identical header projections are fine.
             if header != group["header"]:
                 raise ValueError(f"来源 {root_key}={key} 的映射表头不一致；请检查 JOIN 是否匹配多个不同表头值。")
             if push and source_fid != group["source_fid"]:
                 raise ValueError("同一来源单据的 Push FID 不一致，禁止选择第一行继续。")
-            if detail_mappings:
+            if detail_mappings and not identity_only:
                 entry_key = row.get(detail_key)
                 if entry_key is not None and entry_key in group["keys"]:
-                    if group["keys"][entry_key] != detail:
+                    if group["keys"][entry_key] != (detail, row.get(kd_entry)):
                         raise ValueError(f"来源明细 {detail_key}={entry_key} 映射出不同分录；请检查 JOIN 关系。")
                     # The very same source entry and payload was returned twice
                     # by a lookup JOIN. Do not double its financial quantity.
                     result["warnings"].append(f"来源明细 {detail_key}={entry_key} 重复且映射相同，保留一条分录。")
                     continue
                 if entry_key is not None:
-                    group["keys"][entry_key] = detail
+                    group["keys"][entry_key] = (detail, row.get(kd_entry))
                 group["details"].append(detail)
+                group["entries"].append(row.get(kd_entry))
         except ValueError as error:
             message = f"样本第 {index} 行：{error}"
             result["errors"].append(message)
@@ -449,7 +492,12 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
         if group["path"]:
             _put(data, group["path"], group["details"])
         result["documents"].append({"source_key": str(key), "data": data})
-        if push:
+        if dispatch:
+            result["documents"][-1]["identity"] = {
+                "field": kd_code, "fid": group["fid"], "record_id": group["record_id"],
+                "entry_field": kd_entry, "entries": group["entries"], "path": group["path"],
+            }
+        if push and not identity_only:
             result["target_operations"].append([
                 {"operation": "Push", "source_form_id": push["source_form_id"],
                  "source_fid": group["source_fid"], "target_form_id": push["target_form_id"],
@@ -464,14 +512,15 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
 
 def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                  document_limit: int = 20, now: datetime | None = None, evaluation_id: str = "preview",
-                 preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None) -> dict:
+                 preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None, operation=None) -> dict:
     """Consume only complete root-key groups; a keyset cursor never skips a partial document.
 
     SQL orders by root key then entity keys. The extra row proves whether the
     last group in the read window is complete. Any source mutation between
     page calls is outside this diagnostic preview's snapshot guarantees.
     """
-    validate_target(config, field_catalog=field_catalog)
+    if operation not in IDENTITY_ONLY:
+        validate_target(config, field_catalog=field_catalog)
     if type(document_limit) is not int or not 1 <= document_limit <= 100:
         raise ValueError("单页单据数必须为 1~100。")
     root = config.source_entities[0]
@@ -502,7 +551,7 @@ def preview_page(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     selected_groups = groups[:document_limit]
     selected = [row for _, group in selected_groups for row in group]
     result = preview_rows(config, replace(plan, limit=max(len(selected), 1)), selected, now=now, evaluation_id=evaluation_id,
-                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot, field_catalog=field_catalog, organizations=organizations)
+                          preserve_decimals=preserve_decimals, unit_snapshot=unit_snapshot, field_catalog=field_catalog, organizations=organizations, operation=operation)
     has_more = overflow or len(groups) > document_limit
     if boundary_error or (overflow and not selected_groups):
         result.update(status="blocked", documents=[], matched_count=0)

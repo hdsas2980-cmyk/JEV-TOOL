@@ -129,7 +129,7 @@ def test_no_document_status_does_not_claim_verified_or_missing():
 def test_group_never_reads_material_document_with_the_same_id(selector):
     reader = Reader()
     result = read_target_document(reader, "BD_MATERIAL", "material_group", group_field_key="FCustomGrouping", **selector)
-    assert result["kingdee_query_status"] == "not_applicable"
+    assert result["kingdee_query_status"] == "found"
     assert result["kingdee_document_exists"] is True
     assert result["target_data_format"] == "kingdee_group"
     assert reader.calls == [("QueryGroupInfo", "BD_MATERIAL", "FCustomGrouping")]
@@ -238,7 +238,8 @@ def test_api_target_read_without_outbox_and_legacy_miss_remain_distinct(client, 
     body = result.json()
     assert body["contract_version"] == 2
     assert body["lookup_mode"] == "target_number"
-    assert body["delivery_status"] == "not_applicable"
+    assert "delivery_status" not in body and "nx_writeback_persisted" not in body
+    assert body["task_id"] == config["id"] and body["target_number"] == "01"
     assert not any(value is None for value in body.values())
     assert body["kingdee_fid"] == "120590"
     assert body["target_data"]["Id"] == 120590
@@ -317,3 +318,31 @@ def test_view_entry_id_alias_for_declared_business_entry():
     reader.model["Finance"] = [{"Id": 999}]
     result = read_target_document(reader, "BD_STOCK", "warehouse", target_id="120590")
     assert result["kingdee_entry_ids"] == [{"entity": "FEntity", "entry_id": "289424", "index": 0}]
+
+@pytest.mark.parametrize('selector,exists', [({'target_id':'7'}, True), ({'target_number':'G01'}, True),
+                                             ({'target_number':'missing'}, False), ({'target_id':'8'}, False)])
+def test_gateway_group_reads_are_not_command_results(client, app, monkeypatch, config, selector, exists):
+    service, reader = make_service(monkeypatch, config)
+    try:
+        saved = service.configurations.get(config['id'])
+        saved.update(target_type='material_group', mappings=[{
+            'target':'GroupFieldKey', 'expression':{'kind':'constant', 'value':'FMaterialGroup'}}])
+        service.configurations.save(saved)
+        monkeypatch.setattr(app.state, 'kingdee_service', service)
+        response = client.get('/g/modules/integration/commands', params={'task_id':config['id'], **selector},
+                              headers=token_headers(client))
+        assert response.status_code == 200
+        body = response.json()
+        assert body['task_id'] == config['id'] and selector.items() <= body.items()
+        assert body['kingdee_document_exists'] is exists
+        assert body['kingdee_query_status'] == ('found' if exists else 'not_found')
+        assert body['message'] == ('目标记录存在。' if exists else '未找到目标记录。')
+        assert not {'delivery_status', 'nx_writeback_persisted', 'kingdee_status_verified', 'command_id',
+                    'kingdee_document_status', 'kingdee_status_checked_at', 'record_id'} & body.keys()
+        if exists:
+            assert body['kingdee_fid'] == '7' and body['target_data']['FNAME'] == '原料'
+        else:
+            assert not {'kingdee_fid', 'kingdee_bill_no', 'target_data'} & body.keys()
+        assert reader.calls == [('QueryGroupInfo', 'BD_MATERIAL', 'FMaterialGroup')]
+    finally:
+        service.close()

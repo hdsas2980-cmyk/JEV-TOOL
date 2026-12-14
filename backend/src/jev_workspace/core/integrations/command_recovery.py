@@ -5,7 +5,7 @@ from jev_workspace.core.services.kingdee import KingdeeRequestError
 TERMINAL_STATUSES = frozenset({"saved", "submitted", "audited", "completed", "failed", "unknown"})
 QUERY_LABELS = {
     "not_found": "原目标已不存在", "verified": "已读取目标状态",
-    "not_applicable": "分组不适用提交/审核状态", "status_unavailable": "对象存在但无审核状态",
+    "found": "已查到目标记录", "status_unavailable": "对象存在但无审核状态",
     "pending_identity": "本次命令未取得目标内码", "binding_unavailable": "缺少原目标连接快照",
     "query_failed": "原目标连接查询失败",
 }
@@ -21,6 +21,7 @@ def review_command(service, task_id, command_id):
     return {
         "task_id": task_id, "command_id": command_id,
         "source_record_id": item.get("source_record_id") or item.get("source_document_id"),
+        "operation": item.get("response", {}).get("mutation", {}).get("operation", "insert"),
         "mapping_version": item.get("mapping_version"), "status": item["status"],
         "document_type": item["document_type"], "form_id": item["form_id"],
         "kingdee_fid": item.get("kingdee_fid"), "kingdee_bill_no": item.get("kingdee_bill_no"),

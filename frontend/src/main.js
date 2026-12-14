@@ -61,7 +61,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const showValue = (value, fallback = '未配置') => value === undefined || value === null || value === '' ? fallback : escapeHtml(value);
 const statusLabel = (value) => value === true || value === 'enabled' ? '启用' : value === false || value === 'disabled' ? '停用' : showValue(value, '未知');
-const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'生产入库',sales_out_stock:'销售出库',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
+const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'简单生产入库',sales_out_stock:'销售出库',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
 
 
 $('#login-form').addEventListener('submit', submitLogin);

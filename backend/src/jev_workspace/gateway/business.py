@@ -27,6 +27,7 @@ CATALOG = (
      "path": "/g/modules/integration/executions", "title": "执行已发布集成任务",
      "authorization": "管理员 JWT；执行已发布且启用的任务",
      "body": {"task_id": "已发布任务标识", "record_id": "按RecordID定位时填写",
+              "operation": "auto（默认）/ insert / update 按任务动作链；save 仅保存，submit 仅提交，audit 仅审核，unaudit 仅反审核，delete 显式删除",
               "business_no": "按业务单号定位时填写；与record_id互斥，须符合任务配置"},
      "formats": ["application/json", "query"],
      "example": {"json": {"task_id": "published-task", "record_id": "source-record"}},

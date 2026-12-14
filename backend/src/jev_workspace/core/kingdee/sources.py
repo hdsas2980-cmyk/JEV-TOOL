@@ -250,13 +250,14 @@ class SourceMappings:
             root = config.source_entities[0]
             key_type = next((c["type"] for c in metadata[root.alias or root.name] if c["name"] == root.key), "")
             record_key = canonical_source_key(record_key, key_type)
-        plan = build_read_plan(config, metadata, record_key=record_key, after_key=after_key, row_limit=row_limit)
+        plan = build_read_plan(config, metadata, record_key=record_key, after_key=after_key, row_limit=row_limit,
+                               read_identity=canonical_record_key)
         return source, plan
 
     @measured("source_assembly")
     def integration_preview(self, config, *, record_key=None, after_key=None,
                             document_limit=20, row_limit=2000, now=None, evaluation_id="preview",
-                            canonical_record_key=False, field_catalog=None, organizations=None) -> dict:
+                            canonical_record_key=False, field_catalog=None, organizations=None, operation=None) -> dict:
         from jev_workspace.core.integrations.business_parameters import (
             apply_business_parameters,
         )
@@ -265,7 +266,11 @@ class SourceMappings:
             validate_target,
         )
 
-        if field_catalog is None:
+        from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
+        if operation in IDENTITY_ONLY:
+            from jev_workspace.core.integrations.preview import identity_source
+            config = identity_source(config)
+        elif field_catalog is None:
             from jev_workspace.target_catalog import prepare_target_configuration
             config, field_catalog = prepare_target_configuration(self.delivery.targets, config)
         else:
@@ -284,7 +289,7 @@ class SourceMappings:
         units = self.delivery.targets.unit_snapshot(config) if uses_target_units(config) else None
         result = preview_page(config, plan, self.reader.integration_sample(source, plan),
                               document_limit=document_limit, now=now, evaluation_id=evaluation_id,
-                              unit_snapshot=units, field_catalog=field_catalog, organizations=organizations)
+                              unit_snapshot=units, field_catalog=field_catalog, organizations=organizations, operation=operation)
         if units is not None:
             result["unit_snapshot_digest"] = units.digest
         result["target_observation"] = ({key: field_catalog.get(key) for key in (

@@ -68,7 +68,10 @@ def document_read_spec(kind, metadata):
     pk = metadata["PkFieldName"]
     entry_pk = entry["Key"] + "_" + entry["EntryPkFieldName"]
     header_keys = [pk] + [_query_field(head_fields[k.casefold()]) for k in HEADER_KEYS if k.casefold() in head_fields]
-    line_keys = [pk, entry_pk] + [_query_field(line_fields[k.casefold()]) for k in DETAIL_KEYS if k.casefold() in line_fields]
+    detail_keys = DETAIL_KEYS
+    if kind == "production_in_stock":
+        detail_keys += ("FWorkShopId1", "FInStockType", "FProductNo")
+    line_keys = [pk, entry_pk] + [_query_field(line_fields[k.casefold()]) for k in detail_keys if k.casefold() in line_fields]
     required_header = [_query_field(head_fields["fbillno"])] + [_query_field(f) for f in head_fields.values()
                                       if f.get("MustInput") and _query_field(f) in header_keys]
     required_detail = [_query_field(f) for f in line_fields.values()
@@ -78,7 +81,7 @@ def document_read_spec(kind, metadata):
             "required_detail_fields": required_detail,
             "entity_key": entry["Key"], "header_fields": header_keys, "detail_fields": line_keys,
             "missing_optional_header_fields": [k for k in HEADER_KEYS if k.casefold() not in head_fields],
-            "missing_optional_detail_fields": [k for k in DETAIL_KEYS if k.casefold() not in line_fields],
+            "missing_optional_detail_fields": [k for k in detail_keys if k.casefold() not in line_fields],
             "unscanned_entities": [e["Key"] for e in entities if e not in (head, entry)],
             "scope": "all_headers_and_primary_entries_for_listed_fields_not_all_object_fields"}
 

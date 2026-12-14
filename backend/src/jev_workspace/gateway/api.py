@@ -96,7 +96,19 @@ class IsolatedRoute(APIRoute):
                 response = JSONResponse({"detail": error.message, "code": error.code}, status_code=status, headers=headers)
             except (ValidationError, RequestValidationError) as error:
                 status, code = 422, "validation_error"
-                response = JSONResponse({"detail": "网关配置字段不正确。", "fields": [".".join(map(str, x["loc"])) for x in error.errors()]}, status_code=422)
+                fields = [".".join(map(str, x["loc"])) for x in error.errors()]
+                if business and business["id"] in {"integration.execute", "integration.command"}:
+                    # Show the invalid parameter, never the caller's raw body or validation input.
+                    from jev_workspace.core.integrations.trigger_guard import OPERATION_OPTIONS
+                    action = ("请使用 task_id + record_id 或 task_id + business_no，定位值使用非空字符串；"
+                              f"operation 只能是 {OPERATION_OPTIONS}。" if business["method"] == "POST" else
+                              "请仅传 command_id，或 task_id 配合 target_id、target_number 中的一个。")
+                    message = f"集成接口请求参数不正确：{'、'.join(fields)}。{action}"
+                    response = JSONResponse({"error": "invalid_parameters", "message": message, "detail": message,
+                                             "fields": fields, "action": action,
+                                             "details": {"stage": "request", "new_dispatch_started": False}}, status_code=422)
+                else:
+                    response = JSONResponse({"detail": "网关配置字段不正确。", "fields": fields}, status_code=422)
             except asyncio.CancelledError:
                 status, code = 499, "client_cancelled"
                 raise

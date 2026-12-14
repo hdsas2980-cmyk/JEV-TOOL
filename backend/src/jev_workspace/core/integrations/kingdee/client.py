@@ -171,6 +171,22 @@ class KingdeeClient:
             form_id=form_id, payload={"formid": form_id, "data": data},
         )
 
+    def reverse_action(self, *, action: str, form_id: str, fid: str, group_field=None):
+        """Fixed single-id operations. GroupDelete is NOT Delete on its owner form."""
+        if not str(fid).isascii() or not str(fid).isdigit() or int(fid) <= 0:
+            raise ValueError("金蝶操作必须指定单个有效内码。")
+        if group_field is not None:
+            if action != "delete" or not group_field:
+                raise ValueError("分组删除需要明确的 GroupFieldKey。")
+            method = "GroupDelete"
+            payload = {"data": {"FormId": form_id, "GroupFieldKey": group_field, "GroupPkIds": str(fid)}}
+        else:
+            method = {"unaudit": "UnAudit", "delete": "Delete"}[action]
+            payload = {"formid": form_id, "data": {"Ids": str(fid), "Numbers": [], "CreateOrgId": 0, "UseOrgId": 0}}
+        return self._operation(operation=action,
+                               path=f"/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.{method}.common.kdsvc",
+                               form_id=form_id, payload=payload)
+
     @measured("target_submit")
     def submit(self, *, form_id: str, fid: str, bill_no: str | None = None) -> KingdeeOperationResult:
         """Submit a saved document by FID."""
@@ -532,7 +548,8 @@ def _error_message(response: dict[str, Any], *, operation: str = "save") -> str:
         messages = [item.get("Message") for item in errors if isinstance(item, dict) and item.get("Message")]
         if messages:
             return "；".join(str(item) for item in messages)[:500]
-    labels = {"save": "保存", "group_save": "分组保存", "submit": "提交", "audit": "审核", "push": "下推", "view": "查看"}
+    labels = {"save": "保存", "group_save": "分组保存", "submit": "提交", "audit": "审核", "push": "下推", "view": "查看",
+              "unaudit": "反审核", "delete": "删除"}
     return str(response.get("Message") or f"目标系统{labels.get(operation, operation)}失败。")[:500]
 
 

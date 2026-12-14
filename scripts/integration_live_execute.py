@@ -84,15 +84,17 @@ def guarded_transport(host, account, evidence, context):
 def classify_execution(http_status, response, query):
     if http_status >= 500 or response.get('delivery_status') == 'unknown' or response.get('error') == 'unknown_manual_review':
         return 'unknown_requires_review'
-    is_group = response.get('target_type') == 'material_group'
+    status = response.get('delivery_status')
+    exists = query.get('kingdee_document_exists')
+    if http_status == 200 and status == 'deleted':
+        return 'deleted_verified' if exists is False and query.get('kingdee_query_status') == 'not_found' else 'delivered_unverified'
     verified = query.get('kingdee_status_verified') is True
-    if is_group:
-        verified = (query.get('kingdee_document_exists') is True
-                    and query.get('kingdee_query_status') == 'not_applicable')
-    if http_status == 200 and response.get('delivery_status') in {'saved', 'submitted', 'audited'} and verified:
-        workflow = response.get('target_workflow')
-        if not is_group and (workflow == 'audit' and query.get('kingdee_document_status') != 'C'
-                             or workflow == 'submit' and query.get('kingdee_document_status') not in {'B', 'C'}):
+    if status == 'saved' and exists is True and query.get('kingdee_query_status') == 'found':
+        verified = True
+    if http_status == 200 and status in {'saved', 'submitted', 'audited'} and verified:
+        workflow = response.get('target_workflow') or {'audited':'audit', 'submitted':'submit'}.get(status)
+        if (workflow == 'audit' and query.get('kingdee_document_status') != 'C'
+                or workflow == 'submit' and query.get('kingdee_document_status') not in {'B', 'C'}):
             return 'target_status_mismatch'
         return 'existing_verified' if response.get('deduplicated') else 'delivered_verified'
     if http_status == 200:
@@ -190,7 +192,8 @@ def execute(args):
                 mode = raw.get('target_options', {}).get('trigger_selector')
                 if set(selector) != {mode} or not isinstance(selector[mode], str) or not selector[mode].strip():
                     raise ValueError('Audit selector does not match published task')
-                row['request'] = {'task_id':task_id, **selector}
+                # This harness creates fresh fixtures only. Never mutate a pre-existing target.
+                row['request'] = {'task_id':task_id, **selector, 'operation':'insert'}
                 row['result']='dispatch_started'
                 write_json(result_path,report)  # Durable marker BEFORE possible remote side effect.
                 started = time.monotonic()

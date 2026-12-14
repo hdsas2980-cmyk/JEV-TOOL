@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "JEV NX 集成外部接口",
-    "version": "2026-12-10",
-    "description": "JEV 当前集成外部契约。外部执行经统一网关；先用用户名密码登录获取 access_token，再使用 Authorization: Bearer。csrf_token 不代替 access_token。旧 API-Key/token exchange、URL token 与旧中段拼接路径均已停用。每个 Apifox 业务测试必须绑定已发布任务和独立、确认未投递的来源样本。"
+    "version": "2026-12-14",
+    "description": "JEV 当前集成外部契约。外部执行经统一网关；先用用户名密码登录获取 access_token，再使用 Authorization: Bearer。csrf_token 不代替 access_token。旧 API-Key/token exchange、URL token 与旧中段拼接路径均已停用。新增用独立测试样本；更新、删除仅使用本轮已核实原内码的样本。"
   },
   "servers": [
     {
@@ -98,6 +98,7 @@
           "record_id"
         ],
         "properties": {
+          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、audit 仅审核、unaudit 仅反审核，后三者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
           "task_id": {
             "type": "string",
             "minLength": 1,
@@ -108,7 +109,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "来源主表 RecordID，按字符串传递。每个任务用独立且确认未投递的测试样本。"
+            "description": "来源主表 RecordID，按字符串传递。更新或删除时保留可定位的 NX 原记录。"
           }
         }
       },
@@ -120,6 +121,7 @@
           "business_no"
         ],
         "properties": {
+          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、audit 仅审核、unaudit 仅反审核，后三者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
           "task_id": {
             "type": "string",
             "minLength": 1,
@@ -158,6 +160,12 @@
             "enum": ["command_id", "target_id", "target_number"],
             "description": "只读查询使用的定位方式，投递时省略。"
           },
+          "message": {
+            "type": "string",
+            "description": "任务投递结果或独立查询提示。重复编码以 error_code=duplicate_number 判断，不回填目标内码。"
+          },
+          "target_id": {"type": "string", "description": "独立按金蝶内码查询时回显。"},
+          "target_number": {"type": "string", "description": "独立按金蝶编号查询时回显。"},
           "delivery_status": {
             "type": "string",
             "enum": [
@@ -166,10 +174,13 @@
               "saved",
               "submitted",
               "audited",
+              "unaudited",
               "completed",
+              "queued",
+              "rejected",
+              "deleted",
               "failed",
-              "unknown",
-              "not_applicable"
+              "unknown"
             ]
           },
           "target_system": {
@@ -186,7 +197,7 @@
           },
           "kingdee_fid": {
             "type": "string",
-            "description": "金蝶目标主表内码；NX写入主表kdCode。"
+            "description": "金蝶目标主表内码；新增成功可回填主表 kdCode。删除返回原内码用于核对，不得作为新绑定。"
           },
           "kingdee_bill_no": {
             "type": "string"
@@ -208,7 +219,8 @@
             "type": "boolean"
           },
           "kingdee_query_status": {
-            "type": "string"
+            "type": "string",
+            "description": "所有对象 found / not_found。查询失败不是不存在；独立查询不含投递和回填状态。"
           },
           "kingdee_status_checked_at": {
             "type": "string",
@@ -248,13 +260,12 @@
           "error_message": {
             "type": "string"
           },
-          "nx_writeback_persisted": {
-            "type": "boolean",
-            "example": false
-          },
+          "operation": {"type":"string", "enum":["insert","update","delete","save","submit","audit","unaudit"]},
+          "action": {"type":"string"},
+          "completed_operations": {"type":"array", "items":{"type":"string"}},
           "target_data": {
             "type": "object",
-            "description": "仅目标查询响应携带的金蝶原生View模型。"
+            "description": "仅目标查询命中时携带的金蝶 View 模型或分组记录。"
           },
           "target_data_format": {
             "type": "string"
@@ -339,7 +350,7 @@
           "集成服务"
         ],
         "summary": "执行一个已发布的集成任务",
-        "description": "真实业务写入入口。Body 只允许 task_id 与 record_id/business_no 二选一；禁止把任务ID拼入URL或附加忽略锁定参数。发生 unknown、409 或超时必须先查询原命令及目标，禁止换编号重投。",
+        "description": "真实业务写入入口。Body 传 task_id 与 record_id/business_no 二选一，可选 operation。分步操作使用 save、submit、audit、unaudit，每次只执行所选动作；在来源仍可定位时传 delete 删除原单；禁止把任务ID拼入URL或附加忽略锁定参数。结果未知或超时应先核对原命令和目标，不能自动重投。金蝶明确拒绝时按业务原因处理。",
         "operationId": "executePublishedIntegrationTask",
         "security": [
           {
@@ -361,6 +372,12 @@
                 ]
               },
               "examples": {
+                "save": {"summary":"仅保存","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"save"}},
+                "submit": {"summary":"仅提交","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"submit"}},
+                "audit": {"summary":"仅审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"audit"}},
+                "unaudit": {"summary":"仅反审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"unaudit"}},
+                "update": {"summary":"按任务默认动作链修改原单", "value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"update"}},
+                "delete": {"summary":"仅删除已绑定的原单", "value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"delete"}},
                 "byRecordId": {
                   "summary": "按来源RecordID定位",
                   "value": {
@@ -411,11 +428,24 @@
             }
           },
           "409": {
-            "description": "任务门禁、失败、未知结果或人工核对要求；不可自动重投。",
+            "description": "执行前错误返回 error；已执行命令返回 delivery_status 与 error_code。编码或单号重复为 duplicate_number；结果未知不可自动重投。",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "type": "object",
+                  "properties": {
+                    "error": {"type": "string"},
+                    "message": {"type": "string"},
+                    "command_id": {"type": "string"},
+                    "delivery_status": {"type": "string"},
+                    "error_code": {"type": "string", "example": "duplicate_number"},
+                    "failed_operation": {"type": "string"},
+                    "operation": {"type":"string"},
+                    "action": {"type":"string"},
+                    "completed_operations": {"type":"array", "items":{"type":"string"}},
+                    "error_message": {"type": "string"}
+                  },
+                  "additionalProperties": true
                 }
               }
             }
@@ -500,7 +530,7 @@
         ],
         "responses": {
           "200": {
-            "description": "精简的命令摘要或金蝶目标状态；目标读取时包含结构化target_data。",
+            "description": "命令追溯返回历史执行结果；独立读取不返回投递与回填状态。所有对象 found / not_found，命中时返回结构化 target_data，不返回审核状态。",
             "content": {
               "application/json": {
                 "schema": {

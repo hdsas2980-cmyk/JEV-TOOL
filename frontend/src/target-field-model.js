@@ -37,9 +37,11 @@ export function targetRequiredActive(field,rows=[]) {
   return collections.every(collection=>rows.some(row=>String(row.target||'').toLowerCase().startsWith(collection.toLowerCase()+'.')));
 }
 
-export function targetFieldPriority(field) {
+export function targetFieldPriority(field,rows=[]) {
   const rule=targetRequirement(field);
   if(rule.required)return 0;
+  if(rule.level==='conditional_required'&&field.requirement?.conditional_rule?.entity_participation&&
+    field.collection_paths?.some(path=>!rows.some(row=>String(row.target||'').toLowerCase().startsWith(path.toLowerCase()+'.'))))return 3;
   if(['business_required','conditional_required'].includes(rule.level))return 1;
   if(rule.level==='recommended'||field?.requirement?.recommended)return 2;
   return 3;
@@ -48,12 +50,17 @@ export function targetDirectorySummary(catalog={},rows=[]) {
   const fields=catalog.fields||[],mapped=new Set(rows.map(row=>String(row.target).toLowerCase()));
   return {total:fields.length,available:fields.filter(targetCanMap).length,configured:rows.length,
     addable:fields.filter(f=>targetCanMap(f)&&!mapped.has(String(f.path).toLowerCase())).length,
-    needed:fields.filter(f=>targetCanMap(f)&&targetFieldPriority(f)<3&&!mapped.has(String(f.path).toLowerCase())).length};
+    needed:fields.filter(f=>targetCanMap(f)&&targetFieldPriority(f,rows)<3&&!mapped.has(String(f.path).toLowerCase())).length};
 }
+// Kingdee uses FBillType for simple production receipts and FBillTypeID for sales issues.
+export const isBillTypePath=path=>/^Model\.FBillType(?:ID)?\.FNumber$/i.test(path||'');
 export function addTargetMappings(config,fields=[]) {
   config.mappings??=[];const seen=new Set(config.mappings.map(row=>String(row.target).toLowerCase()));let added=0;
   for(const field of fields){const key=String(field?.path||'').toLowerCase();if(!targetCanMap(field)||seen.has(key))continue;
-    config.mappings.push({target:field.path,expression:{kind:'field',value:''},scope:field.scope||'header',
+    const options=config.target_options;
+    const billType=isBillTypePath(field.path)&&(options?.business_parameters?.target?.bill_type||options?.route_review?.bill_type);
+    const expression=billType?{kind:'constant',value:billType}:{kind:'field',value:''};
+    config.mappings.push({target:field.path,expression,scope:field.scope||'header',
       required:targetRequirement(field).required,target_type:field.value_type||'text',use_target_default:false});seen.add(key);added++;
   }return added;
 }

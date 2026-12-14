@@ -574,3 +574,59 @@ def test_refresh_returns_all_target_observations_separate_from_legacy_projection
     assert compact['fields_included'] is False and 'fields' not in compact
     assert compact['coverage']==observed['coverage']
     assert compact['metadata_digest']==observed['metadata_digest']
+
+@pytest.mark.parametrize('kind,form,label,bill_key', [
+    ('production_in_stock', 'SP_InStock', '简单生产入库', 'FBillType'),
+    ('sales_out_stock', 'SAL_OUTSTOCK', '销售出库', 'FBillTypeID'),
+])
+def test_inventory_directory_follows_the_bound_form(kind, form, label, bill_key):
+    from jev_workspace.management import catalog
+    from jev_workspace.core.integrations.business_parameters import _FORM_DEFAULTS
+    from jev_workspace.core.integrations.kingdee.catalog import target_field_paths
+    from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
+    from jev_workspace.core.services.kingdee import KingdeeService, KingdeeRequestError
+    from jev_workspace.target_catalog import FORM_IDS, target_catalog_identity
+
+    item = next(x for x in catalog()['types'] if x['code'] == kind)
+    assert item['fields'] == [] and item['field_authority'] == 'unbound'
+    assert (item['form_id'], item['label']) == OBJECTS[kind] == (form, label)
+    assert FORM_IDS[kind] == _FORM_DEFAULTS[kind] == form
+    assert ('Save', 'Submit', 'Audit') in item['action_chains']
+    request = dict(request_id='probe', source_system='nx', document_type=kind, form_id=form,
+                   source_document_id='1', data={'Model': {bill_key: {'FNumber': 'TYPE'}}})
+    assert KingdeeService._validate_request(request, allow_task=True)['form_id'] == form
+    if kind == 'production_in_stock':
+        with pytest.raises(KingdeeRequestError):
+            KingdeeService._validate_request(request)
+        with pytest.raises(KingdeeRequestError, match='不匹配'):
+            KingdeeService._validate_request(dict(request, form_id='PRD_INSTOCK'), allow_task=True)
+        with pytest.raises(ValueError, match='表单标识不一致'):
+            target_catalog_identity(dict(target_type=kind, target_profile_id='p', target_account='a',
+                                         target_options={'route_review': {'form_id': 'PRD_INSTOCK'}}))
+    hints = target_field_paths('kingdee', kind)
+    assert 'Model.' + bill_key + '.FNumber' in hints
+    assert not any('FMoBillNo' in path for path in hints)
+    metadata = {'Id': form, 'Entrys': [
+        {'Key': 'FBillHead', 'EntityType': 'HeadEntity', 'Fields': [
+            {'Key': bill_key, 'LookUpObjectFormId': 'BOS_BillType', 'MustInput': 1}]},
+        {'Key': 'FEntity', 'EntityType': 'EntryEntity', 'Fields': [{'Key': 'FRealQty'}]},
+    ]}
+    if kind == 'production_in_stock':
+        metadata['Entrys'][1]['Fields'].append({'Key': 'FWorkShopId1', 'LookUpObjectFormId': 'BD_Department', 'MustInput': 1})
+    else:
+        metadata['Entrys'].extend([
+            {'Key': 'SubHeadEntity', 'EntityType': 'SubHeadEntity', 'Fields': [
+                {'Key': 'FSettleCurrID', 'LookUpObjectFormId': 'BD_Currency'}]},
+            {'Key': 'FOutStockTrace', 'EntityType': 'EntryEntity', 'Fields': [{'Key': 'FCarryBillNo', 'MustInput': 1}]},
+        ])
+    fields = {x['path']: x for x in merge_target_metadata(kind, metadata)['fields']}
+    assert fields[f'Model.{bill_key}.FNumber']['reference_form'] == 'BOS_BillType'
+    assert fields['Model.FEntity[].FRealQty']['requirement']['level'] == 'recommended'
+    assert not any(x['required'] for x in fields.values())
+    assert 'Model.FEntity[].FPrice' not in fields  # Missing at target: never injected from offline hints.
+    if kind == 'production_in_stock':
+        assert fields['Model.FEntity[].FWorkShopId1.FNumber']['scope'] == 'detail'
+    else:
+        assert fields['Model.SubHeadEntity.FSettleCurrID.FNumber']['scope'] == 'header'
+        assert fields['Model.FOutStockTrace[].FCarryBillNo']['requirement']['level'] == 'conditional_required'
+        assert 'Model.FEntity[].FTaxPrice' in hints and 'Model.FEntity[].FEntryTaxRate' in hints

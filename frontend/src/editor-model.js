@@ -1,4 +1,4 @@
-import {targetCanMap,targetRequirement,targetRequiredActive} from './target-field-model.js';
+import {targetCanMap,targetRequirement,targetRequiredActive,isBillTypePath,addTargetMappings} from './target-field-model.js';
 /** Lossless helpers for the existing IntegrationConfig, independent of DOM/API. */
 export const clone = value => structuredClone(value);
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -296,19 +296,35 @@ export function sourceBusinessField(config) {
   const options=config.target_options||{};
   return String(options.business_parameters?.source?.business_field??'').trim();
 }
-export function targetBillType(config) {
+// Only a unique bill-type reference from the current form may create a new row.
+function billTypeField(type) {
+  const fields=(type?.fields||[]).filter(f=>targetCanMap(f)&&f.scope==='header'&&f.reference_form==='BOS_BillType'&&isBillTypePath(f.path));
+  return fields.length===1?fields[0]:null;
+}
+function billTypeRow(config,type) {
+  const field=billTypeField(type);
+  if(type&&!field)return undefined;
+  return (config.mappings||[]).find(row=>field?sameTargetPath(row.target,field.path):isBillTypePath(row.target));
+}
+export function mappedBillTypeExpression(config,type) {
+  const row=billTypeRow(config,type);
+  return row&&(row.use_target_default||(row.expression?.kind!=='constant'&&hasExpression(row.expression)));
+}
+export function targetBillType(config,type) {
   const options=config.target_options||{};
   const configured=options.business_parameters?.target?.bill_type || options.route_review?.bill_type;
-  if(configured)return configured;
-  const row=(config.mappings||[]).find(item=>item.target==='Model.FBillTypeID.FNumber');
+  if(configured!=null)return configured;
+  const row=billTypeRow(config,type);
   return row?.expression?.kind==='constant' ? String(row.expression.value ?? '') : '';
 }
 export function setMappingExpression(config,row,node) {
   row.expression=node;
   row.use_target_default=false;
-  if(row.target==='Model.FBillTypeID.FNumber'){
+  if(isBillTypePath(row.target)){
     const value=node?.kind==='constant' ? String(node.value ?? '') : '';
-    setConfigPath(config,'target_options/route_review/bill_type',value);
+    const options=config.target_options??={};
+    (options.route_review??={}).bill_type=value;
+    ((options.business_parameters??={}).target??={}).bill_type=value;
   }
 }
 const ORGANIZATION_TARGET_SUFFIXES=["fstockorgid.fnumber","fpurchaseorgid.fnumber","fuseorgid.fnumber","fcreateorgid.fnumber","frequireorgid.fnumber","fentrysettleorgid.fnumber","fsettleorgid.fnumber"];
@@ -340,16 +356,27 @@ export function syncOrganizationMappings(config,{onlyEmpty=false}={}){
   }
   return updated;
 }
-export function setConfigPath(config,path,value) {
+export function setConfigPath(config,path,value,type) {
+  const selectingBillType=path==='target_options/route_review/bill_type';
+  if(selectingBillType&&mappedBillTypeExpression(config,type))return;
   const assign=(key,val)=>{const parts=key.split('/');let obj=config;for(const part of parts.slice(0,-1))obj=obj[part]??={};obj[parts.at(-1)]=val;};
+  if(path==='target_type' && config.target_type && value!==config.target_type){
+    // An account's bill-type choices belong to one physical form only.
+    // Keep existing mapping expressions visible for explicit review.
+    assign('target_options/route_review/bill_type','');
+    assign('target_options/business_parameters/target/bill_type','');
+    delete config.target_options.route_review.candidates;
+  }
   assign(path,value);
   const links={
     'target_options/route_review/form_id':'target_options/business_parameters/target/form_id',
     'target_options/route_review/bill_type':'target_options/business_parameters/target/bill_type',
   };
   if(links[path])assign(links[path],value);
-  if(path==='target_options/route_review/bill_type' && value!==''){
-    for(const row of config.mappings||[])if(row.target==='Model.FBillTypeID.FNumber')row.expression={kind:'constant',value};
+  if(selectingBillType){
+    const row=billTypeRow(config,type),field=billTypeField(type);
+    if(row)row.expression=value?{kind:'constant',value}:{kind:'field',value:''};
+    else if(value&&field)addTargetMappings(config,[field]);
   }
   if(path==='target_options/business_parameters/target/organization_code'||path==='target_options/business_parameters/mapping/organization_source_field')syncOrganizationMappings(config);
   const mappedParameterPaths={

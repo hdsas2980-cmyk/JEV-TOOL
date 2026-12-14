@@ -1,4 +1,4 @@
-# JEV 集成任务 Apifox 回归流程（2026-12-10）
+# JEV 集成任务 Apifox 回归流程（2026-12-14）
 
 > 本文取代 2026-11-12 旧版流程。旧版 API-Key 换短期令牌、URL access_token 及旧 NX 外部路径均已停用。当前接口契约见 `integration-nx-apifox.openapi.json`。
 
@@ -20,10 +20,10 @@
 
 - 从 JEV 已认证管理接口或当前运行库的只读快照核对任务 ID、名称、发布版本、启用状态、目标类型和触发方式。
 - 真实投递须先核对授权测试目标和来源隔离配置。已发布但停用的任务仅在隔离副本中启用。未发布草稿校验 HTTP 409 和 `new_dispatch_started=false`。
-- 每项业务投递使用独立的新样本。旧回归 RecordID 再跑只会验证幂等去重，不能算该任务的新业务回归。
+- 每项业务投递使用独立的新样本。同一 RecordID 再次调用仍是新的写请求；已有 kdCode 时默认更新原单。仅新建场景建议显式传 `operation=insert`。
 - 源记录经目标查重确认不存在，且来源数据完整、引用有效后才执行。来源样本不足时先按已批准的隔离回归流程复制/构造，不能改正式单或仅换 RecordID。
 - 为每个任务创建可独立运行的 Apifox 场景；一个任务成功后核对投递动作、目标内码/单号、字段回读、审核身份与真实金蝶状态。基础资料按目标实际操作校验；不可把不适用的审核流程算作失败或伪称审核成功。
-- 完成首轮成功后，可使用完全相同来源记录做一次幂等重放；需证明未新增目标写入。发生 `unknown`、超时、409、人工核对提示或状态查询失败时，立即停止该样本，先查询原命令并核对金蝶，禁止改 ID 重投。
+- 首轮成功后必须使用 GET 核对，不以重复 POST 代替只读回查。写请求超时或 `unknown` 时先查命令、核对金蝶；明确业务拒绝则按实际原因修正，已保存的内码须先核实，避免误作新增。
 
 ## 逐任务记录
 
@@ -42,3 +42,11 @@
 NX新增记录没有金蝶内码时不做预查询；保存NX来源记录后直接调用执行接口。响应里的 `record_id` 对应来源主表行，`kingdee_fid` 是金蝶主表内码（写入NX `kdCode`），已核验的 `kingdee_document_status` / `kingdee_document_status_name` 才能用于 `kdStatus`。投递状态 `delivery_status` 不等同目标状态。
 
 执行和目标查询响应均为精简结构，不再返回重复的 `responseJson`；非适用字段省略。仅目标只读查询返回结构化 `target_data`（不再是 JSON 字符串）。`kingdee_entry_ids` 来源于金蝶目标元数据的分录主键和当前View顺序；不能仅凭数组序号推断NX明细行身份。逐分录回填前必须验证目标实体与稳定明细身份对应。Apifox/JEV版本切换后，NX公式应从旧的 `responseJson`/`target_data_json` 迁移到v2顶层字段。
+
+## 全任务通用操作与响应（2026-12-14）
+
+- [分步动作手动联调](development/JEV-INTEGRATION-SPLIT-ACTIONS-20261214.md)：在同一 POST 里分别传 `save`、`submit`、`audit`、`unaudit`，每次只写一步。首次保存后先在 NX 回填 `kdCode` 才能对原单操作。存货组不适用提交、审核和反审核。采购订单 v26 默认只保存，不能再按已审核断言。不要将审核和反审核串入无人值守的回归场景。
+- 原 POST 请求不传 `operation` 等同 `auto`：来源主表 `kdCode` 空或零新增，否则按原内码更新。仅新增用 `insert`，仅更新用 `update`。需要删除时，在来源仍能查询时显式传 `delete`。保留原任务选择器，不允许传目标 FID。删除成功会返回原内码，不能把它当作新内码回填。
+- 所有任务按 `operation` 和 `delivery_status` 判断。成功为 `saved/submitted/audited/unaudited/deleted`；金蝶明确拒绝用 `failed_operation`、`error_code`、`message`、`action`。重复编号统一为 `duplicate_number`；部分完成看 `completed_operations`。执行前拒绝为 `rejected`；超时等 `unknown` 不代表写入失败，禁止自动重投。
+- 独立查询只看 `kingdee_query_status=found/not_found`、`kingdee_document_exists=true/false` 及目标数据；不返回投递、回填状态。只在适用时读取审核状态和分录。HTTP 502 或 409 不代表目标不存在。按 `command_id` 才追溯某次调用，HTTP 200 表示查到了这条历史，并不说明当次投递成功。
+- 详见[通用响应及原单操作回归](development/JEV-INTEGRATION-MUTATIONS-20261214.md)。本地 OpenAPI 文件更新不等于已经向远端 Apifox 项目导入；不得把 delete 示例加入无条件自动执行的场景。

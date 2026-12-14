@@ -21,7 +21,7 @@ OBJECTS = {
     "purchase_in_stock": ("STK_InStock", "采购入库"),
     "other_out_stock": ("STK_MisDelivery", "其他出库"),
     "sales_order": ("SAL_SaleOrder", "销售订单"),
-    "production_in_stock": ("PRD_INSTOCK", "生产入库"),
+    "production_in_stock": ("SP_InStock", "简单生产入库"),
     "sales_out_stock": ("SAL_OUTSTOCK", "销售出库"),
 }
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")

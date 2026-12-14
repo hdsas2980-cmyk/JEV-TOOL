@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.kingdee.catalog import (
     target_action_chains,
 )
@@ -21,13 +22,25 @@ FORM_IDS = {
     "other_out_stock": "STK_MisDelivery",
     "production_return": "STK_Miscellaneous",
     "sales_order": "SAL_SaleOrder",
-    "production_in_stock": "PRD_INSTOCK",
-    "sales_out_stock": "SAL_OUTSTOCK",
+    "production_in_stock": OBJECTS["production_in_stock"][0],
+    "sales_out_stock": OBJECTS["sales_out_stock"][0],
     # Confirmed by the user and the bound account QueryBusinessInfo on 2026-11-09.
     "warehouse": "BD_STOCK",
     "unit_group": "BD_UNITGROUP",
     "unit": "BD_UNIT",
 }
+
+# Workflow hints affect picker order only. No field, value or API requirement
+# can be inferred from a different account or from a historical template.
+_DOCUMENT_HINTS = {
+    "production_in_stock": {"Model.FBillNo", "Model.FEntity[].FRealQty"},
+    "sales_out_stock": {
+        "Model.FBillNo", "Model.FEntity[].FRealQty", "Model.FEntity[].FStockID.FNumber",
+        "Model.FEntity[].FStockStatusID.FNumber", "Model.FEntity[].FPriceUnitId.FNumber",
+        "Model.FEntity[].FPrice", "Model.FEntity[].FTaxPrice", "Model.FEntity[].FEntryTaxRate",
+    },
+}
+
 
 def merge_target_metadata(kind, metadata):
     """Project target-owned observations, never extend a local business whitelist."""
@@ -37,6 +50,14 @@ def merge_target_metadata(kind, metadata):
     )
     catalog = group_parameter_hints(metadata) if kind == "material_group" else project_save_catalog(metadata)
     fields = catalog["fields"]
+    for field in fields:
+        if (kind == "sales_out_stock" and field.get("entity") == "FOutStockTrace"
+                and field["requirement"]["level"] == "business_required"):
+            field["requirement"].update(level="conditional_required", reason="仅填写物流跟踪分录时适用。")
+        if (field.get("path") in _DOCUMENT_HINTS.get(kind, ()) and field.get("mapping_supported")
+                and field["requirement"]["level"] == "unknown"):
+            field["requirement"].update(level="recommended", source="JEV.workflow_hint",
+                                        reason="建议按业务核对并映射，不作为接口必填条件。")
     catalog["operation"] = catalog.get("operation", "Save")
     catalog["directory_counts"] = {
         "observed": catalog.get("metadata_field_count", 0),

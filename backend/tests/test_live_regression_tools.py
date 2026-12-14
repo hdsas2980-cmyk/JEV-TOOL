@@ -25,7 +25,7 @@ def test_exact_host_and_account_allowlist(tools,profile,allowed):
 
 
 @pytest.mark.parametrize("http,response,query,expected", [
-    (200,{"delivery_status":"saved","target_type":"material_group"},{"kingdee_document_exists":True,"kingdee_query_status":"not_applicable"},"delivered_verified"),
+    (200,{"delivery_status":"saved","target_type":"material_group"},{"kingdee_document_exists":True,"kingdee_query_status":"found"},"delivered_verified"),
     (200,{"delivery_status":"audited","deduplicated":True,"target_workflow":"audit"},{"kingdee_status_verified":True,"kingdee_document_status":"C"},"existing_verified"),
     (200,{"delivery_status":"saved"},{},"delivered_unverified"),
     (200,{"delivery_status":"audited","target_workflow":"audit"},{"kingdee_status_verified":True,"kingdee_document_status":"A"},"target_status_mismatch"),

@@ -69,7 +69,7 @@ from .configuration_review import (
 from .ocr_images import bool_parameter, image_object, normalized_image, read_image_form
 from .public_errors import configuration_issue
 from .security import require_admin
-from .target_catalog import refresh_target_catalog, target_constraint_errors
+from .target_catalog import FORM_IDS, refresh_target_catalog, target_constraint_errors
 
 
 def require_management_access(request: Request):
@@ -881,7 +881,7 @@ def catalog():
         "other_out_stock": "生产领料（其他出）",
         "production_return": "生产退料（其他入）",
         "sales_order": "销售订单",
-        "production_in_stock": "生产入库",
+        "production_in_stock": "简单生产入库",
         "sales_out_stock": "销售出库",
         "warehouse": "仓库",
         "unit_group": "计量组",
@@ -929,6 +929,7 @@ def catalog():
             {
                 "code": code,
                 "label": label,
+                "form_id": FORM_IDS[code],
                 # Unbound object choices describe transport capabilities only.
                 # Account-specific fields must be fetched from the target, not
                 # silently seeded from the historical per-object whitelist.

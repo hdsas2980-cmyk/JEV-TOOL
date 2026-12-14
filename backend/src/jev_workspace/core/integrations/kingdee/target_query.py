@@ -80,12 +80,12 @@ def _group(api, form_id, group_field_key, *, target_id, target_number):
     fid, number, row = matches[0]
     # A group is not a material document, even if their numeric IDs coincide.
     return {"kingdee_fid": fid, "kingdee_bill_no": number,
-            "kingdee_query_status": "not_applicable", "kingdee_document_exists": True,
+            "kingdee_query_status": "found", "kingdee_document_exists": True,
             "kingdee_status_verified": False, "target_data_json": _data_json(row),
             "target_data_format": "kingdee_group"}
 
 
-def read_target_document(api, form_id, document_type, *, target_id=None, target_number=None, group_field_key=None):
+def read_target_document(api, form_id, document_type, *, target_id=None, target_number=None, group_field_key=None, metadata=None):
     """Read one exact object, including View's business model and detail entities.
 
     No caller SQL, field expressions, arbitrary FormId, task execution, source
@@ -100,7 +100,7 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
     if document_type == "material_group":
         return _group(api, form_id, group_field_key, target_id=target_id, target_number=target_number)
 
-    metadata = api.business_info(form_id)
+    metadata = metadata if metadata is not None else api.business_info(form_id)
     pk = _identifier(metadata.get("PkFieldName"))
     heads = [entry for entry in metadata["Entrys"] if entry.get("EntityType") == "HeadEntity"]
     if len(heads) != 1:

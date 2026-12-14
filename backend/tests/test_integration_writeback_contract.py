@@ -143,7 +143,7 @@ def test_external_writeback_is_compact_and_preserves_nx_keys():
     assert payload["delivery_status"] == "audited"
     assert payload["kingdee_fid"] == "1066645"
     assert "kingdee_document_status" not in payload
-    assert payload["kingdee_status_verified"] is False
+    assert "kingdee_status_verified" not in payload
     assert "source_record_id" not in payload and "source_document_id" not in payload
     assert "responseJson" not in payload
     assert "kingdee_save_status" not in payload

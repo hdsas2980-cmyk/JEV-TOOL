@@ -165,7 +165,8 @@ def test_public_dispatch_returns_target_result_and_new_call_needs_no_unlock(
         rejected = gateway.post(EXECUTE, json=payload)
         assert rejected.status_code == 409
         body = rejected.json()
-        assert body["error_code"] == failure_code and body["failed_operation"] == "save"
+        expected_code = "duplicate_number" if "编号重复" in failure_message else failure_code
+        assert body["error_code"] == expected_code and body["failed_operation"] == "save"
         assert body["delivery_status"] == ("unknown" if unknown else "failed")
         if not unknown:
             assert body["error_message"] == failure_message
@@ -177,7 +178,7 @@ def test_public_dispatch_returns_target_result_and_new_call_needs_no_unlock(
         service.store.bind_trigger_claim("old-source-claim", old)
         service.store.put_trigger_key("old-request-key", "old-selector", old)
         command = gateway.get(COMMAND, params={"command_id": old})
-        assert command.status_code == 200 and command.json()["error_code"] == failure_code
+        assert command.status_code == 200 and command.json()["error_code"] == expected_code
         monkeypatch.setattr(service.targets, "command_document_status", lambda *_args: {
             "kingdee_status_verified": True, "kingdee_document_status": "B",
         })
@@ -572,3 +573,63 @@ def test_business_selector_rejection_preserves_parameter_name(business,monkeypat
     details=response.json()["details"]
     assert details["business_no"] == "B"
     assert "source_record_id" not in details
+
+@pytest.mark.parametrize('status,reason,code,http', [
+    ('saved', '', None, 200),
+    ('failed', 'FNumber为01.01.02的编码重复\r\n', 'duplicate_number', 409),
+    ('failed', '上级分组不存在', 'kingdee_group_save_failed', 409),
+    ('unknown', '编码重复', 'timeout', 409),
+])
+def test_gateway_material_group_delivery(business, monkeypatch, status, reason, code, http):
+    client, calls = business
+    def trigger(task, *, selector):
+        calls.append(('write', task, selector))
+        return {'status':status, 'trigger_task_id':task, 'source_record_id':selector['record_id'],
+                'document_type':'material_group', 'command_id':'cmd-1',
+                'kingdee_fid':'7' if status == 'saved' else None,
+                'kingdee_save_status':'success' if status == 'saved' else status,
+                'error_code':'kingdee_group_save_failed' if status == 'failed' else code,
+                'error_message':reason}
+    monkeypatch.setattr(client.app.state.kingdee_service, 'trigger_task', trigger)
+    response = client.post(EXECUTE, json={'task_id':'group', 'record_id':'123'})
+    assert response.status_code == http
+    body = response.json()
+    assert body['delivery_status'] == status and body.get('error_code') == code
+    assert not {'kingdee_status_verified', 'kingdee_query_status', 'kingdee_document_status',
+                'nx_writeback_persisted', 'kingdee_status_checked_at'} & body.keys()
+    assert calls == [('write', 'group', {'record_id':'123'})] + ([('query', 'cmd-1')] if status == 'saved' else [])
+    if status == 'saved':
+        assert body['kingdee_fid'] == '7' and body['message'] == '新增成功。'
+    else:
+        assert 'kingdee_fid' not in body
+        assert (reason.strip() in body['message']) if status == 'failed' else ('未确认' in body['message'])
+
+
+def test_unconfirmed_target_read_does_not_claim_found_or_missing(business, monkeypatch):
+    client, _ = business
+    monkeypatch.setattr(client.app.state.kingdee_service, 'query_target',
+                        lambda *args, **kwargs: {'kingdee_document_exists': None})
+    response = client.get(COMMAND, params={'task_id': 'group', 'target_number': 'G01'})
+    assert response.status_code == 502
+    assert response.json()['error'] == 'target_query_failed'
+    assert 'nx_writeback_persisted' not in response.json()['details']
+
+
+@pytest.mark.parametrize('transport', ['json','params'])
+@pytest.mark.parametrize('selector', ['business_no','record_id'])
+def test_mutation_request_never_downgrades_to_insert(business, monkeypatch, transport, selector):
+    client, calls = business
+    def trigger(task, *, selector, operation):
+        calls.append((task, selector, operation))
+        return {'status':'completed', 'command_id':'del', 'response':{'mutation':{'operation':operation}}}
+    monkeypatch.setattr(client.app.state.kingdee_service, 'trigger_task', trigger)
+    payload = {'task_id':'task', selector:'r', 'operation':'delete'}
+    response = client.post(EXECUTE, **{transport:payload})
+    assert response.status_code == 200 and response.json()['delivery_status'] == 'deleted'
+    assert calls == [('task',{selector:'r'},'delete'), ('query','del')]
+    for bad in ['', 'drop', 'delete,insert']:
+        invalid = client.post(EXECUTE, **{transport:{**payload, 'operation':bad}})
+        assert invalid.status_code == 422 and 'operation' in invalid.json()['message']
+        assert '网关配置' not in invalid.text
+    assert client.post(EXECUTE, json=payload, params={'operation':'insert'}).status_code == 422
+    assert len(calls) == 2

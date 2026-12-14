@@ -226,7 +226,8 @@ def test_save_return_identifies_current_row_for_nx_kdcode_writeback():
     assert result["kingdee_fid"] == "120001"
     assert result["delivery_status"] == "saved"
     assert "kingdee_save_status" not in result
-    assert result["nx_writeback_persisted"] is False
+    assert "nx_writeback_persisted" not in result
+    assert result["message"] == "新增成功。"
 
 
 def test_other_task_cannot_be_changed():

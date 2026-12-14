@@ -33,7 +33,12 @@ test('NX令牌同步接口只返回状态，不回显令牌',()=>{
 test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () => {
   const ex = apiExample(get('integration-execute'));
   assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});
-  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no']);
+  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no','operation']);
+  for (const operation of ['save','submit','audit','unaudit','update','delete']) {
+    const sample = apiExample(get('integration-execute'), operation);
+    assert.equal(sample.request.body.operation, operation);
+    assert.equal(sample.responses[0].body.operation, operation);
+  }
   const business = apiExample(get('integration-execute'), 'business_no');
   assert.deepEqual(business.request.body, {task_id:'{{task_id}}',business_no:'{{business_no}}'});
   assert.equal(Object.hasOwn(business.request.body, 'record_id'), false);
@@ -58,16 +63,21 @@ test('commands三场景互斥，切换时没有遗留参数', () => {
     for (const name of entry.requestFields.map(field => field.name).filter(name => !expected.includes(name))) assert.equal(request.includes('<code>'+name+'</code>'),false);
     assert.doesNotMatch(request, /<code>delivery_status<\/code>|<code>target_data_json<\/code>/);
   }
-  assert.match(renderResponseReference(entry), /target_data_json/);
+  assert.match(renderResponseReference(entry), /target_data/);
   assert.match(renderResponseReference(entry), /HTTP状态/);
 });
 test('独立读取的缺失与失败不是同一种结果，保持来源身份边界', () => {
   const ex = apiExample(get('integration-query'),'target_number');
-  assert.equal(ex.responses[0].body.command_id,null);
-  assert.equal(ex.responses[0].body.command_history_queried,false);
-  assert.equal(ex.responses[0].body.delivery_status,'not_applicable');
+  for (const {body} of ex.responses.slice(0, 2)) {
+    for (const key of ['command_id','delivery_status','nx_writeback_persisted','kingdee_status_verified']) assert.ok(!(key in body));
+  }
+  assert.equal(ex.responses[0].body.kingdee_query_status,'found');
   assert.equal(ex.responses[1].status,200);assert.equal(ex.responses[1].body.kingdee_document_exists,false);
-  assert.equal(ex.responses[1].body.target_data_json,null);
+  assert.equal(ex.responses[1].body.kingdee_query_status,'not_found');
+  assert.ok(!('target_data' in ex.responses[1].body));
+  const duplicate = apiExample(get('integration-execute')).responses.find(x => x.body.error_code === 'duplicate_number');
+  assert.equal(duplicate.status,409);
+  assert.ok(!('kingdee_fid' in duplicate.body));
   assert.ok(ex.responses.some(x => x.status === 502));
   assert.match(get('integration-query').notes.join(' '), /没有对应历史不能证明金蝶目标不存在/);
   assert.match(get('integration-query').notes.join(' '), /有目标内码和原绑定时核对金蝶状态/);

@@ -34,7 +34,7 @@ def review_drafts(*, source_id, database, target_profile_id, account_id, prefix=
         if kind in {"other_out_stock", "sales_order", "production_in_stock", "sales_out_stock"}:
             issues.append("当前候选来源为空，确认正确来源表/业务模板；禁止以生产领料或手工入库代替。")
         if kind == "production_in_stock":
-            issues.append("确认IOD或PPGR及生产订单关联；目标FMoBillNo为必填。")
+            issues.append("按简单生产入库明细核对生产车间、实收数量和仓库；不套用生产订单入库字段。")
         if kind == "material":
             issues.append("旧ceshi1的分组描述/中文单位不能直接作为目标编码，须先确认映射。")
         entities = [SourceEntity("table", "dbo", table, table, key, "LastEditTime")]

@@ -1,6 +1,13 @@
 """NX writeback envelope; business eligibility is task-owned."""
 from __future__ import annotations
 
+from typing import Literal, get_args
+
+TriggerOperation = Literal["auto", "insert", "update", "delete", "save", "submit", "audit", "unaudit"]
+TRIGGER_OPERATIONS = get_args(TriggerOperation)
+OPERATION_OPTIONS = "、".join(TRIGGER_OPERATIONS)
+LIFECYCLE = {"submit": "submitted", "audit": "audited", "unaudit": "unaudited"}
+IDENTITY_ONLY = frozenset({"delete", *LIFECYCLE})
 
 
 def command_status(result: dict) -> dict:

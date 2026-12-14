@@ -529,7 +529,7 @@ class KingdeeStore:
                 "source_document_no, document_type, status, attempt_count, dedupe_key, "
                 "kingdee_fid, kingdee_bill_no, kingdee_save_status, "
                 "kingdee_submit_status, kingdee_audit_status, error_code, "
-                "error_message, performance_json, created_at, updated_at, finished_at, "
+                "error_message, response_json, performance_json, created_at, updated_at, finished_at, "
                 "CASE WHEN EXISTS (SELECT 1 FROM integration_trigger_claims c "
                 "WHERE c.outbox_id=kingdee_outbox.outbox_id) OR EXISTS "
                 "(SELECT 1 FROM integration_trigger_keys k WHERE k.outbox_id=kingdee_outbox.outbox_id) "
@@ -541,6 +541,10 @@ class KingdeeStore:
         return [
             {
                 "command_id": row["outbox_id"],
+                "operation": response.get("mutation", {}).get("operation", "insert"),
+                "failed_operation": response.get("failed_operation"),
+                "kingdee_unaudit_status": "success" if "unaudit" in response else None,
+                "kingdee_delete_status": "success" if "delete" in response else None,
                 "dedupe_retired": (str(row["dedupe_key"]).startswith("retired:")
                                    and not row["has_dedupe_pointers"]),
                 "source_record_id": row["source_record_id"] or row["source_document_id"],
@@ -561,6 +565,7 @@ class KingdeeStore:
                 "finished_at": row["finished_at"],
             }
             for row in rows
+            for response in [json_loads(row["response_json"], {}) or {}]
         ]
 
     def bind_source_record_id(
