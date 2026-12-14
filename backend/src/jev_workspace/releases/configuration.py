@@ -70,13 +70,15 @@ def _managed_edit(path: Path):
     controller, initial = managed
     with controller.store.lock():
         profile = controller.profile(initial["name"])
-        controller.validate_config(profile)
+        original_mode = controller.validate_config(profile)
         before = path.read_bytes()
         try:
             yield
             from .controller import env_values
             values = env_values(path)
             proposed = profile | {"host": values.get("JEV_HOST"), "port": int(values.get("JEV_PORT", "0"))}
+            if values.get("JEV_DEPLOYMENT_PROFILE", "production") != original_mode:
+                controller.require_stopped(profile)
             if proposed["host"] != profile["host"] or proposed["port"] != profile["port"]:
                 # Revert the proposed bytes while checking the original live identity.
                 proposed_raw = path.read_bytes()

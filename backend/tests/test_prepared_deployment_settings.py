@@ -56,7 +56,10 @@ def test_prepared_candidate_saves_deployment_both_ways(tmp_path):
         assert profile["host"] == host and profile["config_hash"] == digest(env) == revision
         assert profile["port"] == 8766 and profile["release_id"] == RELEASE_ID
         assert profile["test_only"] is False
-        assert local.dispatch("status")["status"] == "stopped"
+        status = local.dispatch("status")
+        assert status["status"] == "stopped"
+        assert status["profile"]["deployment_profile"] == mode
+        assert "deployment_profile" not in profile
         assert env_values(env)["JEV_DEPLOYMENT_PROFILE"] == mode
         assert env_values(env)["JEV_GATEWAY_ALLOW_WRITES"] == "false"
         assert digest(root / "data/sqlite.db") == db_hash

@@ -17,6 +17,7 @@ export async function run(window,reportPath,control){
   check('isolated stopped status',await js(`document.querySelector('[data-action="stop"]').disabled&&document.querySelector('#startup').disabled`));
   check('brand subtitle removed and brand centered',await js(`!document.querySelector('.brand small')&&getComputedStyle(document.querySelector('.brand')).justifyContent==='center'`));
   check('footer status and exit centered',await js(`getComputedStyle(document.querySelector('.sidebar-bottom')).justifyContent==='center'&&getComputedStyle(document.querySelector('#exit')).textAlign==='center'`));
+  check('stopped mode matches production setting',await js(`document.querySelector('[data-deployment-mode]').textContent==='生产模式'`));
   await snapshot('electron-service-status');
   await click('[data-page="settings"]');
   await until(`!!document.querySelector('#field-JEV_HOST')`);
@@ -183,9 +184,12 @@ export async function run(window,reportPath,control){
   check('confirmed deployment change persists loopback and succeeds',await js(`document.querySelector('#field-JEV_HOST').value==='127.0.0.1'&&document.querySelector('#toast').dataset.error==='false'`));
   await click('[data-page="status"]');await until(`document.querySelector('[data-action="stop"]')?.disabled===false`);
   checks.push('LAN change restarts service after save');
+  check('non-test installation runs in development after save',await js(`document.querySelector('[data-deployment-mode]').textContent==='开发模式'`));
+  await snapshot('electron-development-status');
 
   await click('[data-action="stop"]');await until(`document.querySelector('#confirm-dialog').open`);await click('[data-dialog="accept"]');
   await until(`document.querySelector('[data-action="start"]')?.disabled===false&&document.querySelector('[data-action="stop"]')?.disabled`);
+  check('stopped mode matches saved development setting',await js(`document.querySelector('[data-deployment-mode]').textContent==='开发模式'`));
   checks.push('synthetic stop refreshes stopped status and action availability');
   check('stopped ready false is not reported as failure',await js(`document.querySelector('#toast').dataset.error==='false'`));
   check('no Node privilege exposed',await js(`typeof require==='undefined'&&typeof process==='undefined'&&typeof window.jevDesktop.invoke==='undefined'`));

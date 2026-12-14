@@ -162,7 +162,8 @@ class ManagedInstance:
         if identity is None:
             raise ControlError("无法核验本机服务进程身份，拒绝创建不可靠的控制状态。")
         self.state = {"root": str(self.root), "pid": os.getpid(), **identity,
-                      "boot_id": uuid.uuid4().hex, "host": settings.host, "port": settings.port, "status": "running"}
+                      "boot_id": uuid.uuid4().hex, "host": settings.host, "port": settings.port,
+                      "deployment_profile": settings.deployment_profile, "status": "running"}
         if os.environ.get("JEV_RELEASE_ID"):
             self.state.update(release_id=os.environ["JEV_RELEASE_ID"],
                               release_content_hash=os.environ.get("JEV_RELEASE_CONTENT_HASH", ""),

@@ -154,7 +154,7 @@ class ReleaseController:
         runtime = payload / "Runtime" / "jev-runtime.exe"
         return runtime if runtime.is_file() else payload / "jev-workspace.exe"
 
-    def validate_config(self, profile, *, hash_check=True):
+    def validate_config(self, profile, *, hash_check=True) -> str:
         path = no_links(self.data(profile) / "jev.env")
         if hash_check and digest(path) != profile["config_hash"]:
             raise ReleaseError("运行配置hash漂移；请核对并显式接纳变更，未启动或切换。")
@@ -179,8 +179,10 @@ class ReleaseController:
             validate_configuration(path, SettingsUpdate(expected_revision=digest(path), values=checked), desktop=True)
         except HTTPException as exc:
             raise ReleaseError("运行配置未通过登录与部署安全校验，未修改。") from exc
-        if values.get("JEV_DEPLOYMENT_PROFILE", "production") not in {"production", "development"}:
+        mode = values.get("JEV_DEPLOYMENT_PROFILE", "production")
+        if mode not in {"production", "development"}:
             raise ReleaseError("部署模式无效。")
+        return mode
 
     def state(self, profile):
         from ..process_control import _read_state
@@ -207,9 +209,10 @@ class ReleaseController:
         profile = self.profile(name)
         state = self.state(profile)
         drift = None
+        saved_mode = None
         try:
             self.require_match(profile, state)
-            self.validate_config(profile)
+            saved_mode = self.validate_config(profile)
         except ReleaseError as exc:
             drift = str(exc)
         if state:
@@ -220,7 +223,10 @@ class ReleaseController:
                 status = "stopped"
             except ReleaseError:
                 status = "unmanaged"
-        return {"profile": profile, "status": "drifted" if drift else status,
+        # Runtime state is authoritative while running. Never persist this view into profile.json.
+        mode = saved_mode if status == "stopped" else (state or {}).get("deployment_profile")
+        display_profile = profile | {"deployment_profile": mode}
+        return {"profile": display_profile, "status": "drifted" if drift else status,
                 "stopped_confirmed": status == "stopped" and not state,
                 "can_accept_configuration": bool(drift and not state and digest(self.data(profile) / "jev.env") != profile["config_hash"]),
                 "pid": state["pid"] if state else None, "message": drift or "身份核对完成。",

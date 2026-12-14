@@ -70,7 +70,8 @@ def test_stopped_port_edit_updates_env_and_identity(managed):
     assert controller.status("production")["status"] == "stopped"
 
 
-def test_running_port_edit_restores_env_and_identity(managed, monkeypatch):
+@pytest.mark.parametrize("change", [{"JEV_PORT": "18889"}, {"JEV_DEPLOYMENT_PROFILE": "development"}])
+def test_running_deployment_edit_restores_env_and_identity(managed, monkeypatch, change):
     from jev_workspace.releases.store import ReleaseError
     controller, root = managed
     before = (root / "jev.env").read_bytes()
@@ -79,7 +80,7 @@ def test_running_port_edit_restores_env_and_identity(managed, monkeypatch):
         raise ReleaseError("请先停止服务")
     monkeypatch.setattr(type(controller), "require_stopped", occupied)
     with pytest.raises(HTTPException, match="409"):
-        save(root, {"JEV_PORT": "18889"})
+        save(root, change)
     assert (root / "jev.env").read_bytes() == before
     assert controller.profile("production") == profile
 
@@ -172,3 +173,28 @@ def test_lan_save_running_rolls_back_then_stopped_synchronizes_identity(tmp_path
     assert after["revision"] == profile["revision"] + 1
     assert controller.status("production")["status"] == "stopped"
     assert (root / "sqlite.db").read_bytes() == original_db
+
+
+@pytest.mark.parametrize("actual", ["development", None])
+def test_status_uses_live_mode_not_installation_flag_or_saved_mode(managed, monkeypatch, actual):
+    controller, _ = managed
+    profile = controller.profile("production")
+    state = profile | {"status": "running", "pid": 42, "release_content_hash": profile["content_hash"],
+                       "frontend": str(controller.store.payload("r1") / "frontend")}
+    if actual:
+        state["deployment_profile"] = actual
+    monkeypatch.setattr(controller, "state", lambda _: state)
+    monkeypatch.setattr("jev_workspace.process_control._ready", lambda _: True)
+    result = controller.status("production")
+    assert result["status"] == "running"
+    assert result["profile"]["deployment_profile"] == actual
+    assert not result["profile"]["test_only"]
+    assert controller.profile("production") == profile
+
+
+def test_local_desktop_status_uses_saved_mode_when_stopped(tmp_path):
+    (tmp_path / "jev.env").write_text("JEV_DEPLOYMENT_PROFILE=development\nJEV_HOST=127.0.0.1\n")
+    result = dispatch(tmp_path, "status")
+    assert result["status"] == "stopped"
+    assert result["profile"]["deployment_profile"] == "development"
+    assert not result["profile"]["test_only"]

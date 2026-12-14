@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [string]$Tag = 'v0.3.14',
+ [string]$Tag = 'v0.3.15',
  [string]$Repository = 'hdsas2980-cmyk/JEV-TOOL',
  [string]$BootstrapExe = '',
  [string]$UpdateServer = '',
@@ -26,7 +26,9 @@ try {
  $Occupied=Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
  if($Occupied){throw "测试端口 $Port 已被占用（PID=$($Occupied.OwningProcess)），为避免把已有服务误判为下载成功，已停止测试。"}
  $Arguments = @();if($UpdateServer){$Arguments += '--update-server';$Arguments += $UpdateServer}
- Start-Process -FilePath $Remote -WorkingDirectory $Root -ArgumentList $Arguments | Out-Null
+ $Launch = @{ FilePath = $Remote; WorkingDirectory = $Root; WindowStyle = 'Hidden' }
+ if ($Arguments.Count) { $Launch.ArgumentList = $Arguments }
+ Start-Process @Launch | Out-Null
  $Deadline = (Get-Date).AddSeconds($InstallTimeoutSeconds)
  do {
   Start-Sleep -Seconds 2
@@ -49,6 +51,11 @@ try {
 
  $StatusRaw = & $Config.controller --release-store $Config.store --release-control (@{action='status';profile=$Config.installed_instance.profile} | ConvertTo-Json -Compress)
  $Status = $StatusRaw | ConvertFrom-Json
+ $SavedMode = ($Desktop.result.items | Where-Object key -eq 'JEV_DEPLOYMENT_PROFILE').value
+ if (!$Status.ok -or $Status.result.status -ne 'running' -or $SavedMode -notin @('production','development') -or
+    $SavedMode -ne $Status.result.profile.deployment_profile -or $SavedMode -ne $Response.deployment_profile) {
+  throw '系统设置、桌面状态和服务实际部署模式不一致。'
+ }
  $Revision = $Status.result.profile.revision
  & $Config.controller --release-store $Config.store --release-control (@{action='stop';profile=$Config.installed_instance.profile;revision=$Revision} | ConvertTo-Json -Compress) | Out-Null
  Start-Sleep -Seconds 2
@@ -63,6 +70,7 @@ try {
   release_id = $Config.installed_instance.release_id
   install_root = Split-Path $Config.store -Parent
   data_root = $Config.installed_instance.data_root
+  deployment_profile = $SavedMode
   settings_ok = $Desktop.ok
   settings_items = @($Desktop.result.items).Count
   update_server = $UpdateServer

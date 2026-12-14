@@ -140,6 +140,9 @@ def dispatch(root: Path, action: str, payload=None):
         running = _read_state(root)
         host = running["host"] if running else saved.get("JEV_HOST", "0.0.0.0")
         port = int(running["port"] if running else saved.get("JEV_PORT", "8766"))
+        deployment_profile = running.get("deployment_profile") if running else None
+        if result["status"] == "stopped":
+            deployment_profile = saved.get("JEV_DEPLOYMENT_PROFILE", "production")
         identity_file = root / "BUILD-IDENTITY.json"
         identity = json.loads(identity_file.read_text(encoding="utf-8-sig")) if identity_file.exists() else {}
         runtime = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else (
@@ -150,7 +153,8 @@ def dispatch(root: Path, action: str, payload=None):
                 "profile": {"name": "installed", "revision": 1, "host": host, "port": port,
                             "release_id": identity.get("release_id", "本机安装"),
                             "content_hash": identity.get("source", {}).get("source_hash", "0" * 64),
-                            "test_only": saved.get("JEV_DEPLOYMENT_PROFILE") == "development"}}
+                            "deployment_profile": deployment_profile,
+                            "test_only": identity.get("test_only", False)}}
     finally:
         guard.release()
 
