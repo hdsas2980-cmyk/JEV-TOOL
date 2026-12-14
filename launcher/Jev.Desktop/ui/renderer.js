@@ -1,6 +1,6 @@
 import {helpTip,installHelpTips} from './help-tip.js';
 installHelpTips(document);
-import {DEFAULT_PASSWORD,deploymentHost,storageFieldVisible} from './settings-ui.js';
+import {DEFAULT_PASSWORD,deploymentHost,deploymentView,storageFieldVisible} from './settings-ui.js';
 import {saveHostSettings,displayError} from './settings-save.js';
 const api=window.jevDesktop;
 const content=document.querySelector('#content'),names={status:'服务状态',settings:'系统设置',runtime:'运行参数',data:'数据管理'};
@@ -25,6 +25,7 @@ async function navigate(page,{refresh=false}={}){
  if(state.dirty&&!await ask('放弃未保存的修改？','已保存的配置不变；当前输入尚未写入。','放弃修改'))return;
  hideSecrets();state.dirty=false;state.page=page;const epoch=++state.epoch;
  document.querySelector('#page-title').textContent=names[page];for(const tab of document.querySelectorAll('[data-page]'))tab.classList.toggle('active',tab.dataset.page===page);
+ if(page==='status')delete state.snapshots.status;
  if(state.snapshots[page]&&!refresh)render(state.snapshots[page]);else content.innerHTML='<div class="skeleton" aria-label="读取中"></div>';
  try{if(refresh)await api.refresh();const data=await read(page);if(epoch!==state.epoch||state.dirty||state.busy)return;state.snapshots[page]=data;render(data);}catch(error){if(epoch===state.epoch&&(state.dirty||state.busy)){toast('后台读取失败；当前输入已保留，请保存或放弃后再刷新。',true);}else if(epoch===state.epoch){content.innerHTML=`<div class="inline-error">${esc(error.message)}</div>${button('重试','reload')}`;}}
 }
@@ -45,11 +46,14 @@ function render({service,host,settings,data}){
  if(state.page==='status'){const signature=JSON.stringify({service,host});if(signature===lastStatusMarkup&&content.querySelector('[data-action="start"]'))return;lastStatusMarkup=signature;}else lastStatusMarkup='';
  state.importPreview=null;state.legacyPreview=null;state.legacyRestore=null;
  if(state.page==='status'){
+  const mode=deploymentView(service);
+  const cachedMode=state.snapshots.settings?.settings.items.find(item=>item.key==='JEV_DEPLOYMENT_PROFILE')?.value;
+  if(cachedMode&&service.profile?.saved_deployment_profile&&cachedMode!==service.profile.saved_deployment_profile)delete state.snapshots.settings;
   const labels={stopped:'服务已停止',running:'服务运行中',starting:'服务正在启动',stopping:'服务正在停止',unmanaged:'服务状态待核对',drifted:'配置待核对'};
   document.querySelector('#rail-status').textContent=labels[service.status]||'状态待核对';document.querySelector('#rail-dot').classList.toggle('running',service.status==='running');
   content.innerHTML=`<article class="card hero"><div class="service-summary"><div class="service-symbol">◉</div><div><h2>${labels[service.status]||'状态待核对'}</h2><p>${esc(service.message||'')}</p></div></div><div class="actions">${button('启动服务','start','primary',service.status!=='stopped'?'disabled':'')}${button('停止服务','stop','secondary',!service.pid?'disabled':'')}${button('重启','restart','secondary',!service.pid?'disabled':'')}</div></article>`+
   (service.can_accept_configuration?card('配置需要核对',`<p>本机配置文件在外部发生变化。确认修改来源后，可按当前文件重新校验；不会自动接纳。</p>${button('核对当前配置','accept-config','secondary',!service.stopped_confirmed?'disabled':'')}`):'')+
-  `<div class="tiles"><div class="tile"><small>访问地址</small><strong>${esc(service.url||'—')}</strong></div><div class="tile"><small>进程 PID</small><strong>${esc(service.pid||'—')}</strong></div><div class="tile"><small>部署模式</small><strong data-deployment-mode>${service.profile?.deployment_profile==='development'?'开发模式':service.profile?.deployment_profile==='production'?'生产模式':'待核对'}</strong></div></div>`+
+  `<div class="tiles"><div class="tile"><small>访问地址</small><strong>${esc(service.url||'—')}</strong></div><div class="tile"><small>进程 PID</small><strong>${esc(service.pid||'—')}</strong></div><div class="tile"><small>部署模式</small><strong data-deployment-mode>${mode.label}</strong>${mode.note?`<small>${mode.note}</small>`:''}</div></div>`+
   card('本机安装',`<dl class="detail-grid"><dt>版本</dt><dd>${esc(service.profile?.release_id||'本机安装')}</dd><dt>数据目录</dt><dd>${esc(host.root)}</dd></dl><div class="actions">${button('打开工作台','open-workspace','primary',service.status!=='running'?'disabled':'')}${button('查看日志目录','open-logs')}</div>`)+
   card('启动与退出'+helpTip('启动与退出','关闭窗口收起到托盘；选择“退出 JEV”会先停止服务。'),`<div class="check-row"><input id="startup" type="checkbox" ${host.startupEnabled?'checked':''} ${!host.startupAllowed?'disabled':''}><label for="startup">登录 Windows 后自动启动 JEV 和服务</label>${helpTip('开机启动','仅当前Windows用户登录后启动主程序和服务；不是未登录时运行的系统服务。')}</div>`);
  }else if(state.page==='runtime'){

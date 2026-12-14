@@ -6,6 +6,7 @@ import { notifyFeedback, confirmAction } from './component-library.js';
 import { esc } from './editor-model.js';
 import { icon, makeDialogWindow, openPicker, toggleDialogMaximized } from './ui.js';
 
+let bindingUsage=null, syncMode=false;
 let dialog,kind,original,draft,onSaved=()=>{},busy=false,operation='',epoch=0,dirty=false,selectedAccount=null,viewOnly=false,nxSyncStatus=null;
 const $=selector=>dialog?.querySelector(selector);
 const fieldHints={id:'连接的固定标识，任务通过此标识引用连接。',server:'填写数据库主机名或IP，不要填写网页地址。',base_url:'填写金蝶服务根地址，例如http://host/K3Cloud，再点击发现账套。',port:'SQL Server默认1433；使用自定义端口时填写实际值。',database:'先发现数据库，再选择本连接使用的数据库。',account_id:'从发现账套结果中选择后自动填入，无需手写ID。',tds_version:'SQL Server连接协议版本；无特殊要求保持默认。'};
@@ -19,7 +20,7 @@ function ensure(){
   dialog=document.createElement('dialog');dialog.className='connection-editor-dialog';makeDialogWindow(dialog);dialog.setAttribute('aria-labelledby','connection-editor-title');document.body.append(dialog);
   dialog.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
   const changed=event=>{
-    if(viewOnly)return;
+    if(viewOnly||event.target.dataset.destination!==undefined)return;
     dirty=true;dialog.dataset.dirty='true';
     if(kind==='target'&&event.target.dataset.connectionField==='base_url'){
       const address=event.target.value.trim().replace(/\/+$/,'');
@@ -36,7 +37,7 @@ function ensure(){
     const action=event.target.closest('[data-connection-action]')?.dataset.connectionAction;
     if(action==='toggle-password'){const input=$('#connection-field-password'),button=event.target.closest('button');const show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';button.setAttribute('aria-pressed',String(show));return;}
     if(action==='edit'){viewOnly=false;render();return;}
-    if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='test')test();if(action==='discover')discover();if(action==='nx-refresh')refreshNxToken();
+    if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='sync')save(true);if(action==='resume')resumeBindings();if(action==='test')test();if(action==='discover')discover();if(action==='nx-refresh')refreshNxToken();
     const account=event.target.closest('[data-discover-value]');if(account)selectDiscovery(account);
   });
 }
@@ -135,10 +136,19 @@ function render(){
         ${isSource?`<details class="nx-token-sync connection-technical" aria-labelledby="nx-token-sync-title" ${draft.nx_token_sync?.enabled?'open':''}><summary id="nx-token-sync-title">NX 令牌同步</summary><div class="nx-token-sync-head"><span>由 JEV 定时更新 JU_VER，NX 模板直接读取。</span><label class="nx-token-toggle"><input type="checkbox" data-nx-enabled ${draft.nx_token_sync?.enabled?'checked':''} ${viewOnly?'disabled':''}><span>启用</span></label></div><div class="nx-token-sync-grid"><label class="editor-field"><span>表架构</span><input data-nx-schema value="${esc(draft.nx_token_sync?.schema||'dbo')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>表名</span><input data-nx-table value="${esc(draft.nx_token_sync?.table||'JU_VER')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>令牌字段</span><input data-nx-token-field value="${esc(draft.nx_token_sync?.token_field||'access_token')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>到期时间字段</span><input data-nx-expires-field value="${esc(draft.nx_token_sync?.expires_field||'expires_in')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>唯一定位字段</span><input data-nx-key-field value="${esc(draft.nx_token_sync?.key_field||'')}" placeholder="例如：FId" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>定位值</span><input data-nx-key-value value="${esc(draft.nx_token_sync?.key_value||'')}" placeholder="仅更新匹配的一行" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>刷新周期</span><select data-nx-interval ${viewOnly?'disabled':''}><option value="1" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===1?'selected':''}>每 1 小时</option><option value="6" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===6?'selected':''}>每 6 小时</option><option value="12" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===12?'selected':''}>每 12 小时</option></select></label></div><p class="nx-token-sync-note">令牌有效 24 小时；刷新会保留旧令牌至其到期，避免正在执行的 NX 请求因换令牌中断。建议 expires_in 使用 DATETIME2，来源账号需有该行令牌与到期时间字段的更新权限。</p><div class="nx-token-sync-status" data-nx-status>${esc(nxStatusText(nxSyncStatus))}</div><div class="nx-token-sync-actions"><button type="button" class="button secondary" data-connection-action="nx-refresh" ${!original?.password_saved||viewOnly?'disabled':''}>立即刷新</button></div></details>`:''}
         ${isSource?'':`<section class="connection-account-binding" aria-label="账套绑定"><div class="connection-account-heading"><strong id="connection-account-label">尚未选择账套</strong><span id="connection-account-status" class="tag tag-muted">待选择</span></div>${field('账套 ID','account_id',draft.account_id,'readonly placeholder="选择上方账套后自动填入" aria-describedby="connection-account-help"')}<small id="connection-account-help">${saved?'切换账套需确认引用影响并重新输入密码。':'选择只更新当前表单，点击“保存连接”后生效。'}</small></section>`}
       </section></div>
+      ${hasSavedConfig?'<section class="editor-section binding-panel" aria-label="引用任务" data-binding-usage></section>':''}
     </section>
     <footer class="editor-foot"><span class="editor-feedback" id="connection-foot-feedback" role="status">${saved?'密码已保存；可直接测试连接。':'未保存'}</span><div class="editor-actions"><button type="button" class="button secondary" data-connection-action="discover">${isSource?'发现数据库':'发现账套'}</button><button type="button" class="button secondary" data-connection-action="test">测试连接</button><button type="button" class="button secondary" data-connection-action="close">取消</button><button type="button" class="button primary" data-connection-action="save">保存连接</button></div></footer>
   </div>`;
   syncAccountBinding();
+  bindingUsage=null;
+  if(syncMode){
+    $('#connection-editor-title').textContent='同步引用 · '+original.name;
+    $('.connection-layout').hidden=true;
+    $('.editor-actions').innerHTML='<button type="button" class="button secondary" data-connection-action="close">关闭</button>';
+    setFeedback('选择要切换到的连接，确认后才会同步。',false,true);
+  }
+  if(hasSavedConfig)loadBindings();
   if(viewOnly){
     dialog.querySelectorAll('[data-connection-field]').forEach(node=>{node.readOnly=true;});
     $('.editor-actions').innerHTML='<button type="button" class="button secondary" data-connection-action="close">关闭</button><button type="button" class="button primary" data-connection-action="edit">修改连接</button>';
@@ -160,7 +170,7 @@ async function closeEditor(){
 }
 async function run(mode,work){
   if(busy)return;
-  let config;try{config=read(mode);}catch(error){if(error.field&&showFieldError(error.field,error.detail))setFeedback('');else setFeedback(error.message,true);return;}
+  let config;try{if(syncMode)config={...original};else config=read(mode);}catch(error){if(error.field&&showFieldError(error.field,error.detail))setFeedback('');else setFeedback(error.message,true);return;}
   const token=++epoch;setBusy(true,mode);
   try{await work(config,()=>token===epoch&&dialog.open);}catch(error){if(token===epoch&&dialog.open){setFeedback(error.message,true);}}
   finally{if(token===epoch)setBusy(false);}
@@ -176,27 +186,76 @@ async function refreshNxToken(){
   if(viewOnly||!original?.id)return;
   return run('nx-refresh',async(_config,active)=>{setFeedback('正在更新 JU_VER 令牌…');const status=await api.integration.refreshNxToken(original.id);if(!active())return;nxSyncStatus=status;const node=$('[data-nx-status]');if(node)node.textContent=nxStatusText(status);setFeedback('NX 令牌已更新。');});
 }
-async function save(){
+const resumable=row=>row.paused&&row.published&&!row.enabled;
+async function loadBindings(errors=new Map()){
+  const panel=$('[data-binding-usage]');
+  try{
+    const usage=await api.integration.connectionUsage(kind,original.id);
+    if(!panel?.isConnected)return;
+    if(!Array.isArray(usage?.references)||!Array.isArray(usage.destinations))throw new Error('引用信息不完整，请刷新连接列表。');
+    if(usage.connection_revision!==original.connection_revision)throw new Error('连接已更新，请重新打开。');
+    bindingUsage=usage;
+    const rows=usage.references;
+    const actions=viewOnly||!rows.length?'':`<div class="binding-controls">
+      <select data-destination aria-label="同步到连接"><option value="">当前连接</option>${usage.destinations.map(x=>`<option value="${esc(x.id)}">切换到 ${esc(x.name)} · ${esc(x.scope)} · ${esc(x.address)}</option>`).join('')}</select>
+      <button type="button" class="button secondary" data-connection-action="sync">一键同步引用任务</button>
+      ${rows.some(resumable)?'<button type="button" class="button primary" data-connection-action="resume">批量校验并恢复</button>':''}</div>`;
+    panel.innerHTML=`<div class="editor-section-head"><h3>引用任务 · ${rows.length}${helpTip('引用任务','仅修改密码时，保存连接即可。更换数据库或账套时同步引用，再校验恢复原启用任务。')}</h3>${actions}</div>
+      <ul>${rows.map(row=>`<li><span>${esc(row.name||row.id)}</span><span>${row.kind!=='task'?'旧映射':row.published?'v'+esc(row.version)+(row.draft?' · 含草稿':''):'草稿'}</span><span>${row.outdated?'待同步':row.enabled?'启用':row.paused?'待恢复':row.published?'停用':'未发布'}</span>${errors.has(row.id)?`<small class="error-text">${esc(errors.get(row.id))}</small>`:''}</li>`).join('')}</ul>`;
+    if(syncMode&&!rows.length)setFeedback('当前连接暂无引用任务。');
+    if(busy)setBusy(true,operation);
+  }catch(error){if(panel?.isConnected)panel.textContent='引用任务读取失败：'+error.message;}
+}
+async function resumeBindings(){
+  if(viewOnly||!bindingUsage)return;
+  if(dirty)return setFeedback('请先保存连接修改，再恢复任务。',true);
+  const rows=bindingUsage.references.filter(resumable);
+  return run('save',async(_,active)=>{
+    if(!rows.length||!await confirmAction({title:'校验并恢复任务',message:`按当前连接校验并启用 ${rows.length} 项原启用任务。校验失败的保持停用，不发布草稿。`,confirmText:'校验并恢复'})||!active())return;
+    const errors=new Map();
+    for(const row of rows){
+      try{await api.integration.setStatus(row.id,'enabled',row.version,row.revision);}
+      catch(error){errors.set(row.id,error.message);}
+    }
+    if(!active())return;
+    await loadBindings(errors);onSaved(original);
+    setFeedback(`已恢复 ${rows.length-errors.size} 项`+(errors.size?`，${errors.size} 项未恢复，见引用列表。`:'。'),!!errors.size);
+  });
+}
+async function save(sync=false){
   if(viewOnly)return;
   return run('save',async(config,active)=>{
     const rebind=connectionIdentityChanged(kind,original,config);
-    if(rebind){
+    const destination=$('[data-destination]')?.value;
+    const dest=bindingUsage?.destinations.find(item=>item.id===destination);
+    if(destination&&(!sync||dirty||!dest))throw new Error('切换连接请勿同时修改原连接，请使用“一键同步引用任务”。');
+    const options={expected_revision:original.connection_revision||null,confirm_rebind:rebind};
+    if(sync){
+      if(!bindingUsage)throw new Error('请重新打开连接并核对引用任务。');
+      if(syncMode&&!dest&&!bindingUsage.references.some(x=>x.outdated))throw new Error('当前引用已同步。如需切换，请先选择另一条连接。');
+      const scope=value=>kind==='source'?`${value.server}:${value.port} / ${value.database}`:`${value.base_url} / ${value.account_id}`;
+      const next=dest?`${dest.name} · ${dest.address} / ${dest.scope}`:scope(config);
+      const notice=rebind||dest||bindingUsage.references.some(x=>x.outdated)?'原启用任务将暂停，校验后可批量恢复。不会发布草稿，映射、常量和审核选项保留。'+(kind==='target'?'不同账套或地址的旧核对结果作废，请重新核对目标参数。':''):'仅更新共享配置，不会发布草稿。';
+      if(!await confirmAction({title:`同步 ${bindingUsage.references.length} 项引用`,message:`${scope(original)} → ${next}。${notice}`,confirmText:'确认同步',tone:'warning'})||!active())return;
+      Object.assign(options,{confirm_rebind:true,sync_revision:bindingUsage.sync_revision,destination_id:dest?.id,destination_revision:dest?.revision});
+    }else if(rebind){
       const usage=await api.integration.connectionUsage(kind,original.id);
       if(!active())return;
       if(usage.connection_revision!==original.connection_revision)throw new Error('连接已变化，请关闭并重新打开。');
-      if(!usage.can_rebind)throw new Error('请先停用引用任务或解除映射引用。'+connectionUsageText(usage));
+      if(usage.references.length)throw new Error('请使用下方“一键同步引用任务”同步修改；旧映射需先解除引用。');
       if(!config.password)throw new Error('更换连接定位时必须重新输入密码。');
       if(!await confirmAction({title:'确认修改连接定位',message:connectionUsageText(usage)+'\n旧预览会失效；历史命令不会改查新账套。请重新检查任务来源、账套和字段映射，再发布/启用。',confirmText:'确认修改连接',tone:'warning'}))return;
       if(!active())return;
     }
-    const options={expected_revision:original.connection_revision||null,confirm_rebind:rebind};
     setFeedback('正在保存连接…');
     const password=config.password||'';delete config.password;
     const saved=kind==='source'?await api.integration.saveSource(original.id,config,password,options):await api.integration.saveTarget(original.id,config,password,options);
     if(!active())return;
-    original=saved;draft={...config,password:''};dirty=false;dialog.dataset.dirty='false';render();
-    setFeedback('已保存；密码不会在页面回显。');onSaved(saved);
-    if(kind==='source'&&saved.nx_token_sync?.enabled){
+    const summary=saved.sync_result;delete saved.sync_result;
+    if(dest){selectedAccount=null;nxSyncStatus=null;}
+    original=saved;draft={...saved,password:''};dirty=false;dialog.dataset.dirty='false';render();
+    setFeedback(summary?`已同步 ${summary.references} 项引用，${summary.paused} 项待校验恢复。`:'已保存；密码不会在页面回显。');onSaved(saved);
+    if(!sync&&kind==='source'&&saved.nx_token_sync?.enabled){
       setFeedback('连接已保存，正在同步首个NX令牌…');
       try{nxSyncStatus=await api.integration.refreshNxToken(saved.id);}
       catch(error){nxSyncStatus=await api.integration.nxTokenSyncStatus(saved.id).catch(()=>({status:'error',last_error:error.message}));}
@@ -208,6 +267,6 @@ async function save(){
 }
 export function openConnectionEditor(connectionKind,value,callback,options={}){
   ensure();if(dialog.open){dialog.focus();return;}
-  epoch++;setBusy(false);dirty=false;nxSyncStatus=null;dialog.dataset.dirty='false';kind=connectionKind;viewOnly=Boolean(options.readOnly);selectedAccount=null;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
+  epoch++;setBusy(false);dirty=false;nxSyncStatus=null;dialog.dataset.dirty='false';kind=connectionKind;viewOnly=Boolean(options.readOnly);syncMode=Boolean(options.sync);selectedAccount=null;original={...(value||emptyConnection(connectionKind))};draft={...original,password:''};onSaved=callback||(()=>{});render();dialog.showModal();
   if(connectionKind==='source'&&original.id&&original.password_saved){const token=epoch;api.integration.nxTokenSyncStatus(original.id).then(status=>{if(token===epoch&&dialog.open){nxSyncStatus=status;const node=$('[data-nx-status]');if(node)node.textContent=nxStatusText(status);}}).catch(()=>{});}
 }

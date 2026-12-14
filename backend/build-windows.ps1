@@ -151,7 +151,7 @@ try {
     $ConfigLines += "JEV_GATEWAY_ALLOW_WRITES=$($GatewayAllowWrites.ToString().ToLowerInvariant())"
     Set-Content -LiteralPath $Config -Value $ConfigLines -Encoding utf8
     if ($UseDevelopmentProfile) {
-        Write-Warning "正在生成development本机候选；首次使用请在控制台设置登录密码。无免登录旁路。"
+        Write-Warning "正在生成本机开发候选；新安装使用 GUI 恢复默认账户。已有账户保持不变。"
     }
     Remove-Item -LiteralPath (Join-Path $Bundle "admin-first-login.txt") -Force -ErrorAction SilentlyContinue
     $Front = Join-Path $Bundle "frontend"
@@ -366,7 +366,7 @@ try {
         Move-Item -LiteralPath $ElectronVerification -Destination $FrozenElectronVerification
     }
     $Prepare = @('--bundle', $FrozenInput, '--root', $ResolvedRelease, '--bootstrap', $BootstrapExe, '--port', "$CandidatePort")
-    if ($ProductionAuth) { $Prepare += '--production' }
+    if ($ProductionAuth) { $Prepare += '--production' } else { $Prepare += '--private-dev-account' }
     & $Python (Join-Path $Backend 'packaging\prepare_installation.py') @Prepare
     if ($LASTEXITCODE -ne 0) { throw '候选安装布局装配失败，不得启动；原始构建输入留在本轮临时目录。' }
     $Bundle = Join-Path $Release "app\release-$Stamp\payload"

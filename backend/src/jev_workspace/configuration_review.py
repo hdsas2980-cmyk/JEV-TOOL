@@ -29,7 +29,8 @@ def dependency_review(config: dict) -> dict:
     options = config.get("target_options") or {}
     for name in (
         "shared_context",
-        "push",
+        "action_parameters",
+        "action_options",
         "business_parameters",
         "route_review",
         "yp_review",
@@ -186,7 +187,7 @@ def dependency_review(config: dict) -> dict:
             for index, child in enumerate(value):
                 scan_option_dependencies(child, (*path, str(index)))
 
-    for option_name in ("push", "action_parameters", "action_options"):
+    for option_name in ("action_parameters", "action_options"):
         option_value = options.get(option_name)
         if option_value is not None:
             scan_option_dependencies(option_value, (option_name,))
@@ -416,7 +417,6 @@ def confirmation_binding(value: dict) -> dict:
             for key in ("form_id", "bill_type")
         },
         "shared_context": options.get("shared_context"),
-        "push": options.get("push"),
         "action_parameters": options.get("action_parameters"),
         "action_options": options.get("action_options"),
         "trigger_selector": options.get("trigger_selector"),

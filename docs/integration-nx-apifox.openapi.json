@@ -98,7 +98,7 @@
           "record_id"
         ],
         "properties": {
-          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、audit 仅审核、unaudit 仅反审核，后三者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
+          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit","withdraw"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、withdraw 仅撤销提交、audit 仅审核、unaudit 仅反审核，后四者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
           "task_id": {
             "type": "string",
             "minLength": 1,
@@ -121,7 +121,7 @@
           "business_no"
         ],
         "properties": {
-          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、audit 仅审核、unaudit 仅反审核，后三者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
+          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit","withdraw"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、withdraw 仅撤销提交、audit 仅审核、unaudit 仅反审核，后四者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
           "task_id": {
             "type": "string",
             "minLength": 1,
@@ -175,6 +175,7 @@
               "submitted",
               "audited",
               "unaudited",
+              "withdrawn",
               "completed",
               "queued",
               "rejected",
@@ -260,7 +261,7 @@
           "error_message": {
             "type": "string"
           },
-          "operation": {"type":"string", "enum":["insert","update","delete","save","submit","audit","unaudit"]},
+          "operation": {"type":"string", "enum":["insert","update","delete","save","submit","audit","unaudit","withdraw"]},
           "action": {"type":"string"},
           "completed_operations": {"type":"array", "items":{"type":"string"}},
           "target_data": {
@@ -350,7 +351,7 @@
           "集成服务"
         ],
         "summary": "执行一个已发布的集成任务",
-        "description": "真实业务写入入口。Body 传 task_id 与 record_id/business_no 二选一，可选 operation。分步操作使用 save、submit、audit、unaudit，每次只执行所选动作；在来源仍可定位时传 delete 删除原单；禁止把任务ID拼入URL或附加忽略锁定参数。结果未知或超时应先核对原命令和目标，不能自动重投。金蝶明确拒绝时按业务原因处理。",
+        "description": "真实业务写入入口。Body 传 task_id 与 record_id/business_no 二选一，可选 operation。分步操作使用 save、submit、withdraw、audit、unaudit，每次只执行所选动作；在 NX 删除前传 delete：审核中先撤销提交、已审核先反审核，再删除；确认 delivery_status=deleted 且 kingdee_document_exists=false 后再删除来源；禁止把任务ID拼入URL或附加忽略锁定参数。结果未知或超时应先核对原命令和目标，不能自动重投。金蝶明确拒绝时按业务原因处理。",
         "operationId": "executePublishedIntegrationTask",
         "security": [
           {
@@ -374,6 +375,7 @@
               "examples": {
                 "save": {"summary":"仅保存","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"save"}},
                 "submit": {"summary":"仅提交","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"submit"}},
+                "withdraw": {"summary":"仅撤销提交","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"withdraw"}},
                 "audit": {"summary":"仅审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"audit"}},
                 "unaudit": {"summary":"仅反审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"unaudit"}},
                 "update": {"summary":"按任务默认动作链修改原单", "value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"update"}},

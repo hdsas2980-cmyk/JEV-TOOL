@@ -35,6 +35,7 @@
 | 目标 | 更新 | 删除 |
 |---|---|---|
 | 审核状态 C | UnAudit → 带原内码 Save → 按发布动作 Submit / Audit | UnAudit → Delete |
+| 审核中 B | 不代做撤销提交 | ExecuteOperation (CancelAssign) → Delete；单独撤回用 `withdraw`，不删除 |
 | 其他状态 | 不盲目反审核，按原内码 Save，后续沿用发布动作 | 直接请求 Delete，由金蝶判断当前状态是否允许 |
 | 分组 | GroupSave 带 GroupPkId，父组仍是独立业务字段 | GroupDelete 使用 FormId、GroupFieldKey、GroupPkIds，不向物料表单发送普通 Delete |
 

@@ -1,13 +1,16 @@
 """Resolve NX identity against the bound Kingdee object before any reverse action."""
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
 
 from ..trigger_guard import LIFECYCLE, OPERATION_OPTIONS
 from .client import KingdeeClientError
+from . import entry_links
 from .group_binding import task_group_field
 from .inspection import KingdeeInspection, _identifier
+from .save_policy import apply_save_options, omit_unchanged_head_references
 from .target_query import read_target_document
 from ...services.kingdee import KingdeeRequestError
 
@@ -31,7 +34,7 @@ def _id(value, field):
 def _bind_entries(identity, metadata, observed, model):
     path = identity.get("path")
     if not path:
-        return
+        return False
     key = path.removeprefix("Model.")
     entity = next((e for e in metadata["Entrys"] if e.get("Key") == key), {})
     pk = entity.get("EntryPkFieldName")
@@ -46,6 +49,11 @@ def _bind_entries(identity, metadata, observed, model):
     owned = {e["entry_id"] for e in observed.get("kingdee_entry_ids", []) if e["entity"] == key}
     if owned and not identity.get("entry_field"):
         _reject("entry_field_missing", "kdEntryID", f"{path} 已有分录，但来源明细缺少 kdEntryID 列", "请核对第二步的明细表和分录内码字段")
+    previous = {}
+    if key == 'FInStockEntry' and any(entry_links.ENTITY in row for row in rows):
+        current = json.loads(observed.get('target_data_json') or '{}')
+        lines = current.get(entity.get('EntryName')) or current.get(key) or []
+        previous = {str(line.get(pk, line.get('Id'))): line for line in lines if isinstance(line, dict)}
     used = set()
     for index, (row, value) in enumerate(zip(rows, ids, strict=True), 1):
         field = f"{identity.get('entry_field') or 'kdEntryID'} 第 {index} 行"
@@ -58,6 +66,12 @@ def _bind_entries(identity, metadata, observed, model):
                     "请按原单内码查询并核对分录绑定", kingdee_fid=observed["kingdee_fid"], entry_id=entry_id, row=index)
         used.add(entry_id)
         row[pk] = int(entry_id)
+        if key == 'FInStockEntry' and entry_links.ENTITY in row:
+            try:
+                entry_links.keep_existing_link(row, previous.get(entry_id), entry_id)
+            except ValueError as exc:
+                _reject('entry_link_mismatch', field, str(exc), '请核对采购订单分录与当前入库分录', row=index)
+    return bool(rows and owned - used)
 
 
 def prepare_operation(config, client, form_id, operation, identity, data):
@@ -66,12 +80,12 @@ def prepare_operation(config, client, form_id, operation, identity, data):
     group = config.target_type == "material_group"
     if operation in LIFECYCLE:
         if group:
-            _reject("group_lifecycle_not_applicable", "operation", "存货组是分组目录，没有提交、审核或反审核流程",
+            _reject("group_lifecycle_not_applicable", "operation", "存货组是分组目录，没有提交、撤销提交、审核或反审核流程",
                     "请使用 save 保存分组或 delete 删除分组，不会操作同内码物料")
         if not fid:
             reason = "为空或零" if identity.get("field") else "列不存在"
             _reject("source_identity_missing", field, f"{field} {reason}，无法定位金蝶原单",
-                    "请先保存并将 kingdee_fid 回填至 NX 主表 kdCode，再执行单步动作")
+                    f"请先保存并将 kingdee_fid 回填至 NX 主表 {field}，再执行单步动作")
         # No Save model, detail IDs, guessed transition or implicit reverse action.
         # Only the bound FID is sent. Kingdee owns the transition and permissions.
         data["Ids"] = fid
@@ -122,12 +136,17 @@ def prepare_operation(config, client, form_id, operation, identity, data):
         mutation["group_field"] = group_field
         data.update(GroupFieldKey=group_field, GroupPkId=int(fid))
     elif operation == "delete":
+        if observed.get("kingdee_document_status") == "B":
+            mutation["withdraw"] = True
         data["Ids"] = fid
     else:
         model = data.get("Model")
         if not isinstance(model, dict):
             _reject("target_model_missing", "Model", "更新报文缺少 Model", "请核对第四步目标字段")
         model[_identifier(metadata["PkFieldName"])] = int(fid)
-        _bind_entries(identity, metadata, observed, model)
-        data["IsDeleteEntry"] = False  # Missing source rows never authorize deletion.
+        partial = _bind_entries(identity, metadata, observed, model)
+        apply_save_options(data, config.target_options.get("action_options") or {},
+                           updating=True, entry_path=identity.get("path") or "")
+        if partial and not data["IsDeleteEntry"]:
+            omit_unchanged_head_references(model, metadata, observed)
     return mutation

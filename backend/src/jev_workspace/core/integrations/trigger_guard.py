@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
-TriggerOperation = Literal["auto", "insert", "update", "delete", "save", "submit", "audit", "unaudit"]
+TriggerOperation = Literal["auto", "insert", "update", "delete", "save", "submit", "audit", "unaudit", "withdraw"]
 TRIGGER_OPERATIONS = get_args(TriggerOperation)
 OPERATION_OPTIONS = "、".join(TRIGGER_OPERATIONS)
-LIFECYCLE = {"submit": "submitted", "audit": "audited", "unaudit": "unaudited"}
+LIFECYCLE = {"submit": "submitted", "audit": "audited", "unaudit": "unaudited", "withdraw": "withdrawn"}
 IDENTITY_ONLY = frozenset({"delete", *LIFECYCLE})
 
 

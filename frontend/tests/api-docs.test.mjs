@@ -34,7 +34,7 @@ test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () =
   const ex = apiExample(get('integration-execute'));
   assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});
   assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no','operation']);
-  for (const operation of ['save','submit','audit','unaudit','update','delete']) {
+  for (const operation of ['save','submit','audit','unaudit','withdraw','update','delete']) {
     const sample = apiExample(get('integration-execute'), operation);
     assert.equal(sample.request.body.operation, operation);
     assert.equal(sample.responses[0].body.operation, operation);

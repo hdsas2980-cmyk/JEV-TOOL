@@ -137,7 +137,7 @@ def make_config():
                 "constants": {},
                 "variables": {"shared": {"expression": "h.HeaderRef"}},
             },
-            "push": {"nested": [{"field": {"kind": "field", "value": "d.ItemCode"}}]},
+            "action_parameters": {"nested": [{"field": {"kind": "field", "value": "d.ItemCode"}}]},
             "business_parameters": {"source": {"buyer_source_field": "h.BuyerCode"}},
         },
     }
@@ -180,7 +180,7 @@ def test_enable_catalog_review_checks_all_entities_and_field_dependencies():
             "h.goneshared",
         ),
         (
-            lambda c: c["target_options"]["push"]["nested"][0]["field"].__setitem__(
+            lambda c: c["target_options"]["action_parameters"]["nested"][0]["field"].__setitem__(
                 "value", "d.GoneNested"
             ),
             "d.gonenested",

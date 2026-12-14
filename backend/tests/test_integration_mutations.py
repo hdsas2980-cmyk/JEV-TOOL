@@ -30,7 +30,7 @@ def flow(monkeypatch):
     def preview(config, **kw):
         identity = {"field": "MMPO.kdCode", "fid": state.fid, "entry_field": "MMPOD.kdEntryID",
                     "entries": state.entries, "path": "Model.FPOOrderEntry"}
-        data = {} if kw['operation'] in {'delete','submit','audit','unaudit'} else {"Model": {"FBillNo": "PO-9001", "FPOOrderEntry": [{}, {}]}}
+        data = {} if kw['operation'] in {'delete','submit','audit','unaudit','withdraw'} else {"Model": {"FBillNo": "PO-9001", "FPOOrderEntry": [{}, {}]}}
         return {"status": "sample_validated", "documents": [{"identity": identity, "data": data}]}
 
     def send(action, **kw):
@@ -39,7 +39,7 @@ def flow(monkeypatch):
             raise KingdeeClientError('kingdee_' + action + '_failed', '存在下游关联单据')
         if state.failure == action + '_timeout':
             raise KingdeeClientError('kingdee_network_error', 'private transport detail', unknown=True)
-        return KingdeeOperationResult(action, True, '999' if state.failure == 'wrong_id' else '9001', 'PO-9001', {'ok': True})
+        return KingdeeOperationResult(action, True, '999' if state.failure == 'wrong_id' or state.failure == action + '_wrong_id' else '9001', 'PO-9001', {'ok': True})
 
     monkeypatch.setattr(mutations, 'read_target_document', read)
     service.sources.integration_preview = preview
@@ -114,7 +114,7 @@ def test_delete_command_is_durable_and_never_saves(flow):
 
 @pytest.mark.parametrize('failure,op,steps', [('unaudit','delete',['unaudit']),
     ('delete','delete',['unaudit','delete']), ('save','update',['unaudit','save']),
-    ('submit','update',['unaudit','save','submit']), ('wrong_id','update',['unaudit','save']),
+    ('submit','update',['unaudit','save','submit']), ('save_wrong_id','update',['unaudit','save']),
     ('delete_timeout','delete',['unaudit','delete']), ('unaudit_timeout','update',['unaudit'])])
 def test_failure_does_not_retry_or_hide_partial_execution(flow, failure, op, steps):
     flow.failure = failure
@@ -123,13 +123,29 @@ def test_failure_does_not_retry_or_hide_partial_execution(flow, failure, op, ste
     assert flow.steps == steps and body['failed_operation'] == steps[-1]
     assert body['operation'] == op and body.get('completed_operations', []) == steps[:-1]
     assert body['action'] and body['kingdee_fid'] == '9001'
-    if failure.endswith('_timeout') or failure == 'wrong_id':
+    if failure.endswith('_timeout') or failure.endswith('wrong_id'):
         assert body['delivery_status'] == 'unknown' and '不要自动重投' in body['message']
         assert 'private transport' not in str(body)
     else:
         assert '存在下游关联单据' in body['message'] and body['delivery_status'] == 'failed'
     if len(steps) > 1:
         assert '已完成反审核' in body['message']
+
+
+@pytest.mark.parametrize('failure,status', [(None,'deleted'), ('withdraw','failed'), ('withdraw_timeout','unknown'),
+                                            ('wrong_id','unknown'), ('delete','failed')])
+def test_delete_pending_submission_withdraws_first(flow, failure, status):
+    flow.status = 'B'
+    flow.failure = failure
+    body = _external_writeback_payload(flow.call('delete'))
+    assert flow.steps == (['withdraw','delete'] if failure in {None,'delete'} else ['withdraw'])
+    assert body['operation'] == 'delete' and body['delivery_status'] == status
+    history = flow.service.store.integration_execution_records('task-po')[0]
+    if failure:
+        assert body['failed_operation'] == flow.steps[-1] and '撤销提交' in body['message']
+        assert body.get('completed_operations', []) == flow.steps[:-1]
+    if len(flow.steps) == 2:
+        assert history['kingdee_withdraw_status'] == 'success'
 
 
 def test_group_protocol_cannot_delete_material(monkeypatch):
@@ -171,7 +187,7 @@ def test_duplicate_number_uses_target_rejection_not_existing_binding(reason, exp
     assert body['error_code'] == expected and reason in body['message']
 
 
-@pytest.mark.parametrize('operation', ['delete', 'submit', 'audit', 'unaudit'])
+@pytest.mark.parametrize('operation', ['delete', 'submit', 'audit', 'unaudit', 'withdraw'])
 def test_identity_reads_root_id_and_preserves_template_filter_without_detail_join(operation):
     from test_delivery_trigger_regression import task
     from jev_workspace.core.integrations.configuration import ExpressionNode, SourceEntity
@@ -194,7 +210,7 @@ def test_identity_reads_root_id_and_preserves_template_filter_without_detail_joi
     assert rejected['documents'] == [] and rejected['filter_miss']['values'] == {'MMPO.RTID':222}
 
 
-@pytest.mark.parametrize('op,expected', [('submit','submitted'), ('audit','audited'), ('unaudit','unaudited')])
+@pytest.mark.parametrize('op,expected', [('submit','submitted'), ('audit','audited'), ('unaudit','unaudited'), ('withdraw','withdrawn')])
 def test_transition_is_one_write_by_fid_only(flow, op, expected):
     flow.entries = ['bad']  # No Save, entry mapping, or implicit reverse.
     result = flow.call(op)
@@ -206,7 +222,7 @@ def test_transition_is_one_write_by_fid_only(flow, op, expected):
     assert flow.service.store.integration_execution_records('task-po')[0]['operation'] == op
 
 
-@pytest.mark.parametrize('op', ['submit','audit','unaudit'])
+@pytest.mark.parametrize('op', ['submit','audit','unaudit','withdraw'])
 def test_transition_never_inserts_or_operates_on_group_owner(flow, op):
     flow.fid = 0
     with pytest.raises(KingdeeRequestError, match='回填') as info:
@@ -217,7 +233,7 @@ def test_transition_never_inserts_or_operates_on_group_owner(flow, op):
                                     {'field':'kdCode','fid':9001}, {})
 
 
-@pytest.mark.parametrize('op', ['submit','audit','unaudit'])
+@pytest.mark.parametrize('op', ['submit','audit','unaudit','withdraw'])
 @pytest.mark.parametrize('error', ['rejection', 'timeout', 'wrong_id'])
 def test_single_step_failure_stops_and_explains(flow, op, error):
     flow.failure = {'rejection':op,'timeout':op+'_timeout','wrong_id':'wrong_id'}[error]
@@ -257,7 +273,7 @@ def test_manual_gateway_actions_through_store_and_outbound_protocol(gateway, flo
     commands = set()
     url = '/g/modules/integration/executions'
     for op, status, live in [(None,'saved','A'),('update','saved','A'),('save','saved','A'),
-                             ('submit','submitted','B'),('audit','audited','C'),('unaudit','unaudited','A')]:
+                             ('submit','submitted','B'),('audit','audited','C'),('unaudit','unaudited','A'),('withdraw','withdrawn','D')]:
         payload = {'task_id':'task-po','record_id':'-7'}
         flow.fid = 9001 if op else None
         if op:
@@ -272,10 +288,93 @@ def test_manual_gateway_actions_through_store_and_outbound_protocol(gateway, flo
         commands.add(body['command_id'])
         review = gateway.get('/g/modules/integration/commands', params={'command_id': body['command_id']}).json()
         assert review['operation'] == body['operation'] and review['delivery_status'] == status
-    assert len(commands) == 6 and flow.steps == ['save'] * 3
-    assert [o['operation'] for o in outbound] == ['submit','audit','unaudit']
-    for item, method in zip(outbound, ['Submit','Audit','UnAudit'], strict=True):
+    assert len(commands) == 7 and flow.steps == ['save'] * 3
+    assert [o['operation'] for o in outbound] == ['submit','audit','unaudit','withdraw']
+    for item, method in zip(outbound, ['Submit','Audit','UnAudit','ExecuteOperation'], strict=True):
         assert f'.{method}.' in item['path']
+        assert item['payload'].get('opNumber') == ('CancelAssign' if method == 'ExecuteOperation' else None)
         assert item['payload']['formid'] == 'PUR_PurchaseOrder'
         data = item['payload']['data']
         assert data['Ids'] == '9001' and data['Numbers'] == [] and 'Model' not in data
+
+@pytest.mark.parametrize('operation', ['auto', 'update', 'save'])
+@pytest.mark.parametrize('enabled', [False, True])
+def test_published_delete_missing_entries_is_only_applied_to_existing_document(flow, operation, enabled):
+    cfg = purchase_task()
+    cfg.target_actions = ['Save']
+    cfg.target_options['action_options'] = {'delete_missing_entries': enabled, 'verify_base_data': True}
+    flow.service.configurations.save(cfg.to_dict())
+    result = flow.call(operation)
+    data = flow.service.query_command(result['outbox_id'])['data']
+    assert data['IsDeleteEntry'] is enabled
+    assert data['Model']['FPOOrderEntry'] == [{'FEntryID': 101}, {}]
+    assert data['ValidateFlag'] is data['NumberSearch'] is data['IsVerifyBaseDataField'] is True
+    assert 'IsAutoSubmitAndAudit' not in data and flow.steps == ['save']
+
+
+@pytest.mark.parametrize('operation', ['auto', 'insert', 'save', 'delete', 'submit', 'audit', 'unaudit', 'withdraw'])
+def test_delete_option_does_not_change_insert_or_independent_action(flow, operation):
+    cfg = purchase_task()
+    cfg.target_actions = ['Save']
+    cfg.target_options['action_options'] = {'delete_missing_entries': True}
+    flow.service.configurations.save(cfg.to_dict())
+    if operation in {'auto', 'insert', 'save'}:
+        flow.fid = None
+    result = flow.call(operation)
+    data = flow.service.query_command(result['outbox_id'])['data']
+    assert 'IsDeleteEntry' not in data
+    if flow.fid:
+        assert data == {'Ids': '9001'}
+
+@pytest.mark.parametrize('delete,partial,changed_org', [(False, True, False), (True, True, False),
+                                                         (False, False, False), (False, True, True)])
+def test_protect_unsubmitted_rows_from_repeated_reference_events(flow, monkeypatch, delete, partial, changed_org):
+    import json
+    from jev_workspace.core.integrations.kingdee.mutations import prepare_operation
+    metadata = {'PkFieldName': 'FID', 'Entrys': [
+        {'Key': 'Rows', 'EntryPkFieldName': 'FEntryID'},
+        {'EntityType': 'HeadEntity', 'Fields': [
+            {'Key': 'FParty', 'PropertyName': 'PartyId', 'LookUpObjectFormId': 'BD_Party'},
+            {'Key': 'FOrg', 'PropertyName': 'OrgId', 'LookUpObjectFormId': 'ORG_Organizations'},
+            {'Key': 'FStaff', 'PropertyName': 'StaffId', 'LookUpObjectFormId': 'BD_Staff'},
+            {'Key': 'FExtra', 'PropertyName': 'PartyId', 'LookUpObjectFormId': 'BD_Party'}]}]}
+    monkeypatch.setattr(mutations.KingdeeInspection, 'business_info', lambda api, form: metadata)
+    observed = {'kingdee_fid': '9001', 'kingdee_document_exists': True,
+                'kingdee_entry_ids': [{'entity': 'Rows', 'entry_id': '101'}, {'entity': 'Rows', 'entry_id': '102'}],
+                'target_data_json': json.dumps({'PartyId': {'Number': 'P'}, 'OrgId': {'Number': '100'},
+                                                'StaffId': {'Number': '100'}})}
+    monkeypatch.setattr(mutations, 'read_target_document', lambda *a, **kw: observed)
+    cfg = purchase_task()
+    cfg.target_options['action_options'] = {'delete_missing_entries': delete}
+    ids = [101] if partial else [101, 102]
+    model = {'FParty': {'FNumber': 'P'}, 'FOrg': {'FNumber': '200' if changed_org else '100'},
+             'FStaff': {'FNumber': '0100'}, 'FExtra': {'FNumber': 'P', 'Id': 1}, 'Rows': [{'FQty': 10} for _ in ids]}
+    identity = {'field': 'kdCode', 'fid': 9001, 'path': 'Model.Rows', 'entry_field': 'kdEntryID', 'entries': ids}
+    prepare_operation(cfg, flow.client, 'TEST', 'save', identity, {'Model': model})
+    assert ('FParty' not in model) == (partial and not delete and not changed_org)
+    assert model['FStaff'] == {'FNumber': '0100'} and 'FExtra' in model
+    assert model['Rows'][0] == {'FEntryID': 101, 'FQty': 10}
+
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.parametrize('operation', ['audit', 'auto'])
+def test_inventory_confirmation_is_scoped_to_published_audit(flow, enabled, operation):
+    cfg = purchase_task()
+    cfg.target_actions = ['Save'] if operation == 'audit' else ['Save', 'Submit', 'Audit']
+    cfg.target_options.setdefault('action_options', {})['ignore_negative_stock'] = enabled
+    flow.service.configurations.save(cfg.to_dict())
+    flow.status = 'B' if operation == 'audit' else 'A'
+    sent = []
+    api = KingdeeClient()
+    def outbound(**kw):
+        sent.append(kw['payload']['data'])
+        return KingdeeOperationResult(kw['operation'], True, '9001', 'PO-9001', {'ok': True})
+    api._operation = outbound
+    flow.client.audit = api.audit
+    flow.client.submit = api.submit
+    result = flow.call(operation)
+    assert result['status'] == 'audited'
+    assert len(sent) == (1 if operation == 'audit' else 2)
+    assert sent[-1]['InterationFlags'] == ('STK_InvCheckResult' if enabled else '')
+    assert not sent[-1]['IgnoreInterationFlag']
+    assert not any(row.get('InterationFlags') for row in sent[:-1])
+    assert 'InterationFlags' not in result.get('data', {})

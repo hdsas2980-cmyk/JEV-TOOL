@@ -34,12 +34,12 @@ def test_constant_text_is_not_dependency(config):
     assert dependency_review(config)["issues"] == []
 
 
-def test_business_and_push_dependency_review(config):
+def test_business_and_action_dependency_review(config):
     config["target_options"]["business_parameters"] = {
         "mapping": {"buyer_source_field": "gone.code"}
     }
-    config["target_options"]["push"] = {
-        "source_fid_expression": {"kind": "field", "value": "gone.id"}
+    config["target_options"]["action_parameters"] = {
+        "document_expression": {"kind": "field", "value": "gone.id"}
     }
     assert len(dependency_review(config)["issues"]) == 2
 
@@ -135,7 +135,7 @@ def test_confirmation_persists_without_enablement(admin, config):
     "payload",
     [
         {"source_entities": "invalid"},
-        {"target_options": {"push": "invalid"}},
+        {"target_options": {"action_parameters": "invalid"}},
         {"target_options": {"business_parameters": "invalid"}},
         {"target_options": {"business_parameters": {"source": []}}},
         {"target_options": {"route_review": "invalid"}},
@@ -151,9 +151,9 @@ def test_malformed_dependency_requests_are_explicit_errors(admin, payload):
 
 
 def test_nested_action_dependencies_are_checked(config):
-    config["target_options"]["push"] = {
+    config["target_options"]["action_parameters"] = {
         "action": {"source_field": "gone.action_no"},
-        "nested": {"source_fid_expression": {"kind": "field", "value": "gone.fid"}},
+        "nested": {"document_expression": {"kind": "field", "value": "gone.fid"}},
         "malformed_constant": {"kind": "constant", "value": "literal", "args": [{"kind": "field", "value": "gone.hidden"}]},
     }
     result = dependency_review(config)

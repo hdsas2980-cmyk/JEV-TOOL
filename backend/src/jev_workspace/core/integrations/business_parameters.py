@@ -24,6 +24,8 @@ from jev_workspace.core.integrations.kingdee.catalog import (
 )
 
 _FORM_DEFAULTS = {
+    "stock_gain": OBJECTS["stock_gain"][0],
+    "stock_loss": OBJECTS["stock_loss"][0],
     "warehouse": "BD_STOCK", "unit_group": "BD_UNITGROUP", "unit": "BD_UNIT",
     "supplier": "BD_SUPPLIER", "material_group": "BD_MATERIAL", "material": "BD_MATERIAL",
     "purchase_order": "PUR_PurchaseOrder", "purchase_in_stock": "STK_InStock",

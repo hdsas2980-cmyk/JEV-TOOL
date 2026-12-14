@@ -513,6 +513,15 @@ class KingdeeStore:
             self._connection.execute(statement.sql, statement.params)
         return receipt
 
+    def unresolved_task_command(self, task_id: str):
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT outbox_id FROM kingdee_outbox WHERE source_system=? "
+                "AND status IN ('queued', 'sending', 'unknown') ORDER BY sequence DESC",
+                ("nx-task:" + task_id,),
+            ).fetchone()
+        return row[0] if row else None
+
     def integration_execution_records(
         self, task_id: str, limit: int = 100
     ) -> list[dict[str, Any]]:
@@ -543,6 +552,7 @@ class KingdeeStore:
                 "command_id": row["outbox_id"],
                 "operation": response.get("mutation", {}).get("operation", "insert"),
                 "failed_operation": response.get("failed_operation"),
+                "kingdee_withdraw_status": "success" if "withdraw" in response else None,
                 "kingdee_unaudit_status": "success" if "unaudit" in response else None,
                 "kingdee_delete_status": "success" if "delete" in response else None,
                 "dedupe_retired": (str(row["dedupe_key"]).startswith("retired:")

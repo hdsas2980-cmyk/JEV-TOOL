@@ -182,7 +182,7 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
     (config.joins||[]).forEach((join,i)=>{if(!known.has(`${join.left_entity}.${join.left_field}`.toLowerCase())||!known.has(`${join.right_entity}.${join.right_field}`.toLowerCase()))add('source',`join-${i}`,'多表关联包含已失效的来源字段，请重新选择。');});
     for(const [name,node] of Object.entries(sharedVariableNodes||{})){const stale=invalid(node);if(stale.length)add('basic','shared_context',`共享变量 ${name} 引用不存在的来源字段：${[...new Set(stale)].join('、')}。请编辑共享变量。`);}
     for(const ref of businessSourceReferences(config)){if(!known.has(ref.value.toLowerCase()))add('basic',ref.path,`${ref.label}引用不存在的来源字段：${ref.value}。请重新选择。`);}
-    const push=config.target_options?.push?.source_fid_expression;if(push){const stale=invalid(push);if(stale.length)add('basic','push',`下推来源FID表达式引用失效字段：${stale.join('、')}。`);}
+
     entities.forEach((entity,i)=>{for(const key of ['key','version_column'])if(entity[key]&&!known.has(`${entity.alias||entity.name}.${entity[key]}`.toLowerCase()))add('source',`entity-${i}`,`${entity.name} 的${key==='key'?'记录唯一键':'变更检测字段'}已不在当前来源目录中。`);});
   }
   if(type?.additional_required?.length)add('mapping','target_metadata',`目标账套存在当前适配器尚未覆盖的必填字段：${type.additional_required.map(f=>f.label||f.key).join('、')}。`);
@@ -245,7 +245,7 @@ export function businessSourceReferences(config){
 export function detachSourceReferences(config, entity, sharedNodes={}) {
   const tokens = new Set([entity?.alias, entity?.name].filter(Boolean));
   const uses = value => [...tokens].some(token => String(value).toLowerCase().startsWith(`${token}.`.toLowerCase()));
-  const counts = {joins: 0, mappings: 0, filters: 0, detail: false, business: 0, shared: 0, parameters: 0, push: 0};
+  const counts = {joins: 0, mappings: 0, filters: 0, detail: false, business: 0, shared: 0, parameters: 0};
   const joins = config.joins || [];
   config.joins = joins.filter(join => !tokens.has(join.left_entity) && !tokens.has(join.right_entity));
   counts.joins = joins.length - config.joins.length;
@@ -265,8 +265,8 @@ export function detachSourceReferences(config, entity, sharedNodes={}) {
     if(!value||typeof value!=='object')return;
     const kinds=['field','constant','variable','function','comparison','logical','conditional'];
     if(kinds.includes(value.kind)&&("value" in value||"args" in value)){
-      if(value.kind==='field'&&uses(value.value)){value.value='';if(path[0]==='push')counts.push++;return;}
-      if(value.kind==='variable'&&referencedFields(value,sharedNodes).some(uses)){value.kind='field';value.value='';delete value.args;if(path[0]==='push')counts.push++;return;}
+      if(value.kind==='field'&&uses(value.value)){value.value='';return;}
+      if(value.kind==='variable'&&referencedFields(value,sharedNodes).some(uses)){value.kind='field';value.value='';delete value.args;return;}
       for(const [index,arg] of (value.args||[]).entries())clearOptions(arg,[...path,'args',String(index)]);
       return;
     }
@@ -407,7 +407,7 @@ export function confirmationBinding(config){
     target_type:config.target_type,target_actions:config.target_actions,
     business_parameters:options.business_parameters,
     route_review:Object.fromEntries(['form_id','bill_type'].map(key=>[key,route[key]])),
-    shared_context:options.shared_context,push:options.push,action_parameters:options.action_parameters,
+    shared_context:options.shared_context,action_parameters:options.action_parameters,
     action_options:options.action_options,trigger_selector:options.trigger_selector,
   });
 }

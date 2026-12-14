@@ -81,7 +81,7 @@ def configured_service(monkeypatch):
         command_document_status=lambda *args: {
             "kingdee_query_status": "verified", "kingdee_status_verified": True,
             "kingdee_document_exists": True, "kingdee_document_status": target.live_status,
-            "kingdee_document_status_name": {"B": "审核中", "C": "已审核", "A": "创建"}[target.live_status],
+            "kingdee_document_status_name": {"B": "审核中", "C": "已审核", "A": "创建", "D": "重新审核"}[target.live_status],
         },
     )
     return service, target

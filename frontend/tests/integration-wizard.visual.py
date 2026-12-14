@@ -60,6 +60,21 @@ def run(browser, address, evidence):
         expect(field('source_database')).to_have_attribute('readonly', '')
         expect(field('target_account')).to_have_attribute('readonly', '')
         expect(field('schedule')).to_have_count(0)
+        verify = field('target_options/action_options/verify_base_data')
+        expect(verify).to_be_checked()
+        verify.uncheck()
+        expect(verify).not_to_be_checked()
+        if size == 'desktop':
+            fits(verify, content)
+            assert verify.bounding_box()['x'] > field('target_actions').bounding_box()['x']
+        verify.check()
+        delete = field('target_options/action_options/delete_missing_entries')
+        expect(delete).not_to_be_checked()
+        delete.check()
+        expect(delete).to_be_checked()
+        if size == 'desktop':
+            fits(delete, content)
+        delete.uncheck()
         capture(page, evidence / f'{size}-01-basic-empty.png')
         action('next').click()
         expect(field('name')).to_be_focused()

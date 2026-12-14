@@ -18,9 +18,9 @@ const typeNames={text:'文本',decimal:'小数',integer:'整数',date:'日期',d
 const TARGET_TYPES=[
   ['supplier','供应商'],['material_group','存货组'],['material','存货档案'],['purchase_order','采购订单'],
   ['purchase_in_stock','采购入库'],['purchase_return','采购退货'],['other_out_stock','生产领料（其他出）'],
-  ['production_return','生产退料（其他入）'],['sales_order','销售订单'],['production_in_stock','简单生产入库'],['sales_out_stock','销售出库'],['warehouse','仓库'],['unit_group','计量组'],['unit','单位']
+  ['production_return','生产退料（其他入）'],['sales_order','销售订单'],['production_in_stock','简单生产入库'],['sales_out_stock','销售出库'],['stock_gain','盘盈单'],['stock_loss','盘亏单'],['warehouse','仓库'],['unit_group','计量组'],['unit','单位']
 ];
-const TARGET_FORM_IDS={supplier:'BD_SUPPLIER',material_group:'BD_MATERIAL',material:'BD_MATERIAL',purchase_order:'PUR_PurchaseOrder',purchase_in_stock:'STK_InStock',purchase_return:'PUR_MRB',other_out_stock:'STK_MisDelivery',production_return:'STK_Miscellaneous',sales_order:'SAL_SaleOrder',production_in_stock:'SP_InStock',sales_out_stock:'SAL_OUTSTOCK',warehouse:'BD_STOCK',unit_group:'BD_UNITGROUP',unit:'BD_UNIT'};
+const TARGET_FORM_IDS={supplier:'BD_SUPPLIER',material_group:'BD_MATERIAL',material:'BD_MATERIAL',purchase_order:'PUR_PurchaseOrder',purchase_in_stock:'STK_InStock',purchase_return:'PUR_MRB',other_out_stock:'STK_MisDelivery',production_return:'STK_Miscellaneous',sales_order:'SAL_SaleOrder',production_in_stock:'SP_InStock',sales_out_stock:'SAL_OUTSTOCK',stock_gain:'STK_StockCountGain',stock_loss:'STK_StockCountLoss',warehouse:'BD_STOCK',unit_group:'BD_UNITGROUP',unit:'BD_UNIT'};
 const targetDefinition=code=>catalog.types?.find(type=>type.code===code);
 const targetFormId=code=>targetDefinition(code)?.form_id||TARGET_FORM_IDS[code];
 const targetLabel=code=>targetDefinition(code)?.label||TARGET_TYPES.find(([key])=>key===code)?.[1]||code;
@@ -190,12 +190,20 @@ function ensure(){
       draft.target_options??={};draft.target_options.target_metadata_review=clone(ui.targetMetadata);
     }
     if(path && path!=='target_actions') { const value=event.target.type==='checkbox'?event.target.checked:event.target.type==='number'&&event.target.value!==''?Number(event.target.value):event.target.value; setPath(path,value); changed(); }
+    if(['target_type','target_profile_id','source_id'].includes(path)&&draft.target_options?.action_options){
+      delete draft.target_options.action_options.delete_missing_entries;
+      delete draft.target_options.action_options.ignore_negative_stock;
+    }
     if(path==='source_id'){
       const source=connections.sources.find(s=>s.id===draft.source_id);draft.source_database=source?.database||'';
       ui.sourceTest=null;await loadSource();await reviewDependencies();render();
     }
     if(path==='target_profile_id'){ui.targetMetadata=null;delete draft.target_options?.target_metadata_review;const target=connections.targets.find(t=>t.id===draft.target_profile_id);draft.target_account=target?.account_id||'';ui.targetTest=null;await loadTargetOrganizations();try{if(draft.target_type&&draft.target_account)await refreshTargetMetadata();}catch{}render();}
     if(path==='target_type'){
+      if(['stock_gain','stock_loss'].includes(draft.target_type)){
+        setPath('target_options/action_options/stock_fid_column',draft.target_type==='stock_loss'?'kdCode2':'kdCode');
+        draft.target_actions=['Save'];
+      }else if(draft.target_options?.action_options)delete draft.target_options.action_options.stock_fid_column;
       ui.targetMetadata=null;delete draft.target_options?.target_metadata_review;const route=draft.target_options??={};route.route_review??={};const form=targetFormId(draft.target_type);if(form)setPath('target_options/route_review/form_id',form);const chains=currentType()?.action_chains||[];if(!chains.some(chain=>chain.join('|')===(draft.target_actions||[]).join('|')))draft.target_actions=[...(chains.find(chain=>chain.join('|')==='Save|Submit|Audit')||chains[0]||[])];syncTargetFields(draft,currentType());ui.targetTest=null;try{if(draft.target_profile_id&&draft.target_account)await refreshTargetMetadata();}catch{}render();
     }
     if(path==='execution_mode'||path==='target_options/business_parameters/target/organization_code'||path==='target_options/business_parameters/mapping/organization_source_field'||path?.includes('/use_target_default'))render();
@@ -280,7 +288,7 @@ function renderBasic(){
     return `<section class="task-binding" aria-label="${label}绑定">${field(isSource?'来源数据库（只读）':'账套 ID（只读）',isSource?'source_database':'target_account',isSource?draft.source_database:account,{readonly:true,hint:isSource?'由来源连接带入。':'由目标连接带入。'})}<div class="task-binding-actions"><button type="button" class="button secondary" data-test="${kind}" ${item?'':'disabled'}>测试${label}连接</button><details class="connection-details" data-task-disclosure="${kind}-binding"><summary>连接详情</summary><dl class="connection-facts"><div><dt>连接 ID</dt><dd>${esc(item?.id||'未绑定')}</dd></div><div><dt>${isSource?'服务器':'服务地址'}</dt><dd>${esc((isSource?(item?.server||item?.host):item?.base_url)||'未配置')}</dd></div><div><dt>密码状态</dt><dd>${item?.password_saved?'已保存':'未配置'}</dd></div></dl></details></div>${[loadError,unavailable,missingPassword].filter(Boolean).map(message=>`<p class="task-operation-message error-text" role="alert">${esc(message)}</p>`).join('')}${test?`<p class="task-operation-message ${test.ok?'success-text':'error-text'}" role="${test.ok?'status':'alert'}">${esc(test.message)}</p>`:''}</section>`;
   };
   const generalErrors=ui.loadErrors.filter(message=>! /^(来源|目标)连接：/.test(message));
-  return `<section class="editor-section task-identity-section">${cardHead('基本信息','先选择已有连接；数据库和账套由连接带入。')}<div class="task-primary-fields">${field('任务名称','name',draft.name,{required:true})}${select('来源连接','source_id',draft.source_id,connectionChoices('sources'),true)}${select('目标连接','target_profile_id',draft.target_profile_id,connectionChoices('targets'),true)}${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value])=>({value,label:targetLabel(value)})),true)}</div><div class="task-binding-grid">${linkCard('source',source)}${linkCard('target',target)}</div></section><section class="editor-section task-execution-section">${cardHead('执行与触发')}<div class="task-execution-fields">${select('默认目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${draft.execution_mode==='schedule'?scheduleSelect():''}</div>${ui.targetMetadataError?`<p class="task-operation-message error-text" role="alert">${esc(ui.targetMetadataError)}</p>`:''}${generalErrors.map(message=>`<p class="task-operation-message error-text" role="alert">${esc(message)}</p>`).join('')}${draft.target_type==='material_group'?'<p class="task-operation-message">物料组仅支持保存（GroupSave），不支持提交或审核。</p>':''}<details class="parameter-details" data-task-disclosure="trigger" open><summary>触发参数与目标对象 ${helpTip('记录定位','触发字段用于找到记录；记录唯一键用于稳定读取和去重；变更检测字段用于识别记录变化。三者不能互相替代。')}</summary>${routeEditor()}</details></section><section class="editor-section task-business-section">${cardHead('任务设置','','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`)}${textarea('任务备注','remark',draft.remark,{hint:'备注供识别任务用途，不参与执行。'})}<details class="parameter-details" data-task-disclosure="variables"><summary>变量与函数 ${helpTip('字段填充','字段映射可使用来源字段、共享变量、函数或绑定账套的全局参数。引用字段按目标目录使用目标系统编码。')}</summary><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量。</span>'}</div></details><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>发布版本 <code>${esc(publicationLabel(draft))}</code>${helpTip('发布版本','保存仅更新草稿，发布才生效；启停不增加版本。')}</span></div></section>`;
+  return `<section class="editor-section task-identity-section">${cardHead('基本信息','先选择已有连接；数据库和账套由连接带入。')}<div class="task-primary-fields">${field('任务名称','name',draft.name,{required:true})}${select('来源连接','source_id',draft.source_id,connectionChoices('sources'),true)}${select('目标连接','target_profile_id',draft.target_profile_id,connectionChoices('targets'),true)}${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value])=>({value,label:targetLabel(value)})),true)}</div><div class="task-binding-grid">${linkCard('source',source)}${linkCard('target',target)}</div></section><section class="editor-section task-execution-section">${cardHead('执行与触发')}<div class="task-execution-fields">${select('默认目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[draft.target_actions||[]]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${stockIdentity()}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${draft.execution_mode==='schedule'?scheduleSelect():''}</div>${ui.targetMetadataError?`<p class="task-operation-message error-text" role="alert">${esc(ui.targetMetadataError)}</p>`:''}${generalErrors.map(message=>`<p class="task-operation-message error-text" role="alert">${esc(message)}</p>`).join('')}${draft.target_type==='material_group'?'<p class="task-operation-message">物料组仅支持保存（GroupSave），不支持提交或审核。</p>':''}<details class="parameter-details" data-task-disclosure="trigger" open><summary>触发参数与目标对象 ${helpTip('记录定位','触发字段用于找到记录；记录唯一键用于稳定读取和去重；变更检测字段用于识别记录变化。三者不能互相替代。')}</summary>${routeEditor()}</details></section><section class="editor-section task-business-section">${cardHead('任务设置','','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`)}<div class="task-notes-options">${textarea('任务备注','remark',draft.remark,{hint:'备注供识别任务用途，不参与执行。'})}${saveOptions()}</div><details class="parameter-details" data-task-disclosure="variables"><summary>变量与函数 ${helpTip('字段填充','字段映射可使用来源字段、共享变量、函数或绑定账套的全局参数。引用字段按目标目录使用目标系统编码。')}</summary><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量。</span>'}</div></details><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>发布版本 <code>${esc(publicationLabel(draft))}</code>${helpTip('发布版本','保存仅更新草稿，发布才生效；启停不增加版本。')}</span></div></section>`;
 }
 const routeBillTypeChoices=()=>{
   if(ui.targetMetadata?.code===draft.target_type&&ui.targetMetadata.bill_types?.length)return ui.targetMetadata.bill_types.map(item=>({value:item.value,label:`${item.label} · ${item.value}`}));
@@ -288,6 +296,29 @@ const routeBillTypeChoices=()=>{
   return Array.isArray(candidates)?candidates.filter(item=>item?.bill_type).map(item=>({value:item.bill_type,label:`${item.label||item.bill_type} · ${item.bill_type}`})):[];
 };
 
+function stockIdentity(){
+  if(draft.target_type==='material_group')return '';
+  const options=draft.target_options?.action_options||{};
+  return ['stock_gain','stock_loss'].includes(draft.target_type)
+    ?select('目标内码来源','target_options/action_options/stock_fid_column',options.stock_fid_column||'kdCode',[['kdCode','kdCode'],['kdCode2','kdCode2']],true):'';
+}
+function saveOptions(){
+  if(draft.target_type==='material_group')return '';
+  const options=draft.target_options?.action_options||{};
+  return `<section class="kingdee-options" aria-label="金蝶操作参数"><h4>金蝶操作参数</h4><div class="kingdee-switches"><div class="task-save-check"><label><input type="checkbox" data-path="target_options/action_options/verify_base_data" ${options.verify_base_data===true?'checked':''}>校验基础资料</label>${helpTip('校验基础资料','保存时由金蝶校验供应商、物料、仓库等引用，返回无效的编码。仅影响保存，不额外查询。IsVerifyBaseDataField。')}</div><div class="task-save-check task-delete-entries"><label><input type="checkbox" data-path="target_options/action_options/delete_missing_entries" ${options.delete_missing_entries===true?'checked':''}>删除未传入的分录</label>${helpTip('删除未传入的分录','仅更新已有单据且传入明细时生效。勾选后，金蝶将删除本次未提交的原分录，包括被筛选掉的行。仅在来源提供完整明细时开启；不勾选则保留原分录。IsDeleteEntry。')}</div><div class="task-save-check"><label><input type="checkbox" data-path="target_options/action_options/ignore_negative_stock" ${options.ignore_negative_stock===true?'checked':''}>忽略负库存</label>${helpTip('忽略负库存','仅在审核时确认金蝶允许忽略的库存检查提示，不改变仓库禁止负库存的规则。InterationFlags: STK_InvCheckResult。')}</div></div>
+    <details class="parameter-details" data-task-disclosure="kingdee-policy"><summary>校验与交互规则 · 系统管理</summary>
+    <div class="kingdee-rules">${[
+      ['保存校验','开启','ValidateFlag = true。必录、业务条件或单据状态不符合要求时，查看金蝶返回的字段和行号。'],
+      ['按编码查找','开启','NumberSearch = true。基础资料按 FNumber 和组织解析，不能用内码替代编码。'],
+      ['审核流程校验','开启','IsVerifyProcInst = true。审批流程和操作权限由金蝶判断，不能替代指定审批人。'],
+      ['跳过全部交互','关闭','IgnoreInterationFlag 留空。遇到库存以外的提示，请按金蝶原始提示处理。'],
+      ['提交与审核','分步','不传 IsAutoSubmitAndAudit。使用默认动作链或本次显式操作，保存不会自动绕过岗位审核。'],
+      ['组织与岗位','金蝶默认','CreateOrgId、UseOrgId 和提交岗位 SelectedPostId 使用 0。请核对账套用户的组织和岗位权限。'],
+      ['更新与回填字段','按映射','不固定 NeedUpDateFields、NeedReturnFields。按映射更新，按目标回查结果返回内码及状态。'],
+      ['分录批量填充','金蝶默认','不指定 IsEntryBatchFill，分录按实际来源逐行组装。'],
+      ['并发控制','金蝶默认','NetworkCtrl 留空。目标单据被占用时，请等待对方完成操作再执行。']
+    ].map(([name,value,hint])=>`<span>${name}${helpTip(name,hint)}<b>${value}</b></span>`).join('')}</div></details></section>`;
+}
 function routeEditor(){
   const options=draft.target_options||{},params=options.business_parameters||{},route={...options.route_review,form_id:params.target?.form_id??options.route_review?.form_id,bill_type:targetBillType(draft,currentType())},businessField=sourceBusinessField(draft), formId=targetFormId(draft.target_type)||route.form_id||'';
   const formItems=formId?[{value:formId,label:`${formId} · ${currentType()?.label||draft.target_type}`}]:[];
@@ -316,7 +347,6 @@ function detachEntityReferences(entity){
   if(counts.business)removed.push('清空业务定位来源字段');
   if(counts.shared)removed.push(`标记 ${counts.shared} 个共享变量引用失效，请在基本信息中编辑共享变量`);
   if(counts.parameters)removed.push(`清空 ${counts.parameters} 项失效业务参数`);
-  if(counts.push)removed.push('清空失效下推来源表达式');
   if(removed.length){ui.removedReferences??=[];ui.removedReferences.push(`来源实体 ${entity.name} 变更：${removed.join('、')}。请重新检查，不会忽略失效引用。`);ui.filterText=filterText(draft.filters);ui.filterDirty=counts.filters>0;ui.filterError=counts.filters?'来源字段已变更，请重新选择筛选字段并解析。':'';}
 }
 
@@ -677,7 +707,7 @@ async function loadEditor(id,callback,startStep='basic',readOnlyOnly=false){
   dialog.classList.add('maximized');dialog.innerHTML='<div class="editor-loading"><h2>正在读取任务与目录</h2><button type="button" class="button secondary" data-action="close">取消并返回任务列表</button></div>';dialog.showModal();
   ui={step:startStep,isNew:!id,readOnlyOnly,revision:0,visited:new Set(),reviewVisible:false,validation:null,preview:null,filterText:'',filterDirty:false,filterError:'',sourceError:'',loadErrors:[],removedReferences:[],feedback:'配置已读取',feedbackError:false,targetOrganizations:[],targetOrganizationsError:'',directorySelected:new Set(),selectedEntity:-1,selectedMapping:0,sourceSearch:'',fieldSearch:'',mappingSearch:'',previewInputs:{record_key:'',document_limit:'10',row_limit:'100'},recon:{fields:'',keys:'',detail_fields:'',detail_keys:''},busy:false};
   try{
-    const loaded=id?clone(await (readOnlyOnly?api.integration.published(id):api.integration.task(id))):{id:`task-${createUuid()}`,name:'',target_system:'kingdee',target_type:'',source_id:'',source_database:'',target_account:'',target_profile_id:'',execution_mode:'manual',schedule:'',enabled:false,status:'draft',published_version:null,has_unpublished_changes:true,source_entities:[],joins:[],filters:[],mappings:[],target_actions:['Save','Submit','Audit'],target_options:{},version:1,remark:'',detail_entity:''};
+    const loaded=id?clone(await (readOnlyOnly?api.integration.published(id):api.integration.task(id))):{id:`task-${createUuid()}`,name:'',target_system:'kingdee',target_type:'',source_id:'',source_database:'',target_account:'',target_profile_id:'',execution_mode:'manual',schedule:'',enabled:false,status:'draft',published_version:null,has_unpublished_changes:true,source_entities:[],joins:[],filters:[],mappings:[],target_actions:['Save','Submit','Audit'],target_options:{action_options:{verify_base_data:true}},version:1,remark:'',detail_entity:''};
     if(epoch!==openEpoch)return;
     draft=loaded.config||loaded;if(readOnlyOnly){draft.published_version=draft.version;draft.has_unpublished_changes=false;}draft.target_options??={};draft.target_options.shared_context??={variables:{}};draft.target_options.shared_context.variables??={};original=clone(draft);ui.targetMetadata=draft.target_options?.target_metadata_review||null;
     const result=await Promise.allSettled([api.integration.catalog(),api.integration.sources(),api.integration.targets()]);if(epoch!==openEpoch)return;

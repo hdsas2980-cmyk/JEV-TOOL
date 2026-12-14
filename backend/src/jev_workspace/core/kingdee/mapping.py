@@ -8,6 +8,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from jev_workspace.core.integrations.kingdee.save_policy import apply_save_options
 from jev_workspace.core.kingdee.source_reader import identifier
 
 ENTITIES = {
@@ -103,15 +104,8 @@ def validate_mapping(config: dict) -> dict:
         raise ValueError("分组使用 GroupSave 顶层操作参数，不使用 Model 或明细数组。")
     if config["entity"] in {"purchase_order", "purchase_in_stock"} and not config.get("detail"):
         raise ValueError("供应链映射必须提供明细，禁止生成空明细单据。")
-    push = config.get("push") or {}
-    if config["entity"] == "purchase_in_stock":
-        identifier(push.get("source_fid_column", ""))
-        if not str(push.get("target_bill_type_id", "")).strip() or not str(push.get("target_org_id", "")).isdigit():
-            raise ValueError("采购入库需配置来源目标系统订单 FID 字段、下推目标单据类型和组织内码。")
-        if int(push["target_org_id"]) < 1:
-            raise ValueError("下推组织内码必须为正整数。")
-    elif push:
-        raise ValueError("仅采购入库支持来源下推配置。")
+    if config.get("push"):
+        raise ValueError("JEV 不执行下推，请使用采购入库直接保存映射。")
     config["revision"] = fingerprint({k: v for k, v in config.items() if k != "revision"})
     return config
 
@@ -120,8 +114,6 @@ def source_fields(config: dict) -> dict[str, list[str]]:
     result = {"header": {config["header"]["key"], config["version_column"]}, "detail": set()}
     if config.get("number_column"):
         result["header"].add(config["number_column"])
-    if config.get("push"):
-        result["header"].add(config["push"]["source_fid_column"])
     if config.get("detail"):
         result["detail"].update((config["detail"]["key"], config["detail"]["order"]))
     for rule in config["rules"]:
@@ -210,5 +202,5 @@ def map_record(config: dict, header: dict, details: list[dict]) -> dict:
             rows.append(row)
         _set(payload, array_rules[0]["target"].split("[]", 1)[0], rows)
     if config["entity"] != "material_group":
-        payload.update({"NumberSearch": "true", "ValidateFlag": "true"})
+        apply_save_options(payload, {})
     return payload

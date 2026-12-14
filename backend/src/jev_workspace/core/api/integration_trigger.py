@@ -70,7 +70,7 @@ def _include_identity(payload, result):
         payload["kingdee_status_verified"] = result.get("kingdee_status_verified") is True
 
 
-_STEPS = {"push": "下推", "unaudit": "反审核", "save": "保存", "submit": "提交", "audit": "审核", "delete": "删除"}
+_STEPS = {"push": "下推", "unaudit": "反审核", "withdraw": "撤销提交", "save": "保存", "submit": "提交", "audit": "审核", "delete": "删除"}
 _ERRORS = {"kingdee_auth_failed": "金蝶登录失败，请核对目标连接的账套和账号权限。",
            "kingdee_timeout": "金蝶响应超时，请检查目标服务和网络。",
            "kingdee_network_error": "金蝶请求中断或超时，请检查目标服务和网络。",
@@ -127,7 +127,7 @@ def _external_writeback_payload(result: dict) -> dict:
                   "请按金蝶提示修正来源或目标资料。")
         payload.update(error_code=code, failed_operation=failed, error_message=reason, action=action,
                        message=f"{prefix}金蝶{_STEPS.get(failed, '投递')}{outcome}：{reason}" + (f" {action}" if action != reason else ""))
-    elif status in {"saved", "submitted", "audited", "completed", "deleted", "unaudited"}:
+    elif status in {"saved", "submitted", "audited", "completed", "deleted", "unaudited", "withdrawn"}:
         payload["message"] = {"insert": "新增", "update": "更新", **_STEPS}.get(operation, "投递") + "成功。"
         if payload["lookup_mode"] == "command_id":
             payload["message"] = "原命令" + payload["message"]

@@ -238,6 +238,8 @@ class KingdeeService:
         "sales_out_stock": OBJECTS["sales_out_stock"][0],
     }
     _TASK_DOCUMENT_FORMS: ClassVar[dict[str, str]] = {
+        "stock_gain": OBJECTS["stock_gain"][0],
+        "stock_loss": OBJECTS["stock_loss"][0],
         "warehouse": "BD_STOCK",
         "unit_group": "BD_UNITGROUP",
         "unit": "BD_UNIT",
@@ -592,28 +594,35 @@ class KingdeeService:
         responses = dict(item.get("response") or {})
         mutation = responses.get("mutation") or {}
         try:
+            # Freeze the published Audit option with this command. Never infer it from an error.
+            audit_options = {"ignore_negative_stock": True} if mutation.get("ignore_negative_stock") is True else {}
+            if item.get("kingdee_source_fid") and item["document_type"] == "purchase_in_stock":
+                raise KingdeeClientError("push_retired", "旧下推命令不可转为直接新增，请核对原单。")
             if mutation.get("operation") in LIFECYCLE:
                 current_operation = mutation["operation"]
                 # A single transition is not a workflow endpoint. Never fall through to Save.
                 args = {"form_id": item["form_id"], "fid": mutation["fid"]}
-                if current_operation == "unaudit":
-                    result = client.reverse_action(action="unaudit", **args)
+                reverse = current_operation in {"unaudit", "withdraw"}
+                if reverse:
+                    result = client.reverse_action(action=current_operation, **args)
                 else:
-                    send = client.submit if current_operation == "submit" else client.audit
-                    result = send(**args)
+                    result = client.submit(**args) if current_operation == "submit" else client.audit(**args, **audit_options)
                 if result.fid and str(result.fid) != mutation["fid"]:
                     raise KingdeeClientError("kingdee_action_identity_mismatch", "动作返回内码与原单不一致。", unknown=True)
                 responses[current_operation] = result.response
-                fields = {} if current_operation == "unaudit" else {f"kingdee_{current_operation}_status": "success"}
-                self.store.update(outbox_id, status="completed" if current_operation == "unaudit" else LIFECYCLE[current_operation],
+                fields = {} if reverse else {f"kingdee_{current_operation}_status": "success"}
+                self.store.update(outbox_id, status="completed" if reverse else LIFECYCLE[current_operation],
                                   kingdee_bill_no=result.bill_no or item.get("kingdee_bill_no"),
                                   response_json=responses, error_code=None, error_message=None,
                                   finished_at=utc_now(), **fields)
                 return self._with_message(outbox_id, "金蝶已完成指定的单步操作。")
-            if mutation.get("unaudit") and "unaudit" not in responses:
-                current_operation = "unaudit"
-                reversed_doc = client.reverse_action(action="unaudit", form_id=item["form_id"], fid=mutation["fid"])
-                responses["unaudit"] = reversed_doc.response
+            reverse_step = "withdraw" if mutation.get("withdraw") else "unaudit"
+            if mutation.get(reverse_step) and reverse_step not in responses:
+                current_operation = reverse_step
+                reversed_doc = client.reverse_action(action=reverse_step, form_id=item["form_id"], fid=mutation["fid"])
+                if reversed_doc.fid and str(reversed_doc.fid) != mutation["fid"]:
+                    raise KingdeeClientError("kingdee_action_identity_mismatch", "动作返回内码与原单不一致。", unknown=True)
+                responses[reverse_step] = reversed_doc.response
                 self.store.update(outbox_id, response_json=responses)
             if mutation.get("operation") == "delete":
                 current_operation = "delete"
@@ -622,59 +631,9 @@ class KingdeeService:
                 responses["delete"] = removed.response
                 self.store.update(outbox_id, status="completed", response_json=responses, finished_at=utc_now())
                 return self._with_message(outbox_id, "金蝶已删除原记录。")
-            # An explicitly supplied Kingdee source FID means the target is
-            # created by the standard conversion rule. This is the preferred
-            # path for purchase in-stock and keeps source fields in Kingdee.
-            if (
-                item["document_type"] == "purchase_in_stock"
-                and item.get("kingdee_source_fid")
-                and item.get("kingdee_push_status") != "success"
-            ):
-                current_operation = "push"
-                push_result = client.push(
-                    form_id=item.get("source_form_id") or "PUR_PurchaseOrder",
-                    source_fid=item["kingdee_source_fid"],
-                    target_form_id=item.get("target_form_id") or item["form_id"],
-                    target_bill_type_id=item["push_options"].get(
-                        "target_bill_type_id", "RKD01_SYS"
-                    ),
-                    target_org_id=item["push_options"].get("target_org_id", 1),
-                    is_draft_when_save_fail=True,
-                )
-                responses["push"] = push_result.response
-                if not push_result.fid:
-                    raise KingdeeClientError(
-                        "kingdee_push_missing_target",
-                        "目标系统下推成功但未返回目标入库单 FID。",
-                    )
-                item = (
-                    self.store.update(
-                        outbox_id,
-                        status="sending",
-                        kingdee_fid=push_result.fid,
-                        kingdee_bill_no=push_result.bill_no,
-                        kingdee_push_status="success",
-                        response_json=responses,
-                        error_code=None,
-                        error_message=None,
-                    )
-                    or item
-                )
-
             if item.get("kingdee_save_status") != "success":
                 current_operation = "save"
                 target_data = deepcopy(item["data"])
-                if (item["document_type"] == "purchase_in_stock" and item.get("kingdee_fid")
-                        and item.get("kingdee_push_status") == "success"):
-                    model = target_data.get("Model")
-                    if not isinstance(model, dict):
-                        raise KingdeeClientError(
-                            "kingdee_save_failed",
-                            "采购入库来源转换后，data.Model 必须提供完整目标入库字段。",
-                        )
-                    # Push creates a target draft. Supplying its FID turns the
-                    # following Save into an update instead of a second bill.
-                    model["FID"] = item["kingdee_fid"]
                 save_operation = (
                     client.group_save
                     if item["document_type"] == "material_group"
@@ -727,6 +686,7 @@ class KingdeeService:
                 if target == "audit" and item.get("kingdee_audit_status") != "success":
                     current_operation = "audit"
                     audit_result = client.audit(
+                        **audit_options,
                         form_id=item["form_id"],
                         fid=item["kingdee_fid"],
                         bill_no=item.get("kingdee_bill_no"),
@@ -884,6 +844,8 @@ class KingdeeService:
                 raise KingdeeRequestError("任务版本已变化，请重新读取任务后触发。")
             if operation not in TRIGGER_OPERATIONS:
                 raise KingdeeRequestError(f"operation 仅支持 {OPERATION_OPTIONS}。", code="invalid_operation")
+            if "Push" in config.target_actions or config.target_options.get("push"):
+                raise KingdeeRequestError("采购下推已移除，请在第一步选择直接保存动作链并发布。", code="push_retired")
             identity_only = operation in IDENTITY_ONLY
             try:
                 from jev_workspace.target_catalog import prepare_target_configuration
@@ -1066,6 +1028,9 @@ class KingdeeService:
                     f"来源记录已变化：定位 RecordID={external_record_id}，读取到 {identity['record_id']}，请重新读取当前记录。",
                     code="source_identity_changed", details={"stage": "source_lookup", "field": "RecordID"})
             request["mutation"] = prepare_operation(config, client, form_id, operation, identity, data)
+            if (config.target_options.get("action_options", {}).get("ignore_negative_stock") is True
+                    and workflow_target == "audit" and operation != "delete"):
+                request["mutation"]["ignore_negative_stock"] = True
             request["source_version"] = fingerprint({"task": config.to_dict(), "record_id": resolved_id,
                                                      "operation": request["mutation"]["operation"], "data": data})
             self._assert_trigger_version(config.id, config.version)
@@ -1242,7 +1207,7 @@ class KingdeeService:
                 "purchase_order": "PUR_PurchaseOrder",
                 "purchase_in_stock": "STK_InStock",
                 "supported_target_forms": dict(self._DOCUMENT_FORMS),
-                "source_conversion": "Push_preserves_purchase_order_relation",
+                "source_conversion": "direct_save",
                 "purchase_in_stock_target": "audit",
                 "downstream": "kingdee_status_query_after_task_audit",
                 "payable": "kingdee_rules_after_audit_not_verified_by_jev",
@@ -1318,7 +1283,8 @@ class KingdeeService:
             else normalized["source_document_id"]
         )
         workflow_target = str(normalized.get("workflow_target") or "").strip().lower()
-        single_reverse = allow_task and (normalized.get("mutation") or {}).get("operation") == "unaudit" and workflow_target == "unaudit"
+        single_reverse = (allow_task and workflow_target in {"unaudit", "withdraw"}
+                          and (normalized.get("mutation") or {}).get("operation") == workflow_target)
         if workflow_target and workflow_target not in {"save", "submit", "audit"} and not single_reverse:
             raise KingdeeRequestError("服务端执行策略只能是 save、submit 或 audit。")
         normalized["workflow_target"] = workflow_target or None
@@ -1326,19 +1292,9 @@ class KingdeeService:
         if mode not in {"queue", "sync"}:
             raise KingdeeRequestError("dispatch_mode 只能是 queue 或 sync。")
         normalized["dispatch_mode"] = mode
-        options = normalized.get("push_options") or {}
-        if not isinstance(options, dict) or set(options) - {
-            "target_bill_type_id",
-            "target_org_id",
-        }:
-            raise KingdeeRequestError("下推参数无效。")
-        if options and (
-            not str(options.get("target_org_id", "")).isdigit()
-            or int(options["target_org_id"]) < 1
-            or not str(options.get("target_bill_type_id", "")).strip()
-        ):
-            raise KingdeeRequestError("下推需要目标组织内码与目标单据类型。")
-        normalized["push_options"] = options
+        if normalized.get("push_options") or normalized.get("source_kingdee_fid"):
+            raise KingdeeRequestError("JEV 不执行采购下推，请在采购入库分录映射来源信息。")
+        normalized["push_options"] = {}
         normalized["source_system"] = normalized["source_system"] or "nx"
         for field in (
             "source_kingdee_fid",

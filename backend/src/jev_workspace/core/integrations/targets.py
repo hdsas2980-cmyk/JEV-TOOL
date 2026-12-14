@@ -91,7 +91,7 @@ class TargetProfiles:
             raise ValueError("目标连接不存在，请先在基本信息中保存目标连接。")
         return value
 
-    def save(self, value: dict, password: str = "", *, allow_rebind: bool = False) -> dict:
+    def save(self, value: dict, password: str = "", *, allow_rebind: bool = False, prepare_only: bool = False) -> dict:
         profile_id = _config_id(value.get("id", ""), "目标连接 ID")
         if value.get("system", "kingdee") != "kingdee":
             raise ValueError("当前目标连接适配器仅开放目标系统。")
@@ -114,6 +114,8 @@ class TargetProfiles:
                 raise ValueError("首次保存目标连接必须填写密码，后续留空保留原密码。")
             stored = {"id": profile_id, "name": label, "system": "kingdee", "base_url": base_url,
                       "account_id": account, "username": username, "password_encrypted": secret}
+            if prepare_only:
+                return stored
             self.store.put_setting(self.PREFIX + profile_id, stored)
             return self._public(stored)
 

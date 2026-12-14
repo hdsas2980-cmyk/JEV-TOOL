@@ -10,6 +10,8 @@ DOCUMENT_ENTITIES = {
     'purchase_return': 'FPURMRBENTRY',
     'transfer': 'FBillEntry',
     'stock_count': 'FBillEntry',
+    "stock_gain": "FBillEntry",
+    "stock_loss": "FBillEntry",
     'production_return': 'FEntity',
     "purchase_order": "FPOOrderEntry",
     "purchase_in_stock": "FInStockEntry",
@@ -24,7 +26,7 @@ HEADER_KEYS = (
     "FCustomerId", "FSourceBillNo",
 )
 DETAIL_KEYS = (
-    "FRMREALQTY", "FCountQty", "FAcctQty", "FSrcStockId", "FDestStockId",
+    "FRMREALQTY", "FCountQty", "FGainQty", "FLossQty", "FAcctQty", "FSrcStockId", "FDestStockId",
     "FMaterialId", "FUnitId", "FBaseUnitId", "FPriceUnitId", "FStockUnitId", "FStockId",
     "FStockStatusId", "FQty", "FRealQty", "FMustQty", "FPrice", "FTaxPrice", "FEntryTaxRate",
     "FEntryTaxAmount", "FAmount", "FEntryAmount", "FAllAmount", "FLot", "FSrcBillNo",
@@ -56,7 +58,8 @@ def document_read_spec(kind, metadata):
     line_fields = {f["Key"].casefold(): f for f in entry["Fields"]}
     if len(head_fields) != len(head["Fields"]) or len(line_fields) != len(entry["Fields"]):
         raise ValueError("元数据存在大小写冲突的字段标识，禁止选择最后一项。")
-    quantity = {"purchase_return": "FRMREALQTY", "stock_count": "FCountQty"}.get(
+    quantity = {"purchase_return": "FRMREALQTY", "stock_count": "FCountQty",
+                "stock_gain": "FGainQty", "stock_loss": "FLossQty"}.get(
         kind, "FQty" if kind in {"purchase_order", "sales_order", "other_out_stock",
                                "transfer", "production_return"} else "FRealQty")
     for key in ("FBillNo", "FDate", "FDocumentStatus", "FModifyDate"):

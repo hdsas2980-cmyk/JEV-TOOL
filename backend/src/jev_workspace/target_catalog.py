@@ -25,6 +25,8 @@ FORM_IDS = {
     "production_in_stock": OBJECTS["production_in_stock"][0],
     "sales_out_stock": OBJECTS["sales_out_stock"][0],
     # Confirmed by the user and the bound account QueryBusinessInfo on 2026-11-09.
+    "stock_gain": OBJECTS["stock_gain"][0],
+    "stock_loss": OBJECTS["stock_loss"][0],
     "warehouse": "BD_STOCK",
     "unit_group": "BD_UNITGROUP",
     "unit": "BD_UNIT",

@@ -154,6 +154,7 @@ def dispatch(root: Path, action: str, payload=None):
                             "release_id": identity.get("release_id", "本机安装"),
                             "content_hash": identity.get("source", {}).get("source_hash", "0" * 64),
                             "deployment_profile": deployment_profile,
+                            "saved_deployment_profile": saved.get("JEV_DEPLOYMENT_PROFILE", "production"),
                             "test_only": identity.get("test_only", False)}}
     finally:
         guard.release()

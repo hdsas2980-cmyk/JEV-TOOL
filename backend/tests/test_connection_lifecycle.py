@@ -121,3 +121,87 @@ def test_source_connection_rejects_nx_sync_without_unique_row(admin):
               'nx_token_sync':{'enabled':True,'table':'JU_VER','token_field':'access_token','refresh_interval_hours':12}}
     response=admin.put('/v1/integration/sources/nx-sync-invalid',json={'config':config,'password':'Synthetic-only!'})
     assert response.status_code==400 and '唯一定位' in response.text
+
+
+def binding_example(saved, admin):
+    kind, path, value = saved
+    key = 'source_id' if kind == 'source' else 'target_profile_id'
+    store = admin.app.state.kingdee_service.store
+    row = {'id':'a', 'name':'A', 'version':7, 'enabled':True, 'status':'enabled', key:value['id'],
+           '_release':{'published':True, 'revision':9, 'draft':{key:value['id'], 'name':'edited'}}}
+    store.put_setting('integration-config:a', row)
+    usage = admin.get(path+'/usage').json()
+    return store, row, key, usage
+
+
+def test_bulk_rebind_pauses_active_and_preserves_draft_version(admin, saved, monkeypatch):
+    kind, path, value = saved
+    store, row, key, usage = binding_example(saved, admin)
+    payload = edit(saved) | {'sync_revision':usage['sync_revision']}
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'unresolved_task_command', lambda task_id:'pending-one')
+        res = admin.put(path, json=payload)
+        assert res.status_code == 409 and 'pending-one' in res.text
+        assert admin.get(path).json() == value and store.setting('integration-config:a') == row
+    res = admin.put(path, json=payload)
+    assert res.status_code == 200, res.text
+    assert 'password_encrypted' not in res.text and 'Synthetic' not in res.text
+    assert res.json()['sync_result']['paused'] == 1
+    task = store.setting('integration-config:a')
+    assert not task['enabled'] and task['version'] == 7 and task['_release']['revision'] == 10
+    assert task['_release']['draft']['name'] == 'edited' and task['name'] == 'A'
+    for part in (task,task['_release']['draft']):
+        assert part[key] == value['id']
+        assert part.get('source_database') == 'NewDB' if kind=='source' else part['target_account']=='account-b'
+    assert admin.get(path+'/usage').json()['references'][0]['paused']
+    assert admin.put(path,json=payload).status_code == 409
+
+
+def test_bulk_move_checks_destination_revision_and_never_publishes(admin, saved):
+    kind,path,value = saved
+    store, row, key, usage = binding_example(saved, admin)
+    alt = value['id']+'-alt'
+    target = admin.put(path+'-alt',json={'config':dict(value,id=alt), 'password':'OtherSynthetic-only!'})
+    assert target.status_code == 200, target.text
+    payload = {'config':value, 'confirm_rebind':True, 'expected_revision':value['connection_revision'],
+               'sync_revision':usage['sync_revision'], 'destination_id':alt, 'destination_revision':'0'*64}
+    assert admin.put(path,json=payload).status_code == 409
+    payload['destination_revision'] = target.json()['connection_revision']
+    store.put_setting('integration-config:a', dict(row,name='changed'))
+    assert admin.put(path,json=payload).status_code == 409
+    payload['sync_revision'] = admin.get(path+'/usage').json()['sync_revision']
+    res = admin.put(path,json=payload)
+    assert res.status_code == 200, res.text
+    task = store.setting('integration-config:a')
+    assert task[key] == task['_release']['draft'][key] == alt
+    assert task['version'] == 7 and not task['enabled'] and task['name'] == 'changed'
+    assert not admin.get(path+'/usage').json()['references']
+    assert admin.get(path+'-alt/usage').json()['references'][0]['paused']
+
+
+def test_shared_password_rotation_does_not_rewrite_or_pause_tasks(admin,saved):
+    kind,path,value = saved
+    store,row,key,usage = binding_example(saved, admin)
+    res = admin.put(path,json={'config':value, 'password':'OnlyRotation!', 'sync_revision':usage['sync_revision'],
+                               'confirm_rebind':True, 'expected_revision':value['connection_revision']})
+    assert res.status_code == 200, res.text
+    assert not res.json()['sync_result']['paused'] and store.setting('integration-config:a') == row
+
+
+def test_sync_repairs_a_prior_disabled_scope_without_publishing(admin,saved):
+    kind,path,value = saved
+    store,row,key,usage = binding_example(saved,admin)
+    scope = 'target_account' if kind=='target' else 'source_database'
+    row.update(enabled=False, status='disabled')
+    row[scope] = 'stale'
+    row['_release']['draft'][scope] = 'stale'
+    store.put_setting('integration-config:a',row)
+    usage = admin.get(path+'/usage').json()
+    assert usage['references'][0]['outdated']
+    result = admin.put(path,json={'config':value,'expected_revision':value['connection_revision'],
+                       'sync_revision':usage['sync_revision'],'confirm_rebind':True})
+    assert result.status_code == 200, result.text
+    current = store.setting('integration-config:a')
+    assert current[scope] == current['_release']['draft'][scope] == value.get('database',value.get('account_id'))
+    assert not current['enabled'] and not current['_release'].get('paused_by_binding')
+    assert not admin.get(path+'/usage').json()['references'][0]['outdated']

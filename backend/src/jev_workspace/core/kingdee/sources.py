@@ -69,7 +69,7 @@ class SourceMappings:
                 | {"password_saved": bool(row.get("password_encrypted"))}
                 for row in self.store.settings("source:")]
 
-    def save_source(self, config: dict, password: str = "", *, allow_rebind: bool = False) -> dict:
+    def save_source(self, config: dict, password: str = "", *, allow_rebind: bool = False, prepare_only: bool = False) -> dict:
         source_id = str(config.get("id", ""))
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", source_id):
             raise ValueError("来源 ID 必须是 1~64 位字母、数字、短横线或下划线。")
@@ -111,6 +111,8 @@ class SourceMappings:
             )
             value = {"id": source_id, "name": label, **target, "username": config["username"], "tds_version": tds_version,
                      "password_encrypted": secret, "nx_token_sync": token_sync}
+            if prepare_only:
+                return value
             self.store.put_setting("source:" + source_id, value)
         return next(row for row in self.sources() if row["id"] == source_id)
 
@@ -334,14 +336,7 @@ class SourceMappings:
             "dispatch_mode": "sync", "data": data,
         }
         if mapping.get("push"):
-            push = mapping["push"]
-            fid = header.get(push["source_fid_column"])
-            if not str(fid or "").isdigit() or int(fid) < 1:
-                raise ValueError("来源未关联有效的目标系统采购订单 FID，禁止无来源采购入库。")
-            request.update(source_kingdee_fid=str(fid), push_options={
-                "target_bill_type_id": push["target_bill_type_id"],
-                "target_org_id": int(push["target_org_id"]),
-            })
+            raise ValueError("采购入库下推已移除，请明确选择直接保存后再投递。")
         policy = self.delivery.workflow().to_dict()
         digest = fingerprint({"mapping": mapping, "source": identity,
                               "header": header, "detail": detail, "workflow": policy})
@@ -375,8 +370,6 @@ class SourceMappings:
                     }), None)
                     if str(mapped_id or "") != str(fid):
                         raise ValueError("来源已有目标系统记录，新版本必须显式映射原目标系统内码；禁止自动另建记录。")
-                    if request.get("source_kingdee_fid"):
-                        raise ValueError("入库已有目标记录，当前来源入口不支持变更后再次下推，请先人工核实。")
             evidence_id = "snapshot:" + preview["snapshot"]
             # Keep an exact immutable mapping and request snapshot before a remote side effect.
             self.store.put_setting(evidence_id, {

@@ -61,7 +61,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const showValue = (value, fallback = '未配置') => value === undefined || value === null || value === '' ? fallback : escapeHtml(value);
 const statusLabel = (value) => value === true || value === 'enabled' ? '启用' : value === false || value === 'disabled' ? '停用' : showValue(value, '未知');
-const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'简单生产入库',sales_out_stock:'销售出库',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
+const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'简单生产入库',sales_out_stock:'销售出库',stock_gain:'盘盈单',stock_loss:'盘亏单',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
 
 
 $('#login-form').addEventListener('submit', submitLogin);
@@ -282,7 +282,7 @@ async function connectionAction(button) {
   const reload=reloadCurrentPage();button.disabled=true;
   try {
     const item=await api.integration.connection(kind,id);
-    if(action!=='delete'){openConnectionEditor(kind,item,reload,{readOnly:action==='view'});return;}
+    if(action!=='delete'){openConnectionEditor(kind,item,reload,{readOnly:action==='view',sync:action==='sync'});return;}
     const usage=await api.integration.connectionUsage(kind,id);
     if(!usage.can_delete){toast('不能删除仍被引用的连接。'+connectionUsageText(usage),'warning');return;}
     if(!await confirmAction({title:'删除'+(kind==='source'?'来源':'目标')+'连接',message:'确认删除“'+(item.name||id)+'”？仅删除连接配置，不删除任务历史、来源数据库或金蝶数据；保留恢复快照。',confirmText:'确认删除连接',tone:'warning'}))return;
@@ -292,10 +292,49 @@ async function connectionAction(button) {
   finally{button.disabled=false;}
 }
 
-function renderSourceList(data, connectionKind = 'source') {
-  const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
-  if (!items.length) return renderEmpty(connectionKind === 'source' ? '暂无来源连接' : '暂无目标连接', '暂无连接配置。');
-  return '<div class="table-wrap"><table class="data-table source-table"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / 数据库</th><th>凭据</th><th>操作</th></tr></thead><tbody>' + items.map((item) => { const kind = item.kind || item.type || item.system || (connectionKind === 'source' ? 'SQL Server' : '目标系统'); const address = connectionKind === 'source' ? [item.server || item.host, item.port, item.database].filter(value => value !== undefined && value !== null && value !== '').join(':').replace(/:(\d+):/, ':$1 / ') : (item.base_url || item.host || item.database); return '<tr><td><strong>' + showValue(item.name || item.id, '未命名连接') + '</strong><code>' + showValue(item.id, '无 ID') + '</code></td><td>' + showValue(kind, '未配置') + '</td><td>' + showValue(address, '未配置') + '</td><td>' + (item.password_saved ? '<span class="state-pill">已保存</span>' : '<span class="state-pill">未保存</span>') + '</td><td>' + ['view','edit','delete'].map(action => '<button type="button" class="table-action" data-connection-action="'+action+'" data-connection-kind="'+connectionKind+'" data-connection-id="'+escapeHtml(item.id || '')+'">'+({view:'查看',edit:'修改',delete:'删除'}[action])+'</button>').join('') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+function renderSourceList(data, kind = 'source') {
+  const items = data?.items || [];
+  if (!items.length) return renderEmpty(kind === 'source' ? '暂无来源连接' : '暂无目标连接', '暂无连接配置。');
+  const rows=items.map(item=>{
+    const address=kind==='source'?`${item.server}:${item.port} / ${item.database}`:`${item.base_url} / ${item.account_id}`;
+    const actions=Object.entries({view:'查看',edit:'修改',delete:'删除',sync:'同步引用'}).map(([action,label])=>
+      `<button type="button" class="table-action" data-connection-action="${action}" data-connection-kind="${kind}" data-connection-id="${escapeHtml(item.id)}">${label}</button>`).join('');
+    return `<tr data-binding-id="${escapeHtml(item.id)}"><td><button class="binding-name" type="button" aria-controls="connection-references">${showValue(item.name||item.id,'未命名连接')}</button><code>${escapeHtml(item.id)}</code></td>
+      <td>${showValue(item.kind||item.type||item.system||(kind==='source'?'SQL Server':'目标系统'),'未配置')}</td>
+      <td title="${escapeHtml(address)}">${escapeHtml(address)}</td><td><span class="state-pill">${item.password_saved?'已保存':'未保存'}</span></td><td>${actions}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap connection-list"><table class="data-table source-table" data-bindings="${kind}"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / ${kind==='source'?'数据库':'账套'}</th><th>凭据</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <section class="connection-refs" id="connection-references" aria-live="polite"></section>`;
+}
+
+const selectedBinding = new Map();
+function mountConnectionReferences(table, panel) {
+  const kind=table.dataset.bindings;
+  const rows=Array.from(table.tBodies[0].rows);
+  let requestId=0;
+  async function select(row) {
+    const id=row.dataset.bindingId, seq=++requestId;
+    selectedBinding.set(kind,id);
+    rows.forEach(item=>item.querySelector('.binding-name').setAttribute('aria-pressed',String(item===row)));
+    const title=`引用任务 · ${escapeHtml(row.querySelector('.binding-name').textContent)}`;
+    panel.innerHTML=`<h2>${title}</h2>`;
+    try {
+      const usage=await api.integration.connectionUsage(kind,id);
+      if(!panel.isConnected||seq!==requestId)return;
+      if(usage?.id!==id||!Array.isArray(usage.references))throw new Error('服务返回的连接或引用列表不完整，请刷新页面。');
+      const refs=usage.references;
+      panel.innerHTML=`<h2>${title} <span class="tag tag-muted">${refs.length}</span></h2>`;
+      if(!refs.length){panel.innerHTML+='<p class="muted">此连接暂无引用任务。</p>';return;}
+      const body=refs.map(r=>`<tr><td>${escapeHtml(r.name||r.id)}</td><td><code>${escapeHtml(r.id)}</code></td><td>${r.kind!=='task'?'旧映射':r.published?'v'+escapeHtml(String(r.version))+(r.draft?' · 含草稿':''):'未发布草稿'}</td><td>${r.outdated?'待同步':r.enabled?'启用':r.paused?'待恢复':r.published?'停用':'未发布'}</td></tr>`).join('');
+      panel.innerHTML+=`<div class="table-wrap"><table class="data-table"><thead><tr><th>任务名称</th><th>任务编号</th><th>引用版本</th><th>状态</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    } catch(error) {
+      if(!panel.isConnected||seq!==requestId)return;
+      panel.innerHTML+=`<p role="alert" class="error-text">读取引用失败（${escapeHtml(id)}）：${escapeHtml(error.message)} <button type="button" class="table-action">重试</button></p>`;
+      panel.querySelector('button').onclick=()=>select(row);
+    }
+  }
+  table.addEventListener('click',event=>{const row=event.target.closest('[data-binding-id]');if(row)void select(row);});
+  void select(rows.find(row=>row.dataset.bindingId===selectedBinding.get(kind))||rows[0]);
 }
 function renderCatalog(data) {
   const types = Array.isArray(data?.types) ? data.types : [];
@@ -345,6 +384,8 @@ function renderContent() {
   else if (state.module === 'collection') {target.innerHTML = renderCollection(state.data, state.context);applyActionIcons(target);applyCollectionPermissions(target,state.data);}
   else if (state.module === 'integration') target.innerHTML = renderIntegration();
   else target.innerHTML = renderSystem();
+  const bindings=target.querySelector('[data-bindings]');
+  if(bindings)mountConnectionReferences(bindings,target.querySelector('#connection-references'));
   const filtersHost=target.querySelector('[data-task-filters]');
   if(filtersHost){
     const items=Array.isArray(state.data?.items)?state.data.items:[];

@@ -103,10 +103,6 @@ class KingdeeClient:
             "JEV_KINGDEE_AUDIT_PATH",
             "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.Audit.common.kdsvc",
         ).strip()
-        self.push_path = setting(
-            "JEV_KINGDEE_PUSH_PATH",
-            "/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.Push.common.kdsvc",
-        ).strip()
         self.account_id = setting("JEV_KINGDEE_ACCOUNT_ID", "").strip()
         self.username = setting("JEV_KINGDEE_USERNAME", "").strip()
         self.password = setting("JEV_KINGDEE_PASSWORD", "").strip()
@@ -181,8 +177,10 @@ class KingdeeClient:
             method = "GroupDelete"
             payload = {"data": {"FormId": form_id, "GroupFieldKey": group_field, "GroupPkIds": str(fid)}}
         else:
-            method = {"unaudit": "UnAudit", "delete": "Delete"}[action]
+            method = {"unaudit": "UnAudit", "withdraw": "ExecuteOperation", "delete": "Delete"}[action]
             payload = {"formid": form_id, "data": {"Ids": str(fid), "Numbers": [], "CreateOrgId": 0, "UseOrgId": 0}}
+            if action == "withdraw":
+                payload["opNumber"] = "CancelAssign"  # Withdraw submission, never void (Cancel).
         return self._operation(operation=action,
                                path=f"/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService.{method}.common.kdsvc",
                                form_id=form_id, payload=payload)
@@ -209,7 +207,8 @@ class KingdeeClient:
         )
 
     @measured("target_audit")
-    def audit(self, *, form_id: str, fid: str, bill_no: str | None = None) -> KingdeeOperationResult:
+    def audit(self, *, form_id: str, fid: str, bill_no: str | None = None,
+              ignore_negative_stock: bool = False) -> KingdeeOperationResult:
         """Audit a submitted document by FID."""
         return self._operation(
             operation="audit",
@@ -221,47 +220,12 @@ class KingdeeClient:
                     "CreateOrgId": 0,
                     "Numbers": [bill_no] if bill_no else [],
                     "Ids": str(fid),
-                    "InterationFlags": "",
+                    "InterationFlags": "STK_InvCheckResult" if ignore_negative_stock is True else "",
                     "UseOrgId": 0,
                     "NetworkCtrl": "",
                     "IsVerifyProcInst": "true",
                     "IgnoreInterationFlag": "",
                     "UseBatControlTimes": "false",
-                },
-            },
-        )
-
-    @measured("target_push")
-    def push(
-        self,
-        *,
-        form_id: str,
-        source_fid: str,
-        target_form_id: str,
-        target_bill_type_id: str | int = "",
-        target_org_id: int = 0,
-        is_enable_default_rule: bool = True,
-        is_draft_when_save_fail: bool = True,
-        custom_params: dict[str, Any] | None = None,
-    ) -> KingdeeOperationResult:
-        """Convert a source document to a target document using Kingdee Push."""
-        return self._operation(
-            operation="push",
-            path=self.push_path,
-            form_id=form_id,
-            payload={
-                "formid": form_id,
-                "data": {
-                    "Ids": str(source_fid),
-                    "Numbers": [],
-                    "EntryIds": [],
-                    "RuleId": "",
-                    "TargetBillTypeId": str(target_bill_type_id),
-                    "TargetOrgId": target_org_id,
-                    "TargetFormId": target_form_id,
-                    "IsEnableDefaultRule": is_enable_default_rule,
-                    "IsDraftWhenSaveFail": is_draft_when_save_fail,
-                    "CustomParams": custom_params or {},
                 },
             },
         )
@@ -549,7 +513,7 @@ def _error_message(response: dict[str, Any], *, operation: str = "save") -> str:
         if messages:
             return "；".join(str(item) for item in messages)[:500]
     labels = {"save": "保存", "group_save": "分组保存", "submit": "提交", "audit": "审核", "push": "下推", "view": "查看",
-              "unaudit": "反审核", "delete": "删除"}
+              "unaudit": "反审核", "withdraw": "撤销提交", "delete": "删除"}
     return str(response.get("Message") or f"目标系统{labels.get(operation, operation)}失败。")[:500]
 
 

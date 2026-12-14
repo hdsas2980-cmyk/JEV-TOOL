@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .entry_links import link_fields
 from .metadata import normalize_business_info
 
 # Transport codecs, not business field identities. Complex/multiple references
@@ -77,6 +78,7 @@ def project_save_catalog(metadata, *, observation=None):
                 'source':'Kingdee.QueryBusinessInfo',
                 'description':'枚举来自当前目标账套；填充传值，不传显示名称。',
             })
+    fields.extend(link_fields(metadata, observed["entities"]))
     # Primary-key descriptors may live outside Fields. They are target evidence,
     # not guessed FID/FEntryID fields from a local per-object catalogue.
     identities = []

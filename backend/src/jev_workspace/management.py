@@ -136,6 +136,9 @@ class ConnectionRequest(StrictModel):
     config: dict
     expected_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     confirm_rebind: bool = False
+    sync_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    destination_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    destination_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     password: str = Field(default="", max_length=1024)
 
 
@@ -883,6 +886,8 @@ def catalog():
         "sales_order": "销售订单",
         "production_in_stock": "简单生产入库",
         "sales_out_stock": "销售出库",
+        "stock_gain": "盘盈单",
+        "stock_loss": "盘亏单",
         "warehouse": "仓库",
         "unit_group": "计量组",
         "unit": "单位",

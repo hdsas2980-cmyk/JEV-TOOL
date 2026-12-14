@@ -164,7 +164,7 @@ def _uses_parameter_prefix(config, prefixes: tuple[str, ...]) -> bool:
 
     mappings = [row.get("expression") for row in value.get("mappings", []) if not row.get("use_target_default")]
     options = value.get("target_options", {})
-    return visit(mappings) or visit(value.get("filters", [])) or visit(options.get("shared_context")) or visit(options.get("push"))
+    return visit(mappings) or visit(value.get("filters", [])) or visit(options.get("shared_context"))
 
 
 def needs_organization_directory(config) -> bool:

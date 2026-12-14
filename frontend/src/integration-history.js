@@ -7,9 +7,9 @@ export function renderIntegrationRecords(data) {
   if (!items.length) return empty('暂无投递记录');
   return `<div class="table-wrap"><table class="data-table integration-history-table"><thead><tr><th>投递时间 / 命令 ID</th><th>来源记录</th><th>执行状态</th><th>目标单据</th><th>耗时 / 错误</th><th>操作</th></tr></thead><tbody>${items.map(item => {
     const timing = item.performance?.total?.ms ?? item.performance?.total_ms;
-    const action = {insert:'新增', update:'更新', delete:'删除', save:'保存', submit:'提交', audit:'审核', unaudit:'反审核'}[item.operation] || '';
+    const action = {insert:'新增', update:'更新', delete:'删除', save:'保存', submit:'提交', audit:'审核', unaudit:'反审核', withdraw:'撤销提交'}[item.operation] || '';
     const reverse = op => item.failed_operation === op ? item.status : item[`kingdee_${op}_status`];
-    const stages = [['反审核',reverse('unaudit')], ['删除',reverse('delete')], ['保存',item.kingdee_save_status], ['提交',item.kingdee_submit_status], ['审核',item.kingdee_audit_status]]
+    const stages = [['撤销提交',reverse('withdraw')], ['反审核',reverse('unaudit')], ['删除',reverse('delete')], ['保存',item.kingdee_save_status], ['提交',item.kingdee_submit_status], ['审核',item.kingdee_audit_status]]
       .filter(([,value]) => value).map(([label,value]) => `${label}：${esc(value)}`).join(' · ');
     return `<tr><td>${show(item.created_at)}<code>${show(item.command_id)}</code></td>
       <td><code>${show(item.source_record_id)}</code>${item.source_document_no ? `<small>${esc(item.source_document_no)}</small>` : ''}</td>

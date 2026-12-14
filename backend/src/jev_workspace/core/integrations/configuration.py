@@ -261,6 +261,15 @@ class IntegrationConfig:
         if not isinstance(self.target_options, dict):
             raise ValueError("目标动作参数必须是结构化对象。")  # noqa: TRY004 - UI surfaces all config errors uniformly
         route_review = self.target_options.get("route_review")
+        options = self.target_options.get("action_options", {})
+        if not isinstance(options, dict) or type(options.get("verify_base_data", False)) is not bool:
+            raise ValueError("第一步“校验基础资料”必须是布尔值。")
+        if type(options.get("ignore_negative_stock", False)) is not bool:
+            raise ValueError("第一步“忽略负库存”必须是布尔值。")
+        if type(options.get("delete_missing_entries", False)) is not bool:
+            raise ValueError("第一步“删除未传入的分录”必须是布尔值。")
+        if self.target_type in {"stock_gain", "stock_loss"} and options.get("stock_fid_column", "kdCode") not in ("kdCode", "kdCode2"):
+            raise ValueError("盘点单目标内码列必须选择 kdCode 或 kdCode2。")
         yp_review = self.target_options.get("yp_review")
         if (
             "source_business_field" in self.target_options
@@ -582,9 +591,11 @@ class IntegrationConfigurations:
         value = deepcopy(previous)
         value.update(enabled=enabled, status="enabled" if enabled else "disabled")
         IntegrationConfig.from_dict(value)
+        if enabled:
+            value.get("_release", {}).pop("paused_by_binding", None)
         # Status changes do not create editing changes. Preserve an existing
         # independent draft, but do not reconstruct an identical full copy.
-        value["_release"] = dict(previous.get("_release", {}), schema=1, published=True,
+        value["_release"] = dict(value.get("_release", {}), schema=1, published=True,
             revision=self._revision(previous) + 1,
             modified_at=datetime.now(UTC).isoformat(timespec="microseconds"))
         self.store.compare_and_put_setting(name, previous, value)

@@ -225,7 +225,7 @@ class ReleaseController:
                 status = "unmanaged"
         # Runtime state is authoritative while running. Never persist this view into profile.json.
         mode = saved_mode if status == "stopped" else (state or {}).get("deployment_profile")
-        display_profile = profile | {"deployment_profile": mode}
+        display_profile = profile | {"deployment_profile": mode, "saved_deployment_profile": saved_mode}
         return {"profile": display_profile, "status": "drifted" if drift else status,
                 "stopped_confirmed": status == "stopped" and not state,
                 "can_accept_configuration": bool(drift and not state and digest(self.data(profile) / "jev.env") != profile["config_hash"]),

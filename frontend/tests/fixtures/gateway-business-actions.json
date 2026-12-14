@@ -141,7 +141,7 @@
     "body": {
       "task_id": "已发布任务标识",
       "record_id": "按RecordID定位时填写",
-      "operation": "auto（默认）/ insert / update 按任务动作链；save 仅保存，submit 仅提交，audit 仅审核，unaudit 仅反审核，delete 显式删除",
+      "operation": "auto（默认）/ insert / update 按任务动作链；save 仅保存，submit 仅提交，withdraw 仅撤销提交，audit 仅审核，unaudit 仅反审核，delete 删除原单（已提交先撤销，已审核先反审核）",
       "business_no": "按业务单号定位时填写；与record_id互斥，须符合任务配置"
     },
     "formats": [

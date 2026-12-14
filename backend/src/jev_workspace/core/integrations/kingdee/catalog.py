@@ -162,6 +162,11 @@ _CATALOG: dict[str, tuple[TargetField, ...]] = {
         TargetField("Model.FInStockEntry[].FRealQty", "实收数量", "decimal", "detail", True),
         TargetField("Model.FInStockEntry[].FStockId.FNumber", "仓库", "text", "detail", True),
         TargetField("Model.FInStockEntry[].FStockStatusId.FNumber", "库存状态", "text", "detail"),
+        TargetField("Model.FInStockEntry[].FPOOrderNo", "采购订单号", "text", "detail"),
+        TargetField("Model.FInStockEntry[].FPOORDERENTRYID", "采购订单分录内码", "integer", "detail"),
+        TargetField("Model.FInStockEntry[].FSRCBILLTYPEID", "源单类型", "text", "detail"),
+        TargetField("Model.FInStockEntry[].FSRCBillNo", "源单编号", "text", "detail"),
+        TargetField("Model.FInStockEntry[].FSRCRowId", "源单行内码", "integer", "detail"),
         TargetField('Model.FBillTypeID.FNumber', '单据类型', 'text', 'header'),
         TargetField('Model.FOwnerTypeIdHead', '货主类型', 'text', 'header'),
         TargetField('Model.FOwnerIdHead.FNumber', '货主', 'text', 'header'),
@@ -456,9 +461,34 @@ _YP_CATALOG: dict[str, tuple[TargetField, ...]] = {
 }
 _CATALOG.update(_YP_CATALOG)
 
-# Action chains are adapter-owned capabilities, just like target fields.  The
-# purchase-in-stock Push chain is kept explicit; it is not interchangeable
-# with a generic Save because Push preserves the source purchase-order link.
+# NX supplies count results, not a Kingdee count worksheet. These hints are
+# only for the unbound picker; the bound account owns the Save field catalog.
+_COUNT_HEADER = (
+    TargetField("Model.FBillNo", "单据编号", "text"),
+    TargetField("Model.FBillTypeID.FNumber", "单据类型", "text"),
+    TargetField("Model.FDate", "日期", "date"),
+    TargetField("Model.FStockOrgId.FNumber", "库存组织", "text"),
+    TargetField("Model.FSourceType", "来源", "text"),
+    TargetField("Model.FOwnerTypeIdHead", "货主类型", "text"),
+    TargetField("Model.FOwnerIdHead.FNumber", "货主", "text"),
+)
+_COUNT_LINES = tuple(
+    TargetField(f"Model.FBillEntry[].{key}", label, kind, "detail")
+    for key, label, kind in (
+        ("FMaterialId.FNumber", "物料编码", "text"), ("FStockId.FNumber", "仓库", "text"),
+        ("FUnitID.FNumber", "单位", "text"), ("FBaseUnitId.FNumber", "基本单位", "text"),
+        ("FStockStatusId.FNumber", "库存状态", "text"), ("FOwnerTypeId", "货主类型", "text"),
+        ("FOwnerid.FNumber", "货主", "text"), ("FKeeperTypeId", "保管者类型", "text"),
+        ("FKeeperId.FNumber", "保管者", "text"), ("FAcctQty", "账存数量", "decimal"),
+        ("FCountQty", "盘点数量", "decimal"),
+    )
+)
+_CATALOG["stock_gain"] = (*_COUNT_HEADER, *_COUNT_LINES,
+    TargetField("Model.FBillEntry[].FGainQty", "盘盈数量", "decimal", "detail"))
+_CATALOG["stock_loss"] = (*_COUNT_HEADER, TargetField("Model.FBusinessType", "业务类型", "text"),
+    *_COUNT_LINES, TargetField("Model.FBillEntry[].FLossQty", "盘亏数量", "decimal", "detail"))
+
+
 _STANDARD_ACTION_CHAINS = (("Save",), ("Save", "Submit"), ("Save", "Submit", "Audit"))
 _ACTION_CHAINS: dict[str, tuple[tuple[str, ...], ...]] = {
     kind: _STANDARD_ACTION_CHAINS for kind in _CATALOG
@@ -467,12 +497,6 @@ _ACTION_CHAINS: dict[str, tuple[tuple[str, ...], ...]] = {
 # documents. Never submit/audit BD_MATERIAL using a group ID: it could address
 # a different material record with the same numeric ID.
 _ACTION_CHAINS["material_group"] = (("Save",),)
-_ACTION_CHAINS["purchase_in_stock"] = (
-    ("Push", "Save", "Submit"),
-    ("Push", "Save", "Submit", "Audit"),
-    *_STANDARD_ACTION_CHAINS,
-)
-
 
 
 def effective_target_type(target_type: str, options: dict | None = None) -> str:
@@ -499,14 +523,3 @@ def target_action_chains(target_system: str, target_type: str) -> tuple[tuple[st
     if target_system != "kingdee":
         return ()
     return _ACTION_CHAINS.get(target_type, ())
-
-
-def target_push_defaults(target_system: str, target_type: str) -> dict[str, str]:
-    """Return adapter-owned document metadata; organization remains account-scoped."""
-    if target_system != "kingdee" or target_type != "purchase_in_stock":
-        return {}
-    return {
-        "source_form_id": "PUR_PurchaseOrder",
-        "target_form_id": "STK_InStock",
-        "target_bill_type_id": "RKD01_SYS",
-    }

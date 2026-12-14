@@ -11,7 +11,13 @@ from pathlib import Path
 from jev_workspace.db_drivers import sqlite_connect
 from jev_workspace.releases.controller import ReleaseController, env_values
 from jev_workspace.releases.seed import snapshot, validate_seed
-from jev_workspace.releases.store import ReleaseError, atomic_json, digest, no_links, read_json
+from jev_workspace.releases.store import (
+    ReleaseError,
+    atomic_json,
+    digest,
+    no_links,
+    read_json,
+)
 
 RELEASE_ID = re.compile(r"release-\d{8}-\d{6}\Z")
 
@@ -89,15 +95,41 @@ def prepare(bundle: Path, root: Path, bootstrap: Path, *, public: bool, port: in
     return root
 
 
+def initialize_private_account(root: Path):
+    """Only on the build host, outside immutable payloads and public exports."""
+    from jev_workspace.security import IdentityStore
+    data = root / "data"
+    env = env_values(data / "jev.env")
+    if (read_json(root / ".installation" / "prepared.json").get("scope") != "candidate"
+            or env.get("JEV_DEPLOYMENT_PROFILE") != "development" or env.get("JEV_HOST") != "127.0.0.1"):
+        raise ReleaseError("仅本机开发候选可初始化测试账户。")
+    identity = IdentityStore(data)
+    if identity.path.exists():
+        return
+    # Use exactly the GUI recovery value without persisting a plaintext password in the install.
+    settings = Path(__file__).resolve().parents[2] / "launcher/Jev.Desktop/ui/settings-ui.js"
+    match = re.search(r"^export const DEFAULT_PASSWORD = '([^']+)';", settings.read_text('utf8'), re.MULTILINE)
+    if not match:
+        raise ReleaseError("未找到桌面默认账户设置。")
+    account = identity.view()
+    if not account['configured']:
+        identity.reset('admin', match[1], match[1], account['revision'])
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("bundle", "root", "bootstrap"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--public", action="store_true")
     parser.add_argument("--production", action="store_true")
+    parser.add_argument("--private-dev-account", action="store_true")
     parser.add_argument("--port", required=True, type=int)
     args = parser.parse_args()
+    if args.private_dev_account and (args.production or args.public):
+        parser.error("公开包和生产安装不可初始化测试账户。")
     root = prepare(args.bundle, args.root, args.bootstrap, public=args.public, production=args.production, port=args.port)
+    if args.private_dev_account:
+        initialize_private_account(root)
     print(json.dumps({"root": str(root), "layout": "jev-installation-v2"}, ensure_ascii=False))
 
 

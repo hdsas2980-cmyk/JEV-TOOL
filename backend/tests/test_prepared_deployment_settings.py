@@ -41,6 +41,16 @@ def test_prepared_candidate_saves_deployment_both_ways(tmp_path):
     root = tmp_path / "candidate"
     module.prepare(source, root, bootstrap, public=False, port=8766)
     env = root / "data/jev.env"
+    from jev_workspace.security import IdentityStore
+    identity = IdentityStore(root / "data")
+    assert not identity.path.exists()
+    module.initialize_private_account(root)
+    account = identity.view()
+    assert account["configured"] and account["username"] == "admin"
+    identity.reset("admin", "New!2026pass", "New!2026pass", account["revision"])
+    prior = digest(identity.path)
+    module.initialize_private_account(root)
+    assert digest(identity.path) == prior
     db_hash = digest(root / "data/sqlite.db")
     local = HostController(root / "data")
     controller = ReleaseController(root / ".installation")

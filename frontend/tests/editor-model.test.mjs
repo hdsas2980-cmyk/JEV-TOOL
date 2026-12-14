@@ -42,7 +42,7 @@ test('共享变量及嵌套变量引用旧表必须清空关联填充并显式�
  assert.ok(errors.some(e=>e.field==='shared_context'&&e.message.includes('p.poNo')));
 });
 test('变量检查未加载不能显示为通过，字面常量不当作来源',()=>{const c=base();c.target_options.shared_context={variables:{文本:{type:'text',expression:"'p.poNo'"}}};assert.ok(localIssues(c).some(e=>e.field==='shared_context'));assert.deepEqual(referencedFields({kind:'variable',value:'任务.文本'},{文本:{kind:'constant',value:'p.poNo'}}),[]);});
-test('换表必须清理业务字段与下推来源表达式',()=>{const c=base();c.target_options.business_parameters={mapping:{buyer_source_field:'p.creNumber',department_source_field:'i.wcID'}};c.target_options.push={source_fid_expression:field('p.fid')};const result=detachSourceReferences(c,c.source_entities[0]);assert.equal(result.parameters,1);assert.equal(result.push,1);assert.equal(c.target_options.business_parameters.mapping.buyer_source_field,'');assert.equal(c.target_options.business_parameters.mapping.department_source_field,'i.wcID');});
+test('换表仅清理失效业务字段',()=>{const c=base();c.target_options.business_parameters={mapping:{buyer_source_field:'p.creNumber',department_source_field:'i.wcID'}};const result=detachSourceReferences(c,c.source_entities[0]);assert.equal(result.parameters,1);assert.equal(c.target_options.business_parameters.mapping.buyer_source_field,'');assert.equal(c.target_options.business_parameters.mapping.department_source_field,'i.wcID');});
 test('业务确认需要依据且支持撤销，绑定改变重新挂起',()=>{const c=base();c.target_options.pending_confirmations=['核对单据类型'];const rows=confirmationRows(c);assert.throws(()=>applyConfirmationReview(c,[{...rows[0],confirmed:true}]),/依据/);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'业务负责人已核对'}]);assert.equal(c.target_options.pending_confirmations.length,0);assert.equal(invalidateConfirmations(c),true);assert.deepEqual(c.target_options.pending_confirmations,['核对单据类型']);});
 test('修改配置后逐项重新确认绑定当前草稿，后续改动会撤销旧确认标记',()=>{const c=base();c.target_options.pending_confirmations=['核对单据类型'];let rows=confirmationRows(c);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'原绑定已核对'}]);assert.equal(confirmationReviewMatches(c),true);c.mappings=[{target:'Model.FNumber',scope:'header',expression:field('p.newCode')}];assert.equal(confirmationReviewMatches(c),false);assert.equal(invalidateConfirmations(c),true);assert.deepEqual(c.target_options.pending_confirmations,['核对单据类型']);rows=confirmationRows(c);applyConfirmationReview(c,[{...rows[0],confirmed:true,evidence:'新映射已重新核对'}]);assert.equal(confirmationReviewMatches(c),true);});
 
@@ -103,9 +103,9 @@ test('没有统一组织编码时新增组织映射使用已选来源组织字�
 });
 
 test('换表清理唯一业务定位字段和嵌套动作参数，并保留共享变量供人工修正',()=>{
- const c=base();c.target_options.business_parameters={source:{business_field:'p.poNo'},mapping:{buyer_source_field:'p.buyer'}};c.target_options.push={source_fid_expression:{kind:'function',value:'拼接',args:[field('p.id'),{kind:'constant',value:'-x'}]},actions:[{source_field:'p.actionCode'}]};
+ const c=base();c.target_options.business_parameters={source:{business_field:'p.poNo'},mapping:{buyer_source_field:'p.buyer'}};c.target_options.action_parameters={source_fid_expression:{kind:'function',value:'拼接',args:[field('p.id'),{kind:'constant',value:'-x'}]},actions:[{source_field:'p.actionCode'}]};
  const result=detachSourceReferences(c,c.source_entities[0]);
- assert.equal(c.target_options.business_parameters.source.business_field,'');assert.equal(c.target_options.business_parameters.mapping.buyer_source_field,'');assert.equal(c.target_options.push.source_fid_expression.args[0].value,'');assert.equal(c.target_options.push.actions[0].source_field,'');assert.ok(result.parameters>=2);assert.ok(result.push>=1);
+ assert.equal(c.target_options.business_parameters.source.business_field,'');assert.equal(c.target_options.business_parameters.mapping.buyer_source_field,'');assert.equal(c.target_options.action_parameters.source_fid_expression.args[0].value,'');assert.equal(c.target_options.action_parameters.actions[0].source_field,'');assert.ok(result.parameters>=2);assert.ok(result.business>=1);
 });
 
 test('映射或共享业务语义变化立即识别确认失效，显示元数据标记不触发',()=>{

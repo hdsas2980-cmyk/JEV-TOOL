@@ -12,18 +12,26 @@ from jev_workspace.core.integrations.configuration import (
     IntegrationConfig,
 )
 from jev_workspace.core.integrations.evaluation import boolean, evaluate, number
-from jev_workspace.core.integrations.expression import format_expression, resolve_type, validate_expression
+from jev_workspace.core.integrations.expression import (
+    format_expression,
+    resolve_type,
+    validate_expression,
+)
 from jev_workspace.core.integrations.expression_catalog import SQL_FIELD_TYPES
+from jev_workspace.core.integrations.kingdee import entry_links
 from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_action_chains,
 )
-from jev_workspace.core.integrations.target_parameters import parameter_values_for_preview
-from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
+from jev_workspace.core.integrations.kingdee.save_policy import apply_save_options
 from jev_workspace.core.integrations.shared_context import (
     evaluate_shared_context,
     shared_variable_types,
 )
+from jev_workspace.core.integrations.target_parameters import (
+    parameter_values_for_preview,
+)
+from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
 from jev_workspace.core.kingdee.source_reader import identifier
 
 
@@ -48,49 +56,6 @@ def field_references(node: ExpressionNode) -> set[str]:
     return result
 
 
-def push_options(config: IntegrationConfig) -> dict[str, Any] | None:
-    """Return the validated adapter-owned parameters for a Push action.
-
-    Push is deliberately configuration data, not a hidden source-database
-    convention.  The source FID is an expression so each source document can
-    supply its own Kingdee source identity; the remaining values describe the
-    fixed Kingdee conversion contract for this mapping.
-    """
-    raw = config.target_options.get("push")
-    if "Push" not in config.target_actions:
-        if raw not in (None, {}):
-            raise ValueError("未启用 Push 动作时不能保存 Push 参数。")
-        return None
-    if not isinstance(raw, dict):
-        raise ValueError("采购入库 Push 必须配置结构化参数。")  # noqa: TRY004 - configuration errors use one public type
-    expression_value = raw.get("source_fid_expression")
-    if not isinstance(expression_value, dict):
-        raise ValueError("Push 必须配置来源单据 FID 表达式。")  # noqa: TRY004 - configuration errors use one public type
-    try:
-        expression = ExpressionNode.from_dict(expression_value)
-        expression_type = validate_expression(expression)
-    except (TypeError, ValueError) as error:
-        raise ValueError(f"Push 来源 FID 表达式无效：{error}") from error
-    if expression_type not in {"text", "number", "unknown"}:
-        raise ValueError("Push 来源 FID 表达式必须返回文本或数字类型。")
-    values = {}
-    for key, label in (
-        ("source_form_id", "来源单据类型"),
-        ("target_form_id", "目标单据类型"),
-        ("target_bill_type_id", "目标单据类型标识"),
-    ):
-        value = raw.get(key)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"Push 必须配置{label}。")
-        values[key] = value.strip()
-    target_org_id = raw.get("target_org_id")
-    if type(target_org_id) is not int or target_org_id <= 0:
-        raise ValueError("Push 目标组织内码必须是正整数。")
-    values["target_org_id"] = target_org_id
-    values["source_fid_expression"] = expression
-    return values
-
-
 def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, field_catalog: dict | None = None) -> None:
     """Validate payload structure; only a server-acquired catalog supplies fields.
 
@@ -99,6 +64,8 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
     Task-supplied target_metadata_review is never an alternate field whitelist.
     """
     config.validate()
+    if config.target_options.get("push"):
+        raise ValueError("采购下推已移除，请删除下推配置并选择直接保存动作链。")
     if not config.mappings:
         raise ValueError("发布或预览至少需要一项目标字段映射；未完成配置可保存草稿。")
     if check_defaults and any(mapping.use_target_default for mapping in config.mappings):
@@ -115,6 +82,7 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
             raise ValueError("；".join(errors))
     if "integration_guard" in config.target_options:
         raise ValueError("旧来源状态门禁尚未迁移；请将条件移至第三步筛选条件后重新保存。")
+    entry_links.validate_links(config)
     seen: set[str] = set()
     collections: set[str] = set()
     for mapping in config.mappings:
@@ -126,7 +94,7 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
         seen.add(path)
         if "[]" in path and "[]." not in path:
             raise ValueError(f"目标集合必须映射到具体字段，不能把标量填入整个集合：{mapping.target}")
-        if mapping.target.count("[]") > 1:
+        if mapping.target.count("[]") > 1 and mapping.target not in entry_links.PATHS:
             raise ValueError("目标存在嵌套分录；JEV当前组装器仅支持一层重复集合，不能静默改写路径。")
         if ("[]." in path) != (mapping.scope == "detail"):
             raise ValueError(f"目标路径的集合结构与填充层级不一致：{mapping.target}")
@@ -150,7 +118,6 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
     if tuple(config.target_actions) not in supported_actions:
         choices = "、".join(" → ".join(chain) for chain in supported_actions) or "适配器未提供"
         raise ValueError(f"目标动作链不受当前适配器支持，可选：{choices}。")
-    push_options(config)
     if any(mapping.scope == "detail" for mapping in config.mappings):
         detail_source(config)
 
@@ -164,6 +131,14 @@ def detail_source(config: IntegrationConfig):
         raise ValueError("多实体报文必须明确选择报文明细实体，不能猜测哪个关联实体代表明细行。")
     # Preserve the first skeleton's one-entity / header-detail configuration semantics.
     return config.source_entities[-1]
+
+
+def _identity_column(config):
+    # A mixed NX count can create two documents. Never use one direction's
+    # bound document ID as the other direction's update/delete target.
+    if config.target_type in {"stock_gain", "stock_loss"}:
+        return (config.target_options.get("action_options") or {}).get("stock_fid_column", "kdCode")
+    return "kdCode"
 
 
 def identity_source(config):
@@ -221,11 +196,8 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
                 fields.add(qualified)
     references = {key: key for key in known}
     references.update({key: values[0] for key, values in bare.items() if len(values) == 1})
-    push = push_options(config)
     expressions = [*config.filters, *(mapping.expression for mapping in config.mappings
                                      if not mapping.use_target_default)]
-    if push:
-        expressions.append(push["source_fid_expression"])
     for node in expressions:
         for ref in field_references(node):
             if ref not in references:
@@ -243,10 +215,6 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
         expected = "number" if mapping.target_type in {"integer", "decimal"} else mapping.target_type
         if actual != expected and not (actual == "null" and not mapping.required):
             raise ValueError(f"目标 {mapping.target} 类型不匹配：来源 {actual}，目标 {expected}。")
-    if push:
-        push_type = resolve_type(push["source_fid_expression"], expression_types, variable_types)
-        if push_type not in {"text", "number"}:
-            raise ValueError("Push 来源 FID 表达式必须返回文本或数字类型。")
     root = next(iter(entities))
     first = entities[root]
     sql_from = f"{identifier(first.schema)}.{identifier(first.name)} AS {identifier(root)}"
@@ -268,7 +236,7 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
     if read_identity:
         # Never take the current document identity from a joined reference table.
         detail = detail_source(config) if any(m.scope == "detail" for m in config.mappings) else None
-        for entity, names in ((first, {"kdcode", "recordid"}), (detail, {"kdentryid"})):
+        for entity, names in ((first, {_identity_column(config).casefold(), "recordid"}), (detail, {"kdentryid"})):
             if entity:
                 alias = entity.alias or entity.name
                 fields.update(f"{alias}.{col['name']}" for col in metadata[alias]
@@ -395,13 +363,14 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
     root_key = f"{root.alias or root.name}.{root.key}"
     detail_entity = detail_source(config) if detail_mappings else None
     detail_key = f"{detail_entity.alias or detail_entity.name}.{detail_entity.key}" if detail_entity else root_key
-    push = push_options(config)
     dispatch = operation is not None
     identity_only = operation in IDENTITY_ONLY
     identity_columns = {f.casefold(): f for f in plan.fields} if dispatch else {}
     def identity_field(entity, name):
         return identity_columns.get(f"{entity.alias or entity.name}.{name}".casefold()) if entity else None
-    kd_code = identity_field(root, "kdCode")
+    kd_code = identity_field(root, _identity_column(config))
+    if dispatch and not kd_code and config.target_type in {"stock_gain", "stock_loss"}:
+        raise ValueError(f"第一步目标内码来源列不存在：{root.alias or root.name}.{_identity_column(config)}。请核对盘点回填字段。")
     record_id = identity_field(root, "RecordID")
     kd_entry = identity_field(detail_entity, "kdEntryID")
     groups: dict[Any, dict] = {}
@@ -422,14 +391,6 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
             key = row.get(root_key)
             if key is None:
                 raise ValueError("主实体唯一键为空，不能将孤立明细组装成单据。")
-            source_fid = None
-            if push and not identity_only:
-                source_fid_value = evaluate(push["source_fid_expression"], fields, row_variables)
-                if source_fid_value is None or (isinstance(source_fid_value, str) and not source_fid_value.strip()):
-                    raise ValueError("Push 来源单据 FID 不能为空。")
-                if isinstance(source_fid_value, bool) or not isinstance(source_fid_value, (str, int, float, Decimal)):
-                    raise ValueError("Push 来源单据 FID 必须是文本或数字。")
-                source_fid = str(source_fid_value)
             header: dict = {}
             detail: dict = {}
             detail_path = ""
@@ -453,20 +414,21 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                     if detail_path and path != detail_path:
                         raise ValueError("当前预览仅支持一个目标明细集合。")
                     detail_path = path
-                    _put(detail, field, value)
+                    if mapping.target in entry_links.PATHS:
+                        entry_links.put_link(detail, mapping.target, value, index)
+                    else:
+                        _put(detail, field, value)
                 else:
                     _put(header, mapping.target, value)
             group = groups.setdefault(key, {"header": header, "details": [], "keys": {}, "path": detail_path,
-                                            "source_fid": source_fid, "entries": [],
+                                            "entries": [],
                                             "fid": row.get(kd_code), "record_id": row.get(record_id)})
             if dispatch and (row.get(kd_code), row.get(record_id)) != (group["fid"], group["record_id"]):
-                raise ValueError(f"来源 {root_key}={key} 匹配多个 RecordID 或 kdCode，请核对主表唯一键。")
+                raise ValueError(f"来源 {root_key}={key} 匹配多个 RecordID 或 {_identity_column(config)}，请核对主表唯一键。")
             # Do not guess which header to submit if the same root produces
             # contradictory mapped values. Identical header projections are fine.
             if header != group["header"]:
                 raise ValueError(f"来源 {root_key}={key} 的映射表头不一致；请检查 JOIN 是否匹配多个不同表头值。")
-            if push and source_fid != group["source_fid"]:
-                raise ValueError("同一来源单据的 Push FID 不一致，禁止选择第一行继续。")
             if detail_mappings and not identity_only:
                 entry_key = row.get(detail_key)
                 if entry_key is not None and entry_key in group["keys"]:
@@ -491,20 +453,14 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
         data = group["header"]
         if group["path"]:
             _put(data, group["path"], group["details"])
+        if not identity_only and config.target_system == "kingdee" and config.target_type != "material_group":
+            apply_save_options(data, config.target_options.get("action_options") or {})
         result["documents"].append({"source_key": str(key), "data": data})
         if dispatch:
             result["documents"][-1]["identity"] = {
                 "field": kd_code, "fid": group["fid"], "record_id": group["record_id"],
                 "entry_field": kd_entry, "entries": group["entries"], "path": group["path"],
             }
-        if push and not identity_only:
-            result["target_operations"].append([
-                {"operation": "Push", "source_form_id": push["source_form_id"],
-                 "source_fid": group["source_fid"], "target_form_id": push["target_form_id"],
-                 "target_bill_type_id": push["target_bill_type_id"],
-                 "target_org_id": push["target_org_id"]},
-                *({"operation": operation} for operation in config.target_actions[1:]),
-            ])
     if result["documents"]:
         result["status"] = "sample_validated"
     return result

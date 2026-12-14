@@ -2,7 +2,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 const field = (name, value) => `<div><dt>${esc(name)}</dt><dd>${esc(value ?? '未取得')}</dd></div>`;
 
 export function renderCommandReview(review) {
-  const action = {insert:'新增', update:'更新', delete:'删除', save:'保存', submit:'提交', audit:'审核', unaudit:'反审核'}[review.operation];
+  const action = {insert:'新增', update:'更新', delete:'删除', save:'保存', submit:'提交', audit:'审核', unaudit:'反审核', withdraw:'撤销提交'}[review.operation];
   const exists = review.kingdee_document_exists;
   const tone = exists === null ? 'unknown' : 'ready';
   return `<section class="recovery-outcome recovery-${tone}"><strong>${esc(review.query_label || '查询状态未知')}</strong></section>
