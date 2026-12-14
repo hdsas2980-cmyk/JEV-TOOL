@@ -101,6 +101,21 @@ def test_deleted_connection_recovery_archive_is_private_history_and_not_public(t
     assert report["history_rows"] == 0
 
 
+@pytest.mark.parametrize("name", ["integration-command-release:old-command", "integration-deleted-config:old-task:archive1"])
+def test_retired_command_and_deleted_task_records_are_private(tmp_path, name):
+    source, target = tmp_path / "private.db", tmp_path / "public.db"
+    database(source)
+    with sqlite3.connect(source) as db:
+        db.execute("INSERT INTO kingdee_settings VALUES (?,?)", (name, json.dumps({"internal_note": "PRIVATE-ARCHIVED-RECORD"})))
+    before = source.read_bytes()
+    report = PUBLIC.export_public(source, target)
+    assert source.read_bytes() == before
+    assert b"PRIVATE-ARCHIVED-RECORD" not in target.read_bytes()
+    with sqlite3.connect(target) as db:
+        assert db.execute("SELECT 1 FROM kingdee_settings WHERE name=?", (name,)).fetchone() is None
+    assert report["configuration_counts"]["integration-config"] == 1
+
+
 def test_export_observes_committed_wal(tmp_path):
     source = tmp_path / "wal.db"
     database(source)
