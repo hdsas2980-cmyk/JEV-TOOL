@@ -28,3 +28,22 @@ test('publication action retains room for all five existing task controls',()=>{
  assert.match(css,/task-table \.task-publish-action \{ min-width: 36px;/);
  assert.match(css,/task-operation-actions \.icon-action \{ width: 26px;/);
 });
+
+
+test('集成任务列表的操作表头和各行按钮在同一列居中',()=>{
+ const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');
+ assert.match(main,/<th class="task-operation">操作<\/th>/);
+ assert.match(main,/<td class="task-operation" data-label="操作"><div class="task-operation-actions">/);
+ assert.match(css,/\.task-table \.task-operation \{ text-align: center;/);
+ assert.match(css,/\.task-operation-actions \{[^}]*justify-content: center;/);
+});
+
+
+test('mobile integration task cards label every column and keep all actions visible',()=>{
+ const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');
+ for(const label of ['任务','来源','目标','动作','状态','发布版本','操作'])assert.ok(main.includes(`data-label="${label}"`));
+ assert.match(css,/@media \(max-width: 640px\) \{[\s\S]*?\.task-table \.task-operation-actions \{ display: flex; flex-wrap: wrap;/);
+ assert.match(css,/\.task-table tbody td::before \{ content: attr\(data-label\);/);
+});

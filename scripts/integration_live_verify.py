@@ -1,7 +1,7 @@
-"""Read-only acceptance of recorded live executions, including replay idempotency.
+"""Read-only acceptance of recorded live executions and original-command readback.
 
 Never repeats Save/Submit/Audit. Transport rejects all target mutations, even if
-an idempotency regression tries to issue one. Does not overwrite execution files.
+a regression tries to issue one. Does not overwrite execution files.
 """
 from __future__ import annotations
 import argparse
@@ -84,10 +84,10 @@ def verify(args):
                                 row['payable_prices']=inspect_return_payable_prices(ins,md,sent,model)
                                 assert row['payable_prices']['status']=='verified'
                         assert row['fields']['status']=='verified'
-                        # Any unexpectedly attempted remote write is blocked by guarded_transport.
-                        replay=http.post('/g/modules/integration/executions',json=execution['request']);body=replay.json()
-                        row['deduplication']={'http_status':replay.status_code,'deduplicated':body.get('deduplicated'),'command_id':body.get('command_id')}
-                        assert replay.status_code==200 and body.get('deduplicated') is True and body.get('command_id')==command
+                        # Dispatch is a new write. Verify only the original command via GET.
+                        command_reply=http.get('/g/modules/integration/commands',params={'command_id':command})
+                        assert command_reply.status_code==200 and command_reply.json().get('command_id')==command
+                        row['command_readback']={'http_status':command_reply.status_code,'command_id':command}
                         row['result']='verified'
                     except Exception as error:
                         row.update(result='unverified',error_type=type(error).__name__,error=str(error) if isinstance(error,ValueError) else '')

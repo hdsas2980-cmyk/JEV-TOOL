@@ -158,6 +158,16 @@ def test_legacy_gateway_objects_gain_stable_sequence_and_updates_preserve_it(tmp
 def test_legacy_kingdee_tables_backfill_sequence_and_keep_tie_order(tmp_path):
     path = tmp_path / "legacy.db"
     same_time = "2026-11-26T12:00:00+00:00"
+    def seed_evidence(store, identity):
+        audit = dict(evidence_id=identity, task_id="portable", task_version=1,
+                     kind="command_release", title=identity, detail=identity, status="verified",
+                     source_record_id=None, command_id=None, supersedes_id=None,
+                     created_at=same_time, author="test", snapshot_json="{}")
+        with store._connection:
+            sequence = store._next_sequence(store._connection, "integration_test_evidence")
+            statement = store.dml.insert_evidence(audit, sequence)
+            store._connection.execute(statement.sql, statement.params)
+
     store = KingdeeStore(path)
     store.create(outbox_values("outbox-1", same_time))
     store.create(outbox_values("outbox-2", same_time))
@@ -168,19 +178,10 @@ def test_legacy_kingdee_tables_backfill_sequence_and_keep_tie_order(tmp_path):
             "started_at": same_time,
         })
     for identity in ("evidence-1", "evidence-2"):
-        store.add_integration_test_evidence({
-            "evidence_id": identity,
-            "task_id": "portable",
-            "task_version": 1,
-            "kind": "test_result",
-            "title": identity,
-            "detail": identity,
-            "status": "passed",
-            "created_at": same_time,
-            "author": "test",
-        })
+        seed_evidence(store, identity)
     store.close()
     with sqlite3.connect(path) as db:
+        db.execute("DROP INDEX idx_kingdee_outbox_task_created")
         for table in ("kingdee_outbox", "integration_runs", "integration_test_evidence"):
             db.execute(f"DROP INDEX {table}_sequence")
             db.execute(f"ALTER TABLE {table} DROP COLUMN sequence")
@@ -194,24 +195,16 @@ def test_legacy_kingdee_tables_backfill_sequence_and_keep_tie_order(tmp_path):
             "nx-task:portable", "test", "record-1"
         )] == ["outbox-2", "outbox-1"]
         assert [row["run_id"] for row in migrated.integration_runs("portable")] == ["run-2", "run-1"]
-        assert [row["evidence_id"] for row in migrated.integration_test_evidence("portable")] == [
+        assert [row[0] for row in migrated._connection.execute(
+            "SELECT evidence_id FROM integration_test_evidence ORDER BY created_at DESC, sequence DESC"
+        )] == [
             "evidence-2", "evidence-1"
         ]
         with migrated._connection:
             migrated._connection.execute("DELETE FROM kingdee_outbox WHERE outbox_id='outbox-2'")
             migrated._connection.execute("DELETE FROM integration_test_evidence WHERE evidence_id='evidence-2'")
         migrated.create(outbox_values("outbox-3", same_time))
-        migrated.add_integration_test_evidence({
-            "evidence_id": "evidence-3",
-            "task_id": "portable",
-            "task_version": 1,
-            "kind": "test_result",
-            "title": "evidence-3",
-            "detail": "evidence-3",
-            "status": "passed",
-            "created_at": same_time,
-            "author": "test",
-        })
+        seed_evidence(migrated, "evidence-3")
         assert migrated._connection.execute(
             "SELECT sequence FROM kingdee_outbox WHERE outbox_id='outbox-3'"
         ).fetchone()[0] == 3

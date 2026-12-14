@@ -183,51 +183,6 @@ class TargetProfiles:
         inspection, _ = self.readonly_inspection(config)
         return load_unit_snapshot(config, inspection)
 
-    def ensure_new_record(self, config: IntegrationConfig, data: dict, form_id: str) -> None:
-        """Create-only automatic lane. Existing target data requires reconciliation."""
-        inspection, _ = self.readonly_inspection(config)
-        model = data.get("Model", {})
-        if config.target_type == "material_group":
-            code = data.get("FNumber")
-            if not isinstance(code, str) or not code.strip():
-                raise ValueError("来源分组编码为空，禁止自动新建。")
-            groups = [{k.casefold(): v for k, v in row.items()} for row in inspection.group_records(form_id, data.get("GroupFieldKey", ""))]
-            if any(not row.get("fnumber") for row in groups):
-                raise ValueError("目标分组目录缺少编码，禁止将无效目录视为空。")
-            exists = any(str(row["fnumber"]).casefold() == code.casefold() for row in groups)
-        else:
-            if not isinstance(model, dict):
-                raise ValueError("映射缺少目标 Model。")
-            metadata = inspection.business_info(form_id)
-            from jev_workspace.core.integrations.kingdee.create_only import (
-                validate_new_identity,
-            )
-            validate_new_identity(data, metadata, form_id)
-            if config.target_type == "unit":
-                def reference_number(container, key, label):
-                    value = container.get(key) if isinstance(container, dict) else None
-                    number = value.get("FNumber") if isinstance(value, dict) else None
-                    if not isinstance(number, str) or not number.strip():
-                        raise ValueError(f"{label}编码为空，禁止自动新建计量单位。")
-                    return number.strip()
-
-                group_code = reference_number(model, "FUnitGroupId", "所属计量组")
-                conversion = model.get("SubHeadEntity")
-                if not isinstance(conversion, dict):
-                    raise ValueError("缺少计量单位换算关系，禁止自动新建。")
-                current_code = reference_number(conversion, "FCurrentUnitId", "当前单位")
-                base_code = reference_number(conversion, "FDestUnitId", "目标基准单位")
-                if current_code.casefold() == base_code.casefold():
-                    raise ValueError("基准单位由计量组创建，单位任务禁止重复新建基准单位。")
-                if not inspection.exact_code_exists("BD_UNITGROUP", "FNumber", group_code):
-                    raise ValueError("所属计量组尚不存在，单位任务必须等待计量组创建完成。")
-                if not inspection.exact_code_exists("BD_UNIT", "FNumber", base_code):
-                    raise ValueError("目标基准单位尚不存在，禁止创建缺少换算目标的单位。")
-            field = "FNumber" if config.target_type in {"supplier", "material", "warehouse", "unit_group", "unit"} else "FBillNo"
-            exists = inspection.exact_code_exists(form_id, field, model.get(field))
-        if exists:
-            raise ValueError("目标已存在同业务编码，禁止覆盖或重复新建；请先完成差异核对。")
-
     def dispatch_client(self, config: IntegrationConfig) -> KingdeeClient:
         """Build the task's account-scoped client for a real write."""
         self.binding(config)

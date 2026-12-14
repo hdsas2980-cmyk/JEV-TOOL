@@ -17,7 +17,7 @@ test('identity changes include source host port database and target account; ren
  assert.equal(connectionIdentityChanged('target',target,{...target,account_id:'b'}),true);
 });
 test('usage feedback identifies both task references and unresolved command',()=>{
- assert.match(connectionUsageText({references:[{id:'t',name:'采购',enabled:true}],unresolved_commands:[{command_id:'cmd-1'}]}),/采购.*启用[\s\S]*cmd-1/);
+ assert.match(connectionUsageText({references:[{id:'t',name:'采购',enabled:true}]}),/采购.*启用/);
 });
 function lifecycle({confirmed=true,canDelete=true,action='delete',error=null}={}){
  const calls=[],button={disabled:false,dataset:{connectionKind:'source',connectionId:'src',connectionAction:action}};

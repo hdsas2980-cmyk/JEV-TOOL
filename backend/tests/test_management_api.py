@@ -80,75 +80,19 @@ def test_task_roundtrip_and_version_conflicts(admin, config):
     assert admin.post("/v1/integration/tasks/api-roundtrip/status", json={"status": "enabled", "expected_version": 1}).status_code == 409
 
 
-def test_execution_metadata_uses_shared_config_and_safe_fields(admin, config, monkeypatch):
-    from jev_workspace.management import service
-
-    # All data is isolated; names are local metadata, never remote probes.
-    integration = service(type("Request", (), {"app": admin.app})())
-    monkeypatch.setattr(integration.sources, "sources", lambda: [{
-        "id": "readonly", "name": "YP source", "password_encrypted": "do-not-return-secret",
-        "username": "private-user", "sql": "private-query",
-    }])
-    monkeypatch.setattr(integration.targets, "list", lambda: [{
-        "id": "kd-test", "name": "Kingdee test", "password_encrypted": "do-not-return-secret",
-        "username": "private-user",
-    }])
-    config["target_profile_id"] = "kd-test"
-    config["target_options"]["business_parameters"] = {"target": {"form_id": "CUSTOM_FORM"}}
-    config["target_options"]["route_review"] = {"form_id": "LEGACY_FORM"}
-    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
-    saved = admin.put("/v1/integration/tasks/api-roundtrip", json=config).json()
-    response = admin.get("/v1/integration/execution/tasks")
-    assert response.status_code == 200
-    item = response.json()["items"][0]
-    assert item["source"] == {"id": "readonly", "name": "YP source", "database": "YP", "connection_available": True}
-    assert item["source_entities"] == [{"kind": "table", "schema": "dbo", "name": "Supplier", "alias": "s", "key": "RecordID"}]
-    assert item["target"] == {"id": "kd-test", "name": "Kingdee test", "system": "kingdee", "type": "supplier", "account": "test-account", "connection_available": True, "form_id": "CUSTOM_FORM"}
-    assert item["target_actions"] == ["Save"]
-    assert item["version"] == saved["version"]
-    for forbidden in ("do-not-return-secret", "private-user", "private-query", "mappings", "target_options", "password_encrypted"):
-        assert forbidden not in response.text
-    assert admin.get("/v1/integration/tasks/api-roundtrip").json() == saved
-    updated = admin.put("/v1/integration/tasks/api-roundtrip", json=saved | {"name": "Updated in integration"}).json()
-    item = admin.get("/v1/integration/execution/tasks").json()["items"][0]
-    assert (item["name"], item["version"]) == (saved["name"], saved["version"])
-    assert updated["has_unpublished_changes"] and updated["name"] != item["name"]
-
-
-def test_execution_metadata_missing_connections_and_default_form(admin, config):
-    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
-    assert admin.put("/v1/integration/tasks/api-roundtrip", json=config).status_code == 200
-    item = admin.get("/v1/integration/execution/tasks").json()["items"][0]
-    assert item["source"]["id"] == "readonly"
-    assert item["source"]["connection_available"] is False
-    assert item["target"]["connection_available"] is False
-    assert item["target"]["form_id"] == "BD_SUPPLIER"
-
-
-def test_execution_projection_and_versioned_evidence(admin, config):
-    admin.app.state.kingdee_service.configurations.save(dict(config, status="saved"))
+def test_dispatch_records_stay_in_integration_and_old_workbench_endpoints_are_gone(admin, config):
     created = admin.put("/v1/integration/tasks/api-roundtrip", json=config)
     assert created.status_code == 200
-    version = created.json()["version"]
-    tasks = admin.get("/v1/integration/execution/tasks")
-    assert tasks.status_code == 200
-    assert tasks.json()["items"][0]["id"] == "api-roundtrip"
-    records = admin.get("/v1/integration/execution/tasks/api-roundtrip/records")
-    assert records.status_code == 200 and records.json()["items"] == []
-    query = admin.get("/v1/integration/execution/tasks/api-roundtrip/query", params={"record_id": "missing"})
-    assert query.status_code == 200 and query.json()["found"] is False
-    evidence = admin.post(
-        "/v1/integration/execution/tasks/api-roundtrip/evidence",
-        json={"task_version": version, "kind": "issue", "title": "联调入口可追踪", "detail": "验证记录已进入同一任务库。"},
-    )
-    assert evidence.status_code == 200, evidence.text
-    assert evidence.json()["task_version"] == version
-    assert admin.get("/v1/integration/execution/evidence", params={"task_id": "api-roundtrip"}).json()["items"]
-    stale = admin.post(
-        "/v1/integration/execution/tasks/api-roundtrip/evidence",
-        json={"task_version": version + 1, "kind": "issue", "title": "旧版本", "detail": "不应写入"},
-    )
-    assert stale.status_code == 409
+    response = admin.get("/v1/integration/tasks/api-roundtrip/records")
+    assert response.status_code == 200
+    assert response.json() == {"task_id": "api-roundtrip", "items": [], "limit": 100}
+    assert admin.get("/v1/integration/tasks/api-roundtrip/records", params={"limit": 501}).status_code == 422
+    old = "/v1/integration/execution"
+    for path in ("/tasks", "/tasks/api-roundtrip/records", "/tasks/api-roundtrip/query",
+                 "/evidence", "/tasks/api-roundtrip/commands/old/review"):
+        assert admin.get(old + path).status_code == 404
+    for path in ("/tasks/api-roundtrip/evidence", "/tasks/api-roundtrip/commands/old/release"):
+        assert admin.post(old + path, json={}).status_code == 404
 
 
 def test_new_task_cannot_be_enabled_by_put(admin, config):

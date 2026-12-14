@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
 namespace Jev.Bootstrap;
 
 public sealed record InstallLayout(string Root,string BootstrapExecutable,string Store,string Downloads,string Staging,string ConfigFile,string StateFile, bool Modern=false)
@@ -17,4 +20,26 @@ public sealed record InstallLayout(string Root,string BootstrapExecutable,string
  public string Controller(string releaseId)=>Path.Combine(ReleasePayload(releaseId),"Runtime","jev-runtime.exe");
  public string Gui(string releaseId)=>Path.Combine(ReleasePayload(releaseId),"Jev.Launcher.exe");
  public string Manifest(string releaseId)=>Path.Combine(Modern?Path.Combine(Root,"app"):Path.Combine(Store,"releases"),releaseId,"manifest.json");
+}
+
+public sealed record PreparedInstallation(string ReleaseId,string Scope)
+{
+ public static PreparedInstallation? Load(InstallLayout layout)
+ {
+  var path=Path.Combine(layout.Store,"prepared.json");
+  if(!File.Exists(path))return null;
+  RequireLocal(path);
+  if(new FileInfo(path).Length>65536)throw new InvalidOperationException("本地安装标识过大。");
+  using var doc=JsonDocument.Parse(File.ReadAllText(path));var root=doc.RootElement;
+  var id=root.GetProperty("release_id").GetString();var scope=root.GetProperty("scope").GetString();
+  if(root.GetProperty("format").GetString()!="jev-prepared-install-v1"||id==null||!Regex.IsMatch(id,@"\Arelease-\d{8}-\d{6}\z")||scope is not ("public" or "candidate"))
+   throw new InvalidOperationException("本地安装标识无效；请重新解压完整程序，不会改用网络安装。");
+  return new PreparedInstallation(id,scope);
+ }
+ public static void RequireLocal(string path)
+ {
+  if(!File.Exists(path))throw new InvalidOperationException("本地程序组件缺失；请重新解压完整程序。");
+  for(string? cursor=Path.GetFullPath(path);cursor!=null;cursor=Path.GetDirectoryName(cursor))
+   if((File.GetAttributes(cursor)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("本地安装路径包含链接或重解析点，未启动程序。");
+ }
 }

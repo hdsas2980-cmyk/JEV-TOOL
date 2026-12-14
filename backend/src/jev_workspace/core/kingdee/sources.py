@@ -231,51 +231,9 @@ class SourceMappings:
             raise ValueError("来源定位在读取期间发生变化，禁止投递。")
         return external_id
 
-    def integration_trigger_identity(self, config) -> dict:
-        source = self._source(config.source_id)
-        root = config.source_entities[0]
-        return {"server": str(source["server"]).casefold(), "port": int(source["port"]),
-                "database": config.source_database.casefold(),
-                "schema": root.schema.casefold(), "table": root.name.casefold()}
-
-    @measured("source_guard")
-    def integration_trigger_guard(self, config, record_key: str, *, field_catalog=None) -> dict:
-        """Observe only configured source dependencies; never assume table/status names.
-
-        The same task filters are evaluated by integration_preview. Snapshot the
-        rows/versions used by that plan before and after assembly/target preflight
-        so a changed source cannot bypass the configured conditions.
-        """
-        from jev_workspace.core.integrations.business_parameters import (
-            apply_business_parameters,
-        )
-        from jev_workspace.core.integrations.trigger_guard import TriggerGuardError
-        from jev_workspace.core.kingdee.mapping import fingerprint
-
-        if "integration_guard" in config.target_options:
-            raise TriggerGuardError("guard_not_ready", "旧来源状态门禁尚未迁移；请将条件移至第三步筛选条件后重新保存。")
-        try:
-            config = apply_business_parameters(config, field_catalog=field_catalog)
-            source, plan = self._integration_read_plan(config, record_key=record_key,
-                                                       canonical_record_key=True, row_limit=2000)
-            rows = self.reader.integration_sample(source, plan)
-            if len(rows) > plan.limit:
-                raise TriggerGuardError("source_snapshot_too_large", "来源记录超过完整性检查上限，未执行投递。")
-            return {"source_snapshot": fingerprint({"fields": plan.fields, "rows": rows})}
-        except TriggerGuardError:
-            raise
-        except ValueError as error:
-            # SourceReader translates database/driver failures into safe messages.
-            # Keep the actual deterministic read-plan configuration error, instead
-            # of hiding the missing field or invalid association from the caller.
-            message = " ".join(str(error).split())[:500]
-            raise TriggerGuardError("guard_not_ready", f"来源读取计划失败：{message}未执行投递。") from None
-        except Exception:  # noqa: BLE001 - source driver text must not cross the API boundary
-            raise TriggerGuardError("guard_not_ready", "来源字段或关联读取失败；请检查任务的数据来源、筛选条件及映射，未执行投递。") from None
-
     def _integration_read_plan(self, config, *, record_key=None, after_key=None,
                                row_limit=2000, canonical_record_key=False):
-        """Shared plan for preview and the source-change guard."""
+        """Build the source plan for one preview/dispatch snapshot."""
         from jev_workspace.core.integrations.preview import build_read_plan
 
         with self._lock:
@@ -313,7 +271,9 @@ class SourceMappings:
         else:
             config = apply_business_parameters(config, field_catalog=field_catalog)
             validate_target(config, field_catalog=field_catalog)
-        from jev_workspace.core.integrations.target_parameters import needs_organization_directory
+        from jev_workspace.core.integrations.target_parameters import (
+            needs_organization_directory,
+        )
         if organizations is None and needs_organization_directory(config):
             organizations = self.delivery.targets.organizations(config.target_profile_id)
         source, plan = self._integration_read_plan(config, record_key=record_key, after_key=after_key,

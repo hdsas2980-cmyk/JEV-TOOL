@@ -13,22 +13,21 @@
     <div id="auth-loading" class="auth-loading" role="status">正在验证登录状态…</div>
     <noscript>请启用 JavaScript 后登录 JEV 工作台。</noscript>
     <div id="app" class="app-shell jev-controls" hidden>
-      <header class="app-header" aria-label="工作台主导航">
+      <header class="app-header">
         <a class="brand" href="#home" data-module="home" aria-label="JEV工作台首页">
           <span class="brand-mark" aria-hidden="true">J</span>
-          <span><strong class="brand-name">JEV工作台</strong><small class="brand-caption">数据与服务管理</small></span>
+          <span><strong class="brand-name">JEV 工作台</strong></span>
         </a>
-        <nav id="sidebar-nav" class="header-nav" aria-label="工作台模块"></nav>
         <div class="header-right">
-          <div class="header-context"><strong id="header-module-title">首页</strong><span id="header-context-title">运行概览</span></div>
-          <div class="connection-indicator" id="connection-indicator"><i class="status-dot status-dot-muted"></i><span>服务未检查</span></div>
+          <div class="connection-indicator" id="connection-indicator" role="status"><i aria-hidden="true" class="status-dot status-dot-muted"></i><span>服务未检查</span></div>
           <div class="header-session" id="session-controls"></div>
         </div>
       </header>
 
+      <nav id="sidebar-nav" class="shell-navigation" aria-label="工作台模块"></nav>
       <main class="app-workspace">
         <nav id="page-navigation" class="page-navigation" aria-label="页面位置与返回" hidden></nav>
-        <section class="content-area" id="content-area" aria-live="polite"></section>
+        <section class="content-area" id="content-area" tabindex="-1" aria-live="polite"></section>
       </main>
       <div class="service-status-live" aria-live="polite"><strong id="status-text">就绪</strong><span id="status-detail">正在等待服务状态</span></div>
     </div>

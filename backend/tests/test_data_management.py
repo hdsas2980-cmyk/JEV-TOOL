@@ -63,13 +63,12 @@ def test_migration_preserves_all_rows_and_durable_job_state(installation):
 
 def test_migration_upgrades_imported_legacy_schema_before_external_preflight(installation):
     with closing(sqlite3.connect(installation/'sqlite.db')) as db:
+        db.execute('DROP INDEX idx_kingdee_outbox_task_created')
         for table in ('kingdee_outbox','integration_runs','integration_test_evidence'):
             db.execute(f'DROP INDEX {table}_sequence')
             db.execute(f'ALTER TABLE {table} DROP COLUMN sequence')
         db.execute('DROP TABLE integration_test_evidence')
         db.execute('ALTER TABLE kingdee_outbox DROP COLUMN performance_json')
-        db.execute('DROP INDEX idx_kingdee_outbox_task_record')
-        db.execute('DROP INDEX idx_kingdee_outbox_record_lookup')
         db.execute('ALTER TABLE kingdee_outbox DROP COLUMN source_record_id')
         db.execute('DROP TABLE _jev_sequence_counters')
     with closing(sqlite3.connect(installation/'gateway/gateway.sqlite3')) as db:

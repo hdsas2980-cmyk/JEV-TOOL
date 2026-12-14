@@ -10,7 +10,6 @@ import threading
 import uuid
 from contextlib import nullcontext
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 from jev_workspace.core.deployment.environment import runtime_root
@@ -31,10 +30,7 @@ from jev_workspace.core.integrations.readonly_scheduler import ReadonlyScheduler
 from jev_workspace.core.integrations.readonly_tasks import ReadonlyTasks
 from jev_workspace.core.integrations.run_lifecycle import PreviewLease
 from jev_workspace.core.integrations.targets import TargetProfiles
-from jev_workspace.core.integrations.trigger_guard import (
-    TriggerGuardError,
-    command_status,
-)
+from jev_workspace.core.integrations.trigger_guard import command_status
 from jev_workspace.core.kingdee.mapping import fingerprint
 from jev_workspace.core.kingdee.source_reader import SourceRecordLookupError
 from jev_workspace.core.kingdee.sources import SourceMappings
@@ -64,7 +60,6 @@ def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestErro
     common = {
         "stage": stage,
         "new_dispatch_started": False,
-        "manual_review_required": False,
     }
     if "来源读取失败" in message or "SQL Server 连接组件" in message:
         return KingdeeRequestError(
@@ -332,7 +327,9 @@ class KingdeeService:
             from jev_workspace.target_catalog import prepare_target_configuration
             config, field_catalog = prepare_target_configuration(self.targets, config)
             binding = self.targets.binding(config)
-            from jev_workspace.core.integrations.target_parameters import needs_organization_directory
+            from jev_workspace.core.integrations.target_parameters import (
+                needs_organization_directory,
+            )
             organizations = self.targets.organizations(config.target_profile_id) if needs_organization_directory(config) else None
             result = self.sources.integration_preview(config, field_catalog=field_catalog,
                                                       organizations=organizations, **options)
@@ -413,6 +410,8 @@ class KingdeeService:
     ) -> dict[str, Any]:
         with self._dispatch_lock.reader():
             normalized = self._validate_request(request, allow_task=task_bound)
+            if task_bound:
+                return self._submit(normalized, client=client, task_bound=True)
             with self._submit_locks.hold(_dedupe_key(normalized)):
                 return self._submit(normalized, client=client, task_bound=task_bound)
 
@@ -436,8 +435,10 @@ class KingdeeService:
                 "物料组使用 GroupSave 保存分组目录，不适用物料单据的提交/审核接口。",
                 code="group_lifecycle_not_applicable",
             )
-        dedupe_key = _dedupe_key(normalized)
-        existing = self.store.get_by_dedupe_key(dedupe_key)
+        outbox_id = f"kdx-{uuid.uuid4().hex}"
+        # Every task call is a new command. The unique storage key is not a business lock.
+        dedupe_key = "command:" + outbox_id if task_bound else _dedupe_key(normalized)
+        existing = None if task_bound else self.store.get_by_dedupe_key(dedupe_key)
         if existing:
             if (
                 existing["payload_sha256"]
@@ -455,7 +456,6 @@ class KingdeeService:
             return existing
 
         now = utc_now()
-        outbox_id = f"kdx-{uuid.uuid4().hex}"
         values = {
             "outbox_id": outbox_id,
             "dedupe_key": dedupe_key,
@@ -754,7 +754,7 @@ class KingdeeService:
             )
             return self._with_message(
                 outbox_id,
-                "目标系统请求结果不确定，已进入人工确认。"
+                "目标系统请求结果不确定，请按本次命令查询。"
                 if error.unknown
                 else f"目标系统 {current_operation} 失败。",
             )
@@ -771,7 +771,6 @@ class KingdeeService:
         *,
         selector: dict[str, Any],
         request_id: str | None = None,
-        idempotency_key: str | None = None,
         expected_task_version: int | None = None,
     ) -> dict[str, Any]:
         """Read one complete NX document and automatically deliver it to its task target.
@@ -780,14 +779,9 @@ class KingdeeService:
         mappings and workflow are loaded from the saved configuration and target profile.
         """
 
-        automatic_key = idempotency_key is None
         if request_id is None:
             request_id = "nxreq-" + uuid.uuid4().hex
-        if (
-            not str(task_id).strip()
-            or not str(request_id).strip()
-            or (not automatic_key and not str(idempotency_key).strip())
-        ):
+        if not str(task_id).strip() or not str(request_id).strip():
             raise KingdeeRequestError("任务或内部追踪标识不能为空。")
         if expected_task_version is not None and (
             type(expected_task_version) is not int or expected_task_version < 1
@@ -846,39 +840,6 @@ class KingdeeService:
                 expected_task_version = config.version
             if config.version != expected_task_version:
                 raise KingdeeRequestError("任务版本已变化，请重新读取任务后触发。")
-            selector_hash = fingerprint(
-                {
-                    "task_id": config.id,
-                    "task_version": expected_task_version,
-                    "selector": {"record_id": record_id, "business_no": business_no},
-                }
-            )
-            previous_key = (
-                self.store.get_trigger_key(idempotency_key)
-                if not automatic_key
-                else None
-            )
-            if previous_key:
-                if previous_key["request_hash"] != selector_hash:
-                    raise KingdeeRequestError("同一幂等键对应不同触发请求，拒绝覆盖。")
-                existing = self.store.get(previous_key["outbox_id"])
-                if existing is None:
-                    raise KingdeeRequestError(
-                        "幂等记录对应的投递任务已丢失，需人工修复。"
-                    )
-                if record_id is not None:
-                    existing = (
-                        self.store.bind_source_record_id(
-                            existing["outbox_id"], "nx-task:" + config.id, record_id
-                        )
-                        or existing
-                    )
-                existing.update(
-                    deduplicated=True,
-                    command_id=existing["outbox_id"],
-                    message="相同幂等键已受理，返回原命令。",
-                )
-                return command_status(existing)
             try:
                 from jev_workspace.target_catalog import prepare_target_configuration
                 config, field_catalog = prepare_target_configuration(self.targets, config, allow_unbound=False)
@@ -898,9 +859,6 @@ class KingdeeService:
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_lookup") from error
             try:
-                guard_snapshot = self.sources.integration_trigger_guard(
-                    config, resolved_id, field_catalog=field_catalog
-                )
                 result = self.sources.integration_preview(
                     config,
                     record_key=resolved_id,
@@ -910,26 +868,6 @@ class KingdeeService:
                     evaluation_id="trigger-" + request_id[:32],
                     field_catalog=field_catalog,
                 )
-                if (
-                    self.sources.integration_trigger_guard(config, resolved_id, field_catalog=field_catalog)
-                    != guard_snapshot
-                ):
-                    raise TriggerGuardError(
-                        "source_changed", "读取期间来源状态变化，禁止投递。"
-                    )
-            except TriggerGuardError as error:
-                raise KingdeeRequestError(
-                    str(error),
-                    code=error.code,
-                    details={
-                        "stage": "source_guard",
-                        "step": "filters",
-                        "field": "filters",
-                        "action": "检查来源筛选条件和读取期间的数据变化后再重试。",
-                        "new_dispatch_started": False,
-                        "manual_review_required": False,
-                    },
-                ) from error
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_assembly") from error
             if (
@@ -947,7 +885,6 @@ class KingdeeService:
                         "field": "filters",
                         "action": "在任务第三步核对筛选条件，并用同一 RecordID 读取预览。",
                         "new_dispatch_started": False,
-                        "manual_review_required": False,
                     },
                 )
             if (
@@ -991,7 +928,6 @@ class KingdeeService:
                         "document_count": len(result.get("documents", [])),
                         "has_more": bool(result.get("has_more")),
                         "new_dispatch_started": False,
-                        "manual_review_required": False,
                     },
                 )
             document = result["documents"][0]
@@ -1006,7 +942,6 @@ class KingdeeService:
                         "field": "mappings",
                         "action": "在任务第四步补齐目标字段映射和必填值。",
                         "new_dispatch_started": False,
-                        "manual_review_required": False,
                     },
                 )
             route_form = route.get("form_id") if isinstance(route, dict) else None
@@ -1066,210 +1001,16 @@ class KingdeeService:
                 client = self.targets.dispatch_client(config)
             except ValueError as error:
                 raise KingdeeRequestError(str(error)) from error
-            identity = fingerprint(
-                {
-                    "source": self.sources.integration_trigger_identity(config),
-                    "account": config.target_account,
-                    "form": form_id.casefold(),
-                    "target_endpoint": {
-                        key: command_binding[key]
-                        for key in ("system", "base_url", "account_id")
-                    },
-                    "record_id": str(resolved_id),
-                }
-            )
-            # Configuration edits, a different request key or a copied task must not
-            # create another target document for the same source identity.
-            payload_hash = fingerprint({"data": data, "workflow": workflow_target})
-            if automatic_key:
-                # A random trace ID must never be mistaken for a deduplication key.
-                # Hash the complete effective document, not only its RecordID, so
-                # edited data is checked instead of replaying stale success.
-                idempotency_key = "auto:" + fingerprint(
-                    {
-                        "identity": identity,
-                        "payload": payload_hash,
-                        "task_id": config.id,
-                        "task_version": config.version,
-                    }
-                )
-                previous_key = self.store.get_trigger_key(idempotency_key)
-                if previous_key:
-                    existing = self.store.get(previous_key["outbox_id"])
-                    if (
-                        existing is None
-                        or previous_key["request_hash"] != selector_hash
-                    ):
-                        raise KingdeeRequestError(
-                            "自动幂等记录不完整，需核查原命令。",
-                            code="unknown_manual_review",
-                        )
-                    target_state = self._probe_existing_target(config, existing)
-                    if target_state is not False:
-                        if target_state is None:
-                            raise KingdeeRequestError(
-                                "原投递目标尚未确认；请在集成执行中核查或解除本条重投限制。",
-                                code="unknown_manual_review",
-                                details=self._command_review_details(existing),
-                            )
-                        if record_id is not None:
-                            existing = (
-                                self.store.bind_source_record_id(
-                                    existing["outbox_id"], "nx-task:" + config.id, record_id
-                                )
-                                or existing
-                            )
-                        existing.update(deduplicated=True, command_id=existing["outbox_id"])
-                        return command_status(existing)
-                    self._release_reconciled_command(
-                        config, identity, idempotency_key, existing["outbox_id"]
-                    )
             self._assert_trigger_version(config.id, config.version)
-            request_claim = "request:" + fingerprint(idempotency_key)
-            claimed_request, _ = self.store.claim_trigger(request_claim, selector_hash)
-            if not claimed_request:
-                stale_before = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(
-                    timespec="seconds"
-                )
-                reclaimed = self.store.reclaim_abandoned_request_claim(
-                    request_claim,
-                    selector_hash,
-                    identity,
-                    created_before=stale_before,
-                )
-                if reclaimed:
-                    claimed_request, _ = self.store.claim_trigger(
-                        request_claim, selector_hash
-                    )
-            if not claimed_request:
+            if self._command_binding(config) != command_binding:
                 raise KingdeeRequestError(
-                    "该请求键正在处理或存在未确认结果，请查询原命令，禁止重投。",
-                    code="unknown_manual_review",
+                    "目标连接在执行期间变化，未执行新的目标写入。",
+                    code="task_changed",
                 )
-            identity_claim_created = False
-            try:
-                created, claim = self.store.claim_trigger(identity, payload_hash)
-                identity_claim_created = created
-                if not created:
-                    existing = (
-                        self.store.get(claim["outbox_id"])
-                        if claim["outbox_id"]
-                        else None
-                    )
-                    if existing is None:
-                        raise KingdeeRequestError(
-                            "该来源单据正在处理或上次结果未确认，禁止重投。",
-                            code="unknown_manual_review",
-                        )
-                    target_state = self._probe_existing_target(config, existing)
-                    if target_state is None:
-                        raise KingdeeRequestError(
-                            "原投递目标尚未确认；请在集成执行中核查或解除本条重投限制。",
-                            code="unknown_manual_review",
-                            details=self._command_review_details(existing),
-                        )
-                    if target_state is True:
-                        if existing.get("source_system") != "nx-task:" + config.id:
-                            # A copied task shares the physical-source dedupe identity,
-                            # not ownership of the original task's command/RecordID.
-                            # Never rebind it or turn a valid duplicate into HTTP 503.
-                            raise KingdeeRequestError(
-                                "该来源记录已由其他任务投递，请查询原命令；本次未重复写入。",
-                                code="existing_command_other_task",
-                                details={
-                                    "task_id": config.id,
-                                    "original_task_id": str(existing.get("source_system", "")).removeprefix("nx-task:"),
-                                    "command_id": existing["outbox_id"],
-                                    "source_record_id": record_id or resolved_id,
-                                    "new_dispatch_started": False,
-                                    "manual_review_required": False,
-                                    "action": "使用 command_id 查询原命令及目标状态。",
-                                },
-                            )
-                        if claim["payload_hash"] != payload_hash:
-                            raise KingdeeRequestError(
-                                "目标系统仍存在原单据；报文变化必须人工核对，禁止自动新建。",
-                                code="blocked_existing_document",
-                                details=self._command_review_details(existing),
-                            )
-                        if record_id is not None:
-                            existing = (
-                                self.store.bind_source_record_id(
-                                    existing["outbox_id"], "nx-task:" + config.id, record_id
-                                )
-                                or existing
-                            )
-                        existing.update(command_id=existing["outbox_id"], deduplicated=True)
-                        self.store.put_trigger_key(
-                            idempotency_key, selector_hash, existing["outbox_id"]
-                        )
-                        self.store.bind_trigger_claim(request_claim, existing["outbox_id"])
-                        return command_status(existing)
-                    self._release_reconciled_command(
-                        config, identity, idempotency_key, existing["outbox_id"]
-                    )
-                    created, claim = self.store.claim_trigger(identity, payload_hash)
-                    identity_claim_created = created
-                    if not created:
-                        raise KingdeeRequestError(
-                            "来源身份刚完成并发变化，请重新查询后重试。",
-                            code="unknown_manual_review",
-                        )
-                try:
-                    self.targets.ensure_new_record(config, data, form_id)
-                    if result.get("unit_snapshot_digest"):
-                        units = self.targets.unit_snapshot(config)
-                        if (
-                            units is None
-                            or units.digest != result["unit_snapshot_digest"]
-                        ):
-                            raise ValueError(
-                                "目标物料/单位目录在读取期间变化，禁止使用过期编码。"
-                            )
-                except Exception as error:
-                    raise KingdeeRequestError(
-                        "目标新建查重未通过；目标已存在或查询失败，需人工核对。",
-                        code="target_preflight_blocked",
-                    ) from error
-                if (
-                    self.sources.integration_trigger_guard(config, resolved_id, field_catalog=field_catalog)
-                    != guard_snapshot
-                ):
-                    raise TriggerGuardError(
-                        "source_changed", "目标检查期间来源状态变化，禁止投递。"
-                    )
-                self._assert_trigger_version(config.id, config.version)
-                if self._command_binding(config) != command_binding:
-                    raise KingdeeRequestError(
-                        "目标连接在执行期间变化，未执行新的目标写入。",
-                        code="task_changed",
-                    )
-            except TriggerGuardError as error:
-                if identity_claim_created:
-                    self.store.release_unbound_trigger_claim(identity, payload_hash)
-                self.store.release_unbound_trigger_claim(request_claim, selector_hash)
-                raise KingdeeRequestError(str(error), code=error.code) from error
-            except Exception:
-                if identity_claim_created:
-                    self.store.release_unbound_trigger_claim(identity, payload_hash)
-                self.store.release_unbound_trigger_claim(request_claim, selector_hash)
-                raise
-            # From this point a target operation may begin. Keep both claims on
-            # any submit/dispatch failure because the target outcome may be unknown.
+            # No historical replay, per-record claim, or duplicate-code preflight.
+            # This explicit call goes to Kingdee once and receives its result.
             request["command_target_binding"] = command_binding
             result = self.submit(request, client=client, task_bound=True)
-            if record_id is not None:
-                result = (
-                    self.store.bind_source_record_id(
-                        result["outbox_id"], "nx-task:" + config.id, record_id
-                    )
-                    or result
-                )
-            self.store.bind_trigger_claim(identity, result["outbox_id"])
-            self.store.bind_trigger_claim(request_claim, result["outbox_id"])
-            self.store.put_trigger_key(
-                idempotency_key, selector_hash, result["outbox_id"]
-            )
             result.update(
                 command_id=result["outbox_id"],
                 automatic_dispatch=True,
@@ -1296,63 +1037,6 @@ class KingdeeService:
             "base_url": "",
             "account_id": str(getattr(config, "target_account", "")),
         }
-
-    @staticmethod
-    def _command_review_details(existing: dict) -> dict:
-        task_id = str(existing.get("source_system", "")).removeprefix("nx-task:")
-        command_id = existing["outbox_id"]
-        return {
-            "task_id": task_id, "command_id": command_id,
-            "source_record_id": existing.get("source_record_id") or existing.get("source_document_id"),
-            "recovery_path": f"/v1/integration/execution/tasks/{task_id}/commands/{command_id}/review",
-            "action": "集成执行 → 任务状态 → 查看记录 → 核查 / 解除；解除不自动重投。",
-        }
-
-    def _probe_existing_target(self, config, existing: dict[str, Any]) -> bool | None:
-        """Ask the original target account whether a historical command still exists.
-
-        ``True`` means the target is present, ``False`` means it was deleted,
-        and ``None`` means the target state could not be proven. Local outbox
-        history alone is never treated as proof that a target still exists.
-        """
-        from jev_workspace.core.integrations.command_recovery import TERMINAL_STATUSES
-
-        if existing.get("status") not in TERMINAL_STATUSES:
-            return None
-        fid = str(existing.get("kingdee_fid") or "").strip()
-        if not fid:
-            return None
-        binding = self.store.setting("integration-command-target:" + existing["outbox_id"])
-        if not isinstance(binding, dict):
-            return None
-        try:
-            observed = self.targets.command_document_status(
-                binding,
-                existing.get("form_id") or self._DOCUMENT_FORMS.get(config.target_type, ""),
-                fid,
-                existing.get("document_type") or config.target_type,
-                existing.get("data"),
-            )
-        except Exception:  # noqa: BLE001 - target probe must fail closed as unknown
-            return None
-        if observed.get("kingdee_document_exists") is True:
-            return True
-        if observed.get("kingdee_document_exists") is False and observed.get("kingdee_query_status") == "not_found":
-            return False
-        return None
-
-    def _release_reconciled_command(
-        self, config, identity: str, idempotency_key: str, outbox_id: str
-    ) -> None:
-        """Remove local dedupe pointers only after live target absence is proven."""
-        from jev_workspace.core.integrations.command_recovery import (
-            release_automatically,
-        )
-
-        item = self.store.get(outbox_id)
-        if item is None:
-            raise KingdeeRequestError("原命令不存在，请重新核查。", code="unknown_manual_review")
-        release_automatically(self, item)
 
     def _assert_trigger_version(self, task_id: str, version: int) -> None:
         current = self.configurations.get(task_id)
@@ -1469,28 +1153,6 @@ class KingdeeService:
             result["kingdee_query_status"] = "query_failed"
             result["kingdee_query_error_code"] = "target_status_query_failed"
         return command_status(result)
-
-    def query_command_by_task_record(self, task_id: str, record_id: str) -> dict | None:
-        """Resolve the latest durable command from caller-owned business identity.
-
-        This is a read-only history lookup.  It deliberately does not reload,
-        validate, or execute the current task and therefore remains available
-        after a task version change or disablement.
-        """
-        command_id, history_count = self.store.latest_task_record(task_id, record_id)
-        if not command_id:
-            return None
-        result = self.query_command(command_id)
-        if result is None:
-            return None
-        result.update(
-            lookup_mode="task_record",
-            trigger_task_id=task_id,
-            source_record_id=record_id,
-            history_count=history_count,
-            has_previous_commands=history_count > 1,
-        )
-        return result
 
     def health(self) -> dict[str, Any]:
         return {

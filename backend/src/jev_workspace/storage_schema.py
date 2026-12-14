@@ -264,11 +264,7 @@ INDEXES: dict[str, tuple[SecondaryIndex, ...]] = {
         SecondaryIndex("kingdee_outbox_sequence", ("sequence",), True),
         SecondaryIndex("idx_kingdee_outbox_status", ("status", "updated_at")),
         SecondaryIndex("idx_kingdee_outbox_source", ("source_document_id", "source_version")),
-        SecondaryIndex("idx_kingdee_outbox_task_record", ("source_system", "source_record_id", "created_at")),
-        SecondaryIndex(
-            "idx_kingdee_outbox_record_lookup",
-            ("source_system", "source_record_id", "source_document_id", "created_at"),
-        ),
+        SecondaryIndex("idx_kingdee_outbox_task_created", ("source_system", "created_at", "sequence")),
         SecondaryIndex("idx_kingdee_outbox_created", ("created_at",)),
     ),
     "attendance_people": (

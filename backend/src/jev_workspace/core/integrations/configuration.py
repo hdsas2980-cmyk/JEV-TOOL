@@ -469,23 +469,30 @@ class IntegrationConfigurations:
                      revision=cls._revision(value), published_version=value["version"] if published else None,
                      has_unpublished_changes=not published or cls._content(draft) != cls._content(value),
                      published_at=release.get("published_at"), created_at=release.get("created_at"),
-                     created_at_source=release.get("created_at_source"))
+                     created_at_source=release.get("created_at_source"),
+                     modified_at=cls._last_modified(value))
         return draft
 
     def get_draft(self, config_id: str) -> dict | None:
         value = self.store.setting(self.PREFIX + _config_id(config_id))
         return self._draft_view(value) if value else None
 
-    def _ordered_values(self) -> list[dict]:
-        # Legacy settings have no creation timestamp. Do not invent one from
-        # publication/update time; unknown dates stay last in stable ID order.
-        def timestamp(value):
-            raw = value.get("_release", {}).get("created_at")
+    @staticmethod
+    def _last_modified(value: dict) -> str | None:
+        release = value.get("_release", {})
+        # A legacy publication is a known update; creation dates do not rank tasks.
+        for raw in (release.get("modified_at"), release.get("published_at")):
             try:
-                parsed = datetime.fromisoformat(raw)
-                return parsed.timestamp() if parsed.tzinfo else float("-inf")
+                if datetime.fromisoformat(raw).utcoffset() is not None:
+                    return raw
             except (TypeError, ValueError, OverflowError):
-                return float("-inf")
+                continue
+        return None
+
+    def _ordered_values(self) -> list[dict]:
+        def timestamp(value):
+            raw = self._last_modified(value)
+            return datetime.fromisoformat(raw).astimezone(UTC) if raw else datetime.min.replace(tzinfo=UTC)
         values = sorted(self.store.settings(self.PREFIX), key=lambda value: value["id"])
         return sorted(values, key=timestamp, reverse=True)
 
@@ -501,10 +508,10 @@ class IntegrationConfigurations:
                 raise ValueError("任务ID已存在，请重新载入或使用新的任务ID。")
             normalized["version"] = 1
             value = deepcopy(normalized)
+            now = datetime.now(UTC).isoformat(timespec="microseconds")
             value["_release"] = {"schema": 1, "published": False, "revision": 1,
                                  "draft": normalized, "published_at": None,
-                                 "created_at": datetime.now(UTC).isoformat(timespec="microseconds"),
-                                 "created_at_source": "created"}
+                                 "created_at": now, "modified_at": now, "created_at_source": "created"}
         else:
             if previous is None:
                 raise ValueError("任务不存在或已删除，请显式新建任务。")
@@ -512,12 +519,15 @@ class IntegrationConfigurations:
                 raise ValueError("发布版本已改变，请重新载入后保存草稿。")
             self._check_revision(previous, config.get("revision"))
             old = self._draft_view(previous)
-            if self._content(normalized) == self._content(old) and normalized.get("editor_state") == old.get("editor_state"):
+            content_changed = self._content(normalized) != self._content(old)
+            if not content_changed and normalized.get("editor_state") == old.get("editor_state"):
                 return old
             value = deepcopy(previous)
             value["_release"] = dict(previous.get("_release", {}), schema=1,
                 published=previous.get("_release", {}).get("published", True),
                 revision=self._revision(previous) + 1, draft=normalized)
+            if content_changed:
+                value["_release"]["modified_at"] = datetime.now(UTC).isoformat(timespec="microseconds")
             # A legacy task has no reliable historical creation date. Backfill
             # only on its first actual successful edit (never reads/no-op saves
             # or a client-provided timestamp), in the same atomic draft write.
@@ -554,6 +564,7 @@ class IntegrationConfigurations:
                              "created_at": previous.get("_release", {}).get("created_at"),
                              "created_at_source": previous.get("_release", {}).get("created_at_source"),
                              "draft": IntegrationConfig.from_dict(dict(value, enabled=False, status="saved")).to_dict(),
+                             "modified_at": datetime.now(UTC).isoformat(timespec="microseconds"),
                              "published_at": datetime.now(UTC).isoformat(timespec="seconds")}
         if draft.get("editor_state"):
             value["_release"]["editor_state"] = deepcopy(draft["editor_state"])
@@ -574,7 +585,8 @@ class IntegrationConfigurations:
         # Status changes do not create editing changes. Preserve an existing
         # independent draft, but do not reconstruct an identical full copy.
         value["_release"] = dict(previous.get("_release", {}), schema=1, published=True,
-            revision=self._revision(previous) + 1)
+            revision=self._revision(previous) + 1,
+            modified_at=datetime.now(UTC).isoformat(timespec="microseconds"))
         self.store.compare_and_put_setting(name, previous, value)
         return self._draft_view(value)
 
@@ -587,6 +599,7 @@ class IntegrationConfigurations:
             return draft
         value = deepcopy(previous)
         value["_release"] = dict(previous["_release"], revision=self._revision(previous) + 1,
+            modified_at=datetime.now(UTC).isoformat(timespec="microseconds"),
             draft=IntegrationConfig.from_dict(dict(previous, enabled=False, status="saved")).to_dict())
         if previous.get("_release", {}).get("editor_state"):
             value["_release"]["draft"]["editor_state"] = deepcopy(previous["_release"]["editor_state"])

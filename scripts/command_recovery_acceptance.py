@@ -74,7 +74,7 @@ def main():
         else:
             raise RuntimeError("isolated server startup timeout")
         assert response.json()["authenticated"]
-        review = client.get(f"/v1/integration/execution/tasks/{TASK}/commands/{COMMAND}/review")
+        review = client.get(f"/v1/integration/tasks/{TASK}/commands/{COMMAND}/review")
         review.raise_for_status()
         report["review"] = review.json()
         tasks = client.get("/v1/integration/tasks").json()
@@ -83,7 +83,7 @@ def main():
         print(json.dumps({"root": str(root), "pid": proc.pid, "port": args.port,
                           "target_exists": report["review"]["kingdee_document_exists"],
                           "query_status": report["review"]["query_status"],
-                          "can_release_verified": report["review"]["can_release_verified"]}, ensure_ascii=False))
+                          "query_status": report["review"]["query_status"]}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

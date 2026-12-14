@@ -13,7 +13,7 @@
 .jev-controls .collection-form label > :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { width:100%; }
 .jev-controls :is(.editor-field,.field) > textarea,
 .jev-controls .collection-form textarea { box-sizing:border-box; padding:8px 10px; border:1px solid var(--color-border-strong,#dcdfe6); border-radius:4px; background:var(--color-surface,#fff); color:var(--color-text,#303133); font-size:13px; line-height:1.6; }
-.jev-controls :is(input,select,textarea):not(.jev-search__input):not(.el-input__inner):not(.el-select__input):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:1px; border-color:var(--color-primary,#00875f); }
+.jev-controls :is(input,select,textarea):not(.jev-search__input):not(.el-input__inner):not(.el-select__input):not(.expression-input):focus-visible { outline:2px solid var(--color-focus,#00875f); outline-offset:1px; border-color:var(--color-primary,#00875f); }
 .jev-controls :is(input,textarea)::placeholder { color:var(--color-text-muted,#909399); }
 .jev-controls :is(input,select,textarea):disabled { cursor:not-allowed; background:var(--color-disabled-bg,#f5f7fa); color:var(--color-text-secondary,#606266); }
 .jev-controls input[readonly]:not(.el-input__inner):not(.el-select__input) { background:var(--color-surface-subtle,#fafafa); color:var(--color-text-secondary,#606266); }

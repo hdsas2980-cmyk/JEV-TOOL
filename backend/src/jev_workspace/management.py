@@ -31,13 +31,13 @@ from jev_workspace.core.domain.errors import UnsupportedImageError
 from jev_workspace.core.domain.models import CardSide
 from jev_workspace.core.integrations.business_parameters import (
     COMMON_PARAMETER_SPECS,
-    default_business_parameters,
 )
 from jev_workspace.core.integrations.configuration import IntegrationConfig
 from jev_workspace.core.integrations.expression import (
     format_expression,
     parse_expression,
 )
+from jev_workspace.core.integrations.expression_assistance import check_filter
 from jev_workspace.core.integrations.expression_catalog import FUNCTIONS, VARIABLES
 from jev_workspace.core.integrations.kingdee.catalog import (
     target_action_chains,
@@ -46,9 +46,11 @@ from jev_workspace.core.integrations.preview import validate_target
 from jev_workspace.core.integrations.reconciliation_projection import (
     ReconciliationSelection,
 )
+from jev_workspace.core.integrations.target_parameters import (
+    JEV_GLOBAL_PARAMETER_VALUES,
+)
 from jev_workspace.core.integrations.task_draft import normalize_task_draft
 from jev_workspace.core.integrations.task_inspection import TaskInspection
-from jev_workspace.core.integrations.target_parameters import JEV_GLOBAL_PARAMETER_VALUES
 from jev_workspace.core.integrations.task_reconciliation import TaskReconciliation
 from jev_workspace.core.vision.card_numbers import (
     numbers_in_text,
@@ -186,19 +188,14 @@ class ReconciliationRequest(StrictModel):
     detail_keys: list[str] = Field(default_factory=list, max_length=30)
 
 
-class IntegrationEvidenceRequest(StrictModel):
-    task_version: int = Field(ge=1, strict=True)
-    kind: Literal["business_confirmation", "issue", "resolution", "test_result", "visualization_gap"]
-    title: str = Field(min_length=1, max_length=200)
-    detail: str = Field(min_length=1, max_length=4000)
-    status: Literal["open", "verified", "blocked", "superseded"] = "open"
-    source_record_id: str | None = Field(default=None, max_length=128)
-    command_id: str | None = Field(default=None, max_length=128)
-    supersedes_id: str | None = Field(default=None, max_length=128)
+class FilterExpressionContext(StrictModel):
+    source_fields: dict[str, str] | None = None
+    shared_variables: dict[str, str] = Field(default_factory=dict)
 
 
 class ExpressionRequest(StrictModel):
     expression: str = Field(max_length=20000)
+    filter_context: FilterExpressionContext | None = None
 
 
 class RecordsSyncRequest(StrictModel):
@@ -244,56 +241,11 @@ def tasks(request: Request):
     return {"items": items, "total": len(items)}
 
 
-@router.get("/v1/integration/execution/tasks")
-def execution_tasks(request: Request):
-    """Read the same task definitions, projecting only operational metadata."""
-    integration = service(request)
-    items = integration.configurations.list_available()
-    sources = {item["id"]: item for item in integration.sources.sources()}
-    targets = {item["id"]: item for item in integration.targets.list()}
-    return {
-        "items": [
-            {
-                "id": item["id"],
-                "name": item.get("name") or item["id"],
-                "version": item.get("version"),
-                "revision": integration.configurations.get_draft(item["id"])["revision"],
-                "enabled": bool(item.get("enabled")),
-                "status": item.get("status"),
-                "source": {
-                    "id": item["source_id"],
-                    "name": sources.get(item["source_id"], {}).get("name", ""),
-                    "database": item["source_database"],
-                    "connection_available": item["source_id"] in sources,
-                },
-                "source_entities": [
-                    {key: entity.get(key, "") for key in ("kind", "schema", "name", "alias", "key")}
-                    for entity in item.get("source_entities", [])
-                ],
-                "target": {
-                    "id": item.get("target_profile_id", ""),
-                    "name": targets.get(item.get("target_profile_id"), {}).get("name", ""),
-                    "system": item["target_system"],
-                    "type": item["target_type"],
-                    "account": item["target_account"],
-                    "connection_available": item.get("target_profile_id") in targets,
-                    "form_id": default_business_parameters(IntegrationConfig.from_dict(item))["target"]["form_id"],
-                },
-                "target_type": item.get("target_type"),
-                "target_actions": item.get("target_actions", []),
-                "updated_at": item.get("updated_at"),
-            }
-            for item in items
-        ],
-        "total": len(items),
-    }
-
-
-@router.get("/v1/integration/execution/tasks/{task_id}/records")
-def execution_records(
+@router.get("/v1/integration/tasks/{task_id}/records")
+def task_dispatch_records(
     request: Request, task_id: str, limit: int = Query(default=100, ge=1, le=500)
 ):
-    get_config(request, task_id)
+    # Trace durable commands even after the task configuration was deleted.
     return {
         "task_id": task_id,
         "items": service(request).store.integration_execution_records(task_id, limit),
@@ -301,16 +253,7 @@ def execution_records(
     }
 
 
-class CommandReleaseRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    review_token: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
-    mode: Literal["verified_absent", "manual"]
-    reason: str = Field(min_length=4, max_length=1000)
-    confirmation_command_id: str = Field(min_length=1, max_length=128)
-    confirmed_absent: bool
-
-
-@router.get("/v1/integration/execution/tasks/{task_id}/commands/{command_id}/review")
+@router.get("/v1/integration/tasks/{task_id}/commands/{command_id}/review")
 def review_execution_command(request: Request, task_id: str, command_id: str):
     from jev_workspace.core.integrations.command_recovery import review_command
     from jev_workspace.core.services.kingdee import KingdeeRequestError
@@ -322,110 +265,6 @@ def review_execution_command(request: Request, task_id: str, command_id: str):
                             headers={"Cache-Control": "no-store"},
                             content={"error": error.code, "message": str(error), "details": error.details})
     return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
-
-
-@router.post("/v1/integration/execution/tasks/{task_id}/commands/{command_id}/release")
-def release_execution_command(request: Request, task_id: str, command_id: str, payload: CommandReleaseRequest):
-    from jev_workspace.core.integrations.command_recovery import release_command
-    from jev_workspace.core.services.kingdee import KingdeeRequestError
-
-    try:
-        result = release_command(service(request), task_id, command_id, **payload.model_dump())
-    except KingdeeRequestError as error:
-        return JSONResponse(status_code=404 if error.code == "integration_command_not_found" else 409,
-                            headers={"Cache-Control": "no-store"},
-                            content={"error": error.code, "message": str(error), "details": error.details})
-    log_activity(request, "integration", "解除单条重投限制", object_id=command_id,
-                 detail="已保留原命令与处理凭据，未自动重投。")
-    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
-
-
-@router.get("/v1/integration/execution/tasks/{task_id}/query")
-def execution_query(
-    request: Request,
-    task_id: str,
-    record_id: str = Query(min_length=1, max_length=128),
-):
-    result = service(request).query_command_by_task_record(task_id, record_id)
-    if result is None:
-        return {
-            "task_id": task_id,
-            "record_id": record_id,
-            "found": False,
-            "result": None,
-        }
-    return {
-        "task_id": task_id,
-        "record_id": record_id,
-        "found": True,
-        "result": {
-            "command_id": result.get("command_id"),
-            "source_record_id": result.get("source_record_id"),
-            "status": result.get("status"),
-            "kingdee_fid": result.get("kingdee_fid"),
-            "kingdee_bill_no": result.get("kingdee_bill_no"),
-            "kingdee_save_status": result.get("kingdee_save_status"),
-            "kingdee_submit_status": result.get("kingdee_submit_status"),
-            "kingdee_audit_status": result.get("kingdee_audit_status"),
-            "kingdee_query_status": result.get("kingdee_query_status"),
-            "kingdee_document_exists": result.get("kingdee_document_exists"),
-            "kingdee_document_status": result.get("kingdee_document_status"),
-            "kingdee_document_status_name": result.get("kingdee_document_status_name"),
-            "kingdee_status_verified": result.get("kingdee_status_verified"),
-            "error_code": result.get("error_code"),
-            "error_message": result.get("error_message"),
-            "history_count": result.get("history_count"),
-            "has_previous_commands": result.get("has_previous_commands"),
-            "checked_at": result.get("kingdee_status_checked_at"),
-        },
-    }
-
-
-@router.get("/v1/integration/execution/evidence")
-def execution_evidence(
-    request: Request,
-    task_id: str | None = Query(default=None, max_length=128),
-    limit: int = Query(default=100, ge=1, le=500),
-):
-    if task_id:
-        get_config(request, task_id)
-    return {
-        "items": service(request).store.integration_test_evidence(task_id, limit),
-        "task_id": task_id,
-        "limit": limit,
-    }
-
-
-@router.post("/v1/integration/execution/tasks/{task_id}/evidence")
-def add_execution_evidence(
-    request: Request, task_id: str, payload: IntegrationEvidenceRequest
-):
-    config = get_config(request, task_id)
-    if int(config.get("version", 0)) != payload.task_version:
-        raise HTTPException(409, "任务配置版本已改变，请重新载入后再记录联调证据。")
-    if payload.command_id and service(request).store.get(payload.command_id) is None:
-        raise HTTPException(422, "关联的执行记录不存在。")
-    if payload.supersedes_id and not any(
-        item["evidence_id"] == payload.supersedes_id
-        for item in service(request).store.integration_test_evidence(task_id, 500)
-    ):
-        raise HTTPException(422, "要替代的联调证据不存在。")
-    item = service(request).store.add_integration_test_evidence(
-        {
-            "evidence_id": "ev-" + secrets.token_hex(12),
-            "task_id": task_id,
-            "task_version": payload.task_version,
-            **payload.model_dump(),
-            "author": "admin-session",
-            "snapshot": {
-                "task_name": config.get("name") or task_id,
-                "task_status": config.get("status"),
-                "task_enabled": bool(config.get("enabled")),
-            },
-        }
-    )
-    log_activity(request, "integration", "记录联调证据", object_id=task_id)
-    return item
 
 
 @router.post("/v1/integration/tasks/target-fields")
@@ -1123,7 +962,11 @@ def catalog():
 @router.post("/v1/integration/expressions/parse")
 def expression_parse(payload: ExpressionRequest):
     node = parse_expression(payload.expression)
-    return {"node": node.to_dict(), "expression": format_expression(node)}
+    result = {"node": node.to_dict(), "expression": format_expression(node)}
+    if payload.filter_context is not None:
+        context = payload.filter_context
+        result["check"] = check_filter(node, context.source_fields, context.shared_variables)
+    return result
 
 
 def _validate_ocr_rules(rules: dict) -> None:

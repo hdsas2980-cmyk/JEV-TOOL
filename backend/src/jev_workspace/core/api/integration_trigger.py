@@ -76,7 +76,7 @@ def _external_writeback_payload(result: dict, *, include_target_data: bool = Fal
         "kingdee_status_checked_at": result.get("kingdee_status_checked_at"),
         "failed_operation": failed_operation,
         "error_code": result.get("error_code"),
-        "error_message": (rejection_detail or f"目标系统 {failed_operation} 执行失败或结果未确认；请查询命令并核查目标，勿重复创建。") if failed_operation else None,
+        "error_message": (rejection_detail or f"目标系统 {failed_operation} 执行失败或结果未确认；请按本次命令查询目标状态。") if failed_operation else None,
         "nx_writeback_persisted": False,
     }
     if "kingdee_entry_ids" in result:
@@ -98,8 +98,6 @@ def _external_writeback_payload(result: dict, *, include_target_data: bool = Fal
 def _error(error: KingdeeRequestError) -> JSONResponse:
     details = {
         "new_dispatch_started": False,
-        "manual_review_required": error.code in {
-            "unknown_manual_review", "blocked_existing_document", "target_preflight_blocked"},
         **error.details,
     }
     return JSONResponse(status_code=409, headers=NO_STORE, content={
@@ -154,7 +152,8 @@ async def execute_external_task_fixed(
     # Verify current target state using the command's original target binding.
     # This is read-only; a verification failure does not change delivery outcome.
     command_id = result.get("command_id") or result.get("outbox_id")
-    if command_id:
+    completed = result.get("status") in {"saved", "submitted", "audited", "completed"}
+    if command_id and completed:
         try:
             observed = await run_in_threadpool(request.app.state.kingdee_service.query_command, command_id)
             if observed:
@@ -167,7 +166,6 @@ async def execute_external_task_fixed(
         except Exception:  # noqa: BLE001 - delivery result remains authoritative
             result["kingdee_query_status"] = "query_failed"
             result["kingdee_status_verified"] = False
-    completed = result.get("status") in {"saved", "submitted", "audited", "completed"}
     status_code = 200 if completed else 409 if result.get("status") in {"failed", "unknown"} else 202
     return JSONResponse(status_code=status_code, headers=NO_STORE,
                         content=_external_writeback_payload(result))

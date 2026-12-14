@@ -1,11 +1,6 @@
-"""Source-state errors and NX response envelope; business eligibility is task-owned."""
+"""NX writeback envelope; business eligibility is task-owned."""
 from __future__ import annotations
 
-
-class TriggerGuardError(ValueError):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 def command_status(result: dict) -> dict:

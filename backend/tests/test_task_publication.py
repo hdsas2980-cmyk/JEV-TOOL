@@ -97,7 +97,6 @@ def test_new_requires_publish_and_separate_enable(admin, config, monkeypatch):
     assert draft["published_version"] is None and draft["has_unpublished_changes"]
     repo = admin.app.state.kingdee_service.configurations
     assert repo.get(config["id"]) is None and repo.list() == []
-    assert admin.get("/v1/integration/execution/tasks").json()["items"] == []
     assert (
         admin.post(
             URL + "/status", json=dict(token(draft), status="enabled")

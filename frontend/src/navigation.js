@@ -1,25 +1,25 @@
 import {createUuid} from './identifiers.js';
+export const shellModuleOrder = ['home', 'integration', 'collection', 'gateway', 'ocr'];
 export const modules = {
   home: {title: '首页', kicker: '运行概览', nav: [['overview', '运行概览']], requiresAuth: true},
   system: {
     title: '账户安全', kicker: '登录与认证', nav: [['security', '管理安全']], requiresAuth: true, hidden: true
   },
   ocr: {
-    title: 'OCR识别', kicker: '影像识别', nav: [['overview', 'API接口'], ['templates', '模板列表'], ['logs', '日志']], requiresAuth: true
+    title: 'OCR识别', landing: 'templates', kicker: '影像识别', nav: [['templates', '模板列表'], ['logs', '日志'], ['overview', '接口说明']], requiresAuth: true
   },
-  collection: {title: '采集服务', kicker: '来源接入与持久化', nav: [['apis', 'API接口'], ['sources', '来源数据'], ['targets', '目标数据'], ['tasks', '采集列表'], ['runs', '采集日志']], requiresAuth: true},
+  collection: {title: '采集服务', landing: 'tasks', kicker: '来源接入与持久化', nav: [['sources', '来源数据'], ['targets', '目标数据'], ['tasks', '采集列表'], ['runs', '采集日志'], ['apis', '接口说明']], requiresAuth: true},
   integration: {
-    title: '集成服务', kicker: '来源到目标', nav: [['overview', 'API接口'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志']], requiresAuth: true
+    title: '集成服务', landing: 'tasks', kicker: '来源到目标', nav: [['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志'], ['overview', '接口说明']], secondaryNav: [['records','执行记录']], requiresAuth: true
   },
   gateway: {
-    title: '网关服务', kicker: '统一对外调用', nav: [['apis', 'SQL API'], ['modules', '模块接口'], ['sources', '数据源'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志']], requiresAuth: true
-  },
-  execution: {
-    title: '集成执行', kicker: '任务运行与联调', nav: [['tasks', '任务状态'], ['records', '执行记录'], ['evidence', '联调留痕']], requiresAuth: true
+    title: '网关服务', landing: 'apis', kicker: '统一对外调用', nav: [['apis', '接口管理'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志'], ['modules', '接口总览']], secondaryNav: [['sources','数据源']], requiresAuth: true
   }
 };
 
 const aliases = {print: 'system', interfaces: 'system', attendance: 'collection'};
+const leafPages = items => items.flatMap(item => item[2]?.length ? leafPages(item[2]) : [item]);
+const routePages = ({nav, secondaryNav = []}) => [...leafPages(nav), ...secondaryNav];
 export function normalizeRoute(value = {}) {
   if(value.module==='attendance') value={...value,module:'collection',context:value.context==='logs'?'runs':'tasks'};
   const module = aliases[value.module] || value.module;
@@ -28,12 +28,13 @@ export function normalizeRoute(value = {}) {
   if(id==='collection'&&['applications','databases'].includes(requestedContext))requestedContext='sources';
   if(id==='collection'&&requestedContext==='logs')requestedContext='runs';
   const hiddenCollectionContext=id==='collection'&&requestedContext==='principals';
-  const context = hiddenCollectionContext||modules[id].nav.some(([key]) => key === requestedContext) ? requestedContext : modules[id].nav[0][0];
+  const pages = routePages(modules[id]);
+  const fallback = id === 'gateway' ? modules[id].landing : pages[0][0];
+  const context = hiddenCollectionContext||pages.some(([key]) => key === requestedContext) ? requestedContext : fallback;
+  if (id === 'integration' && context === 'records' && !value.task) return {module:id, context:'tasks'};
   const route = {module: id, context};
-  if ((id === 'execution' && context !== 'tasks') || (id === 'integration' && context === 'logs')) {
+  if (id === 'integration' && ['records','logs'].includes(context)) {
     if (value.task) route.task = String(value.task).slice(0, 200);
-    const version = Number(value.version);
-    if (route.task && Number.isSafeInteger(version) && version > 0) route.version = version;
   }
   if (id === 'gateway' && context === 'apis' && value.editor) route.editor = String(value.editor).slice(0, 200);
   return route;
@@ -42,12 +43,11 @@ export function parseRoute(hash = '') {
   const [path, query = ''] = String(hash).replace(/^#/, '').split('?');
   const [module, context] = path.split('/');
   const params = new URLSearchParams(query);
-  return normalizeRoute({module, context, task: params.get('task'), version: params.get('version'), editor: params.get('edit')});
+  return normalizeRoute({module, context, task: params.get('task'), editor: params.get('edit')});
 }
 export function routeHash(value) {
   const route = normalizeRoute(value), params = new URLSearchParams();
   if (route.task) params.set('task', route.task);
-  if (route.version) params.set('version', route.version);
   if (route.editor) params.set('edit', route.editor);
   const query = params.toString();
   return `#${route.module}/${route.context}${query ? '?' + query : ''}`;
@@ -56,16 +56,21 @@ export function routeLabel(value) {
   const route = normalizeRoute(value);
   if (route.editor) return route.editor === 'new' ? '创建 API' : '编辑 API';
   if (route.module === 'collection' && route.context === 'principals') return '采集账户';
-  return modules[route.module].nav.find(([key]) => key === route.context)[1];
+  if (route.module === 'integration' && route.context === 'logs' && route.task) return '任务活动';
+  return routePages(modules[route.module]).find(([key]) => key === route.context)[1];
+}
+export function moduleLanding(module) {
+  return normalizeRoute({module, context: Object.hasOwn(modules, module) ? modules[module].landing : undefined});
 }
 export function parentRoute(value) {
   const route = normalizeRoute(value);
   if (route.editor) return {module: 'gateway', context: 'apis'};
-  if (route.module === 'execution' && route.context !== 'tasks') return {module: 'execution', context: 'tasks'};
-  if (route.module === 'integration' && route.context === 'logs' && route.task) return {module: 'integration', context: 'tasks'};
+  if (route.module === 'integration') {
+    if (route.context === 'records' || (route.context === 'logs' && route.task)) return {module:'integration', context:'tasks'};
+  }
   if(route.module==='collection'&&route.context==='principals')return {module:'collection',context:'sources'};
   if(route.module==='collection'&&route.context==='runs')return {module:'collection',context:'tasks'};
-  const first = modules[route.module].nav[0][0];
+  const first = route.module === 'gateway' ? modules.gateway.landing : routePages(modules[route.module])[0][0];
   return route.context === first ? {module: 'home', context: 'overview'} : {module: route.module, context: first};
 }
 
@@ -76,14 +81,18 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
   let current = valid(saved) && routeHash(saved.route) === routeHash(initial) ? {...saved, route: initial} : {
     jevNavigation: 1, session: createUuid(win.crypto), index: 0, route: initial, parent: null, view: {},
   };
-  const views = new Map();
+  const views = new Map(), entryViews = new Map();
+  const entryKey = entry => `${entry.index}:${routeHash(entry.route)}`;
   let restoring = false, traversing = false, queued = null;
   const drain = () => { traversing=false; const next=queued; queued=null; if(next)queueMicrotask(()=>navigate(next.value,next.options)); };
   win.history.replaceState(current, '', routeHash(current.route));
   if ('scrollRestoration' in win.history) win.history.scrollRestoration = 'manual';
   const remember = () => {
-    current = {...current, view: capture()};
-    views.set(routeHash(current.route), current.view);
+    const view = capture();
+    if (view === undefined) return; // A pending route may not replace the last rendered view.
+    current = {...current, view};
+    views.set(routeHash(current.route), view);
+    entryViews.set(entryKey(current), view);
   };
   const apply = next => {
     current = next;
@@ -99,6 +108,8 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
     const view = views.get(routeHash(route)) || (route.module === 'gateway' && current.route.module === 'gateway' ? current.view : {});
     const next = {jevNavigation: 1, session: current.session, index: current.index + (replace ? 0 : 1), route,
       parent: replace ? current.parent : current.route, view};
+    // Pushing after Back discards the old forward branch (its indexes may be reused).
+    for (const key of entryViews.keys()) if (Number(key.split(':', 1)[0]) >= next.index) entryViews.delete(key);
     win.history[replace ? 'replaceState' : 'pushState'](next, '', routeHash(route));
     apply(next);
     return true;
@@ -121,7 +132,7 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
       return;
     }
     remember();
-    next.view = views.get(routeHash(route)) || next.view;
+    next.view = known ? entryViews.get(entryKey(next)) || next.view : views.get(routeHash(route)) || next.view;
     win.history.replaceState(next, '', routeHash(route));
     apply(next);drain();
   }
@@ -130,7 +141,7 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
   return {
     get route() { return current.route; },
     get view() { return current.view || {}; },
-    get parent() { return current.parent || parentRoute(current.route); },
+    get parent() { return current.parent ? normalizeRoute(current.parent) : parentRoute(current.route); },
     navigate,
     checkpoint(){if(traversing||restoring)return;remember();win.history.replaceState(current,'',routeHash(current.route));},
     back() {
@@ -139,5 +150,21 @@ export function createNavigation({window: win, capture = () => ({}), canLeave = 
       else navigate(parentRoute(current.route), {replace: true});
     },
     dispose() { win.removeEventListener('popstate', traverse); win.removeEventListener('hashchange', traverse); },
+  };
+}
+
+// Share only pending page reads; navigation decides separately whether to accept a result.
+export function createReadCoalescer() {
+  const pending = new Map();
+  return {
+    run(key, read) {
+      if (pending.has(key)) return pending.get(key);
+      const result = Promise.resolve().then(read).finally(() => {
+        if (pending.get(key) === result) pending.delete(key);
+      });
+      pending.set(key, result);
+      return result;
+    },
+    clear() { pending.clear(); },
   };
 }

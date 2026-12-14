@@ -123,10 +123,6 @@ def main() -> int:
                         "AND (source_record_id IS NULL OR source_record_id='')",
                         (item["source_record_id"], item["outbox_id"]),
                     )
-                connection.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_task_record "
-                    "ON kingdee_outbox(source_system, source_record_id, created_at DESC)"
-                )
             if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("database quick_check failed after backfill")
 

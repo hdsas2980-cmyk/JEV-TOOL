@@ -73,6 +73,13 @@ def electron_file(relative):
     return relative in ELECTRON_FILES or bool(re.fullmatch(r"locales/[A-Za-z0-9-]+\.pak", relative))
 
 
+PREPARED_METADATA = frozenset({
+    "BUILD-IDENTITY.json", "SOURCE-STATE.json", "DELIVERY-STATE.json", "SIGNING-STATUS.json",
+    "SBOM.cyclonedx.json", "RUNTIME-CONTENTS.json", "PUBLIC-DATABASE.json", "README.md",
+    "requirements-production.lock", "gateway-editor-third-party-notices.txt", "Set-JevProductionAcl.ps1",
+})
+
+
 def immutable(relative):
     p = safe_relative(relative)
     if relative in {"initial-data/sqlite.db", "initial-data/manifest.json"}:
@@ -211,7 +218,8 @@ class ReleaseStore:
         seen = set()
         for row in rows:
             rel = row.get("path", "")
-            if not immutable(rel) or rel.casefold() in seen or not re.fullmatch("[0-9a-f]{64}", row.get("sha256", "")):
+            allowed = immutable(rel) or (value.get("prepared_installation") is True and rel in PREPARED_METADATA)
+            if not allowed or rel.casefold() in seen or not re.fullmatch("[0-9a-f]{64}", row.get("sha256", "")):
                 raise ReleaseError("版本清单存在非白名单、重复或非法文件。")
             if type(row.get("bytes")) is not int or row["bytes"] < 0:
                 raise ReleaseError("版本清单大小无效。")
@@ -235,7 +243,12 @@ class ReleaseStore:
         payload = self.payload(release_id)
         files_in(payload)  # checks every descendant for reparse points
         actual = {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()}
-        if actual != {r["path"] for r in value["files"]}:
+        expected = {r["path"] for r in value["files"]}
+        if value.get("prepared_installation") is True and "SHA256SUMS.json" in actual:
+            if read_json(payload / "SHA256SUMS.json") != value["files"]:
+                raise ReleaseError("发布校验文件与安装清单不一致。")
+            actual.remove("SHA256SUMS.json")
+        if actual != expected:
             raise ReleaseError("版本文件集合漂移；拒绝启动。")
         for row in value["files"]:
             p = no_links(payload / row["path"])
@@ -262,9 +275,11 @@ class ReleaseStore:
                 tmp.unlink(missing_ok=True)
         return obj
 
-    def register(self, bundle, release_id=None, label=None):
+    def register(self, bundle, release_id=None, label=None, *, prepared_installation=False):
         bundle = no_links(bundle)
         release_id = identifier(release_id or bundle.parent.name)
+        if prepared_installation and not self.installed:
+            raise ReleaseError("预装清单只允许用于独立安装根。")
         destination = no_links(self.release_root / release_id)
         if destination.exists():
             raise ReleaseError("版本ID已存在，禁止原地覆盖；请生成新版本。")
@@ -273,6 +288,8 @@ class ReleaseStore:
         if not (runtime.is_file() or legacy.is_file()) or not (bundle / "frontend/index.html").is_file():
             raise ReleaseError("来源不是完整JEV可执行发布包。")
         selected = files_in(bundle)
+        if prepared_installation:
+            selected = sorted(selected + [(name, bundle / name) for name in PREPARED_METADATA if (bundle / name).is_file()])
         sums_path = bundle / "SHA256SUMS.json"
         if not sums_path.is_file():
             raise ReleaseError("缺少来源SHA256SUMS.json，不能作为已验证候选导入。")
@@ -298,12 +315,14 @@ class ReleaseStore:
             from .seed import validate_seed
             validate_seed(bundle)
         manifest = {"format": "jev-release-v1", "release_id": release_id, "label": label or release_id,
-                    "registered_at": stamp(), "source_bundle": str(bundle), "files": rows,
+                    "registered_at": stamp(), "source_bundle": (f"app/{release_id}/payload" if prepared_installation else str(bundle)), "files": rows,
                     "content_hash": identity(rows), "logical_bytes": sum(r["bytes"] for r in rows),
                     "managed_protocol": build.get("managed_protocol", 0), "data_contract": build.get("data_contract"),
                     "capabilities": build.get("capabilities", []),
                     "source": build.get("source", {"status": "legacy_unknown"}),
                     "verification": build.get("verification", "legacy_checksums_only")}
+        if prepared_installation:
+            manifest["prepared_installation"] = True
         manifest["metadata_hash"] = identity(manifest)
         staging = no_links(self.release_root / (".staging-" + uuid.uuid4().hex))
         staging.mkdir()

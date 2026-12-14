@@ -53,3 +53,13 @@ test('gateway owns a scroll surface and visible result toggle without global ove
   assert.match(css,/\.btn\.quiet\.primary\{color:var\(--green\);background:var\(--color-primary-soft\)/);
   assert.match(main,/if \(module === 'gateway'\) \{ setStatus\('网关异常'/);
 });
+
+
+test('mobile SQL API list has labeled cards with visible CRUD actions',()=>{
+ const workspace=fs.readFileSync(new URL('../src/gateway/workspace.js',import.meta.url),'utf8');
+ const css=fs.readFileSync(new URL('../src/gateway/styles.css',import.meta.url),'utf8');
+ for(const label of ['接口名称','访问路径','数据源 / 分组','状态','权限','操作'])assert.ok(workspace.includes(`data-label="${label}"`));
+ assert.match(workspace,/<td class="api-row-actions" data-label="操作">/);
+ for(const action of ['edit-api','toggle-api','test-api','detail-api'])assert.ok(workspace.includes(`'${action}'`));
+ assert.match(css,/@media\(max-width:640px\)[\s\S]*?\.api-list-table tbody td\.api-row-actions\{display:block/);
+});

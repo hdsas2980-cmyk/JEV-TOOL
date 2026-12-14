@@ -8,13 +8,13 @@
 - `scripts/integration_regression_fixture.py`：JEV_REG_YYYYMMDD_HHMMSS隔离库、参数化写入、明确复制差异；不是NX API创建或过账。
 - `scripts/integration_live_execute.py`：明确allow-target-write、host/account/username保护，JWT→真实ASGI网关→来源→目标；写前durable marker，禁止重定向/无关目标操作。不启动调度器，不假称验证了网络入口及NX事件。
 - `scripts/integration_live_diagnostics.py`：引用校验、错误分类、目标字段/分组比较。
-- `scripts/integration_live_verify.py`：回读身份、字段、应付价格、真实网关幂等重放；readonly传输拒绝任何意外目标写入。需显式传入已核实actor-id，不写死账户内码。
+- `scripts/integration_live_verify.py`：回读身份、字段、应付价格、真实网关原命令 GET 回查；readonly传输拒绝任何意外目标写入。需显式传入已核实actor-id，不写死账户内码。
 - `scripts/integration_live_recheck.py`：查询原命令绑定及目标，不重投。
 - `scripts/integration_live_payable.py`：按真实来源ID/分录关联核对下游应付价格。
 
-先基础资料与引用，再入库/出库，最后关联下游和重复请求。目标before必须明确not_found才能称新样本；错误/超时不是不存在。未发布草稿不为凑覆盖率自动发布。新批次数据库不会使旧目标编号变新。
+先基础资料与引用，再入库/出库，最后关联下游和原命令回查。目标before必须明确not_found才能称新样本；错误/超时不是不存在。未发布草稿不为凑覆盖率自动发布。新批次数据库不会使旧目标编号变新。
 
-通过须有：预检、实际HTTP/业务操作结果、目标最终状态、已提交字段、身份范围、原来源不变、成功幂等无新写。原始execution失败保留，用新的verification文件追加复核。
+通过须有：预检、实际HTTP/业务操作结果、目标最终状态、已提交字段、身份范围、原来源不变、原命令 GET 回查无新写。原始execution失败保留，用新的verification文件追加复核。
 
 ## 权威数据与交付
 

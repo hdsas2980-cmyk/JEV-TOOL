@@ -26,7 +26,7 @@ const BASIC_GLOBAL_PARAMETER_KEYS=new Set(['mapping.business_type','mapping.stoc
 const currentType=()=>ui?.targetMetadata?.code===draft?.target_type&&ui.targetMetadata.profile_id===draft.target_profile_id&&ui.targetMetadata.account_id===draft.target_account?ui.targetMetadata:catalog.types?.find(t=>t.code===draft.target_type)||{code:draft.target_type,label:TARGET_TYPES.find(([code])=>code===draft.target_type)?.[1]||draft.target_type,fields:[],action_chains:[]};
 const connectionChoices=(kind)=>connections[kind].map(item=>({value:item.id,label:connections[kind].filter(other=>(other.name||other.id)===(item.name||item.id)).length>1?`${item.name||item.id} · ${item.id}`:item.name||item.id,description:kind==='targets'?`账套ID：${item.account_id||'未配置'}`:`数据库：${item.database||'未配置'}`}));
 const safeExpression=node=>{try{return expressionText(node);}catch{return '[当前节点需人工核对，原值已保留]';}};
-const feedback=(message,error=false,silent=false)=>{ui.feedback=message;ui.feedbackError=error;const node=$('#editor-feedback');if(node){node.textContent=message;node.title=message;node.classList.toggle('error-text',error);}if(!silent)notifyFeedback(message,error);};
+const feedback=(message,error=false,silent=false)=>{ui.feedback=message;ui.feedbackError=error;const node=$('#editor-feedback');if(node){node.hidden=!message;node.textContent=message;node.title=message;node.classList.toggle('error-text',error);}if(!silent&&!dialog?.open)notifyFeedback(message,error);};
 const backendIssues=result=>Array.isArray(result?.issues)?result.issues.filter(item=>item?.message):[];
 const issueStep=item=>steps.some(([id])=>id===item?.step)?item.step:'preview';
 const issueText=item=>{
@@ -35,15 +35,19 @@ const issueText=item=>{
   return `${label}${field}：${item.message}`;
 };
 function changed(){
-  ui.revision++;const discard=$('[data-action="discard-local"]');if(discard)discard.hidden=false;const publish=$('[data-action="publish"]');if(publish)publish.disabled=true;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError)feedback('有未保存修改',false,true);updateSteps();
+  ui.revision++;const discard=$('[data-action="discard-local"]');if(discard)discard.hidden=false;const publish=$('[data-action="publish"]');if(publish)publish.disabled=true;ui.validation=null;ui.preview=null;ui.previewError='';ui.reviewVisible=false;if(!ui.feedbackError||$('#step-validation-summary,[data-task-issue]'))feedback('有未保存修改',false,true);clearStepIssues();updateSteps();
 }
 function field(label,path,value,{readonly=false,required=false,type='text',hint=''}={}){
-  return `<label class="editor-field" for="task-field-${esc(path)}"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}${helpTip(label,hint)}</span><input id="task-field-${esc(path)}" type="${type}" data-path="${esc(path)}" value="${esc(value)}" ${readonly?'readonly':''} ${required?'required':''}></label>`;
+  return `<label class="editor-field" for="task-field-${esc(path)}"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}${helpTip(label,hint)}</span><input id="task-field-${esc(path)}" type="${type}" data-path="${esc(path)}" value="${esc(value)}" ${readonly?'readonly data-task-readonly':''} ${required?'required':''}></label>`;
+}
+function textarea(label,path,value,{hint=''}={}){
+  return `<label class="editor-field" for="task-field-${esc(path)}"><span>${esc(label)}${helpTip(label,hint)}</span><textarea id="task-field-${esc(path)}" data-path="${esc(path)}" rows="3">
+${esc(value)}</textarea></label>`;
 }
 function select(label,path,value,items,required=false){
   const choices=items.map(x=>Array.isArray(x)?{value:x[0],label:x[1]}:x);
   if(value!=='' && value!==undefined && !choices.some(i=>String(i.value)===String(value)))choices.unshift({value,label:`${value}（已保存值）`});
-  return `<label class="editor-field"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}</span><select data-path="${esc(path)}"><option value="">请选择</option>${choices.map(i=>`<option value="${esc(i.value)}" ${String(value)===String(i.value)?'selected':''}>${esc(i.label||i.value)}</option>`).join('')}</select></label>`;
+  return `<label class="editor-field"><span>${esc(label)}${required?'<b class="required-mark"> *</b>':''}</span><select id="task-field-${esc(path)}" data-path="${esc(path)}" ${required?'aria-required="true"':''}><option value="">请选择</option>${choices.map(i=>`<option value="${esc(i.value)}" ${String(value)===String(i.value)?'selected':''}>${esc(i.label||i.value)}</option>`).join('')}</select></label>`;
 }
 const pick=(label,value,attrs='',disabled=false)=>`<button type="button" class="picker-trigger" ${attrs} ${disabled?'disabled':''} title="${esc(value || label)}"><span>${esc(value || label)}</span>${icon('search',14)}</button>`;
 const cardHead=(title,detail='',badge='',actions='')=>`<div class="editor-section-head"><div><h3>${esc(title)}${helpTip(title,detail)}</h3></div><div class="editor-section-head-side">${badge?`<span class="tag tag-muted">${esc(badge)}</span>`:''}${actions}</div></div>`;
@@ -120,8 +124,16 @@ function accountGlobalValues(){
   },'当前账套组织目录',`选中当前账套组织；目标连接变更后需从新账套重新选择，引用本身保持不变。`,`target.organization:selected`);
   return values;
 }
-function expressionOptions({filter=false}={}){return {fields:sourceFields(),variables:variables(),functions:catalog.functions||[],globalValues:filter?[]:accountGlobalValues()};}
-function issues(){const complete=!ui.sourceError&&!columnErrors.size&&draft.source_entities?.length&&draft.source_entities.every(entity=>columns.has(entityIdentity(entity)));const verifiedKeys=complete?Object.fromEntries((draft.source_entities||[]).filter(entity=>entity.kind==='table').map(entity=>[entityIdentity(entity),(keyCandidates.get(entityIdentity(entity))||[]).filter(item=>!String(item.columns||'').includes(',')).map(item=>String(item.columns||''))])):undefined;const result=localIssues(draft,{type:currentType(),filterError:ui.filterError,filterPending:ui.filterDirty && Boolean(ui.filterText.trim()),availableFields:complete?sourceFields().map(item=>item.value):undefined,uniqueKeyCandidates:verifiedKeys,sharedVariableNodes:ui.dependencyReview?.shared_nodes,dependencyIssues:ui.dependencyReview?.issues||[]});if(ui.sourceError||columnErrors.size)result.push({step:'source',field:'source_metadata',message:'来源目录未完整读取，无法核实字段依赖；请重新读取目录或检查来源连接。'});return result;}
+function sourceDirectoryComplete(){return !ui.sourceError&&!columnErrors.size&&Boolean(draft.source_entities?.length)&&draft.source_entities.every(entity=>columns.get(entityIdentity(entity))?.length);}
+function expressionOptions({filter=false}={}){
+  const fields=sourceFields(),variableItems=variables();
+  const filterContext=filter?{
+    source_fields:sourceDirectoryComplete()?Object.fromEntries(fields.map(item=>[item.value,item.type])):null,
+    shared_variables:Object.fromEntries(variableItems.filter(item=>item.value.startsWith('任务.')&&item.type).map(item=>[item.value,item.type]))
+  }:undefined;
+  return {fields,variables:variableItems,functions:catalog.functions||[],globalValues:filter?[]:accountGlobalValues(),filterContext};
+}
+function issues(){const complete=sourceDirectoryComplete();const verifiedKeys=complete?Object.fromEntries((draft.source_entities||[]).filter(entity=>entity.kind==='table').map(entity=>[entityIdentity(entity),(keyCandidates.get(entityIdentity(entity))||[]).filter(item=>!String(item.columns||'').includes(',')).map(item=>String(item.columns||''))])):undefined;const result=localIssues(draft,{type:currentType(),filterError:ui.filterError,filterPending:ui.filterDirty && Boolean(ui.filterText.trim()),availableFields:complete?sourceFields().map(item=>item.value):undefined,uniqueKeyCandidates:verifiedKeys,sharedVariableNodes:ui.dependencyReview?.shared_nodes,dependencyIssues:ui.dependencyReview?.issues||[]});if(ui.sourceError||columnErrors.size)result.push({step:'source',field:'source_metadata',message:'来源目录未完整读取，无法核实字段依赖；请重新读取目录或检查来源连接。'});return result;}
 function setPath(path,value){const previous=path.split('/').reduce((object,key)=>object?.[key],draft);if(Object.is(previous,value))return;setConfigPath(draft,path,value);}
 async function reviewDependencies(){
   const epoch=openEpoch,signature=JSON.stringify(draft),result=await api.integration.dependencies(cleanConfig(draft));
@@ -190,27 +202,30 @@ function ensure(){
   });
 }
 function shell(){
-  dialog.innerHTML=`<div class="task-editor-shell${ui.readOnlyOnly?' readonly-mode':''}"><header class="editor-head"><h2 id="editor-title">${ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务'}</h2><div class="editor-progress"><span data-progress-text></span><progress max="5" value="0" aria-label="配置检查进度"></progress><span data-issue-count></span></div><div class="editor-window-actions"><span class="tag tag-muted">${draft.published_version==null?'':draft.enabled?'已启用 · ':'已停用 · '}${esc(publicationSummary(draft))}</span><button type="button" class="icon-close" data-action="collapse" aria-label="收起任务草稿" title="收起草稿">${icon('minimize')}</button><button type="button" class="icon-close" data-action="maximize" aria-label="最大化或还原编辑器" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-action="close" aria-label="关闭编辑器">${icon('close')}</button></div></header><nav class="editor-steps" aria-label="集成配置步骤">${steps.map(([id,label],i)=>`<button type="button" class="editor-step" data-step="${id}"><b>${i+1}</b><span><strong>${label}</strong><small data-step-label="${id}">待配置</small></span></button>`).join('')}</nav><section class="editor-body"><div id="editor-content" class="editor-scroll"></div></section><footer class="editor-foot"><span id="editor-feedback" class="editor-feedback" role="status"></span><div class="editor-actions"><button type="button" class="button secondary" data-action="discard-local" hidden>放弃本次修改</button><button type="button" class="button secondary" data-action="check-step">检查本步</button><button type="button" class="button secondary" data-action="prev">上一步</button><button type="button" class="button primary" data-action="next">下一步${icon('arrow',16)}</button><button type="button" class="button secondary" data-action="save">保存草稿</button><button type="button" class="button secondary" data-action="save-close">保存并返回</button><button type="button" class="button primary" data-action="publish">发布</button><button type="button" class="button secondary" data-action="discard-draft">放弃草稿修改</button></div></footer></div>`;
+  dialog.innerHTML=`<div class="task-editor-shell${ui.readOnlyOnly?' readonly-mode':''}">
+    <header class="editor-head"><div class="task-editor-caption"><h2 id="editor-title">${ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务'}</h2>${draft.name?`<span class="task-editor-name" title="${esc(draft.name)}">${esc(draft.name)}</span>`:''}</div><div class="editor-window-actions"><span class="tag tag-muted">${draft.published_version==null?'':draft.enabled?'已启用 · ':'已停用 · '}${esc(publicationSummary(draft))}</span><button type="button" class="icon-close" data-action="collapse" aria-label="收起任务草稿" title="收起草稿">${icon('minimize')}</button><button type="button" class="icon-close" data-action="maximize" aria-label="最大化或还原编辑器" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-action="close" aria-label="关闭编辑器" title="返回任务列表">${icon('close')}</button></div></header>
+    <nav class="editor-steps" aria-label="集成配置步骤">${steps.map(([id,label],i)=>`<button type="button" class="editor-step" data-step="${id}" aria-describedby="task-step-status-${id}"><b aria-hidden="true">${i+1}</b><strong>${label}</strong><small id="task-step-status-${id}" class="task-step-status" data-step-label="${id}">待配置</small></button>`).join('')}</nav>
+    <section class="editor-body"><div id="editor-content" class="editor-scroll"></div></section>
+    <footer class="editor-foot"><div class="editor-actions"><div class="task-footer-group"><button type="button" class="button secondary" data-action="check-step">检查本步</button><button type="button" class="button secondary" data-action="save">保存草稿</button><details class="task-more-actions"><summary class="button secondary">更多</summary><div class="task-more-panel"><button type="button" class="button secondary" data-action="save-close">保存并返回</button><button type="button" class="button secondary" data-action="discard-local" hidden>放弃本次修改</button><button type="button" class="button secondary" data-action="discard-draft">放弃草稿修改</button></div></details></div><span id="editor-feedback" class="editor-feedback" role="status"></span><div class="task-footer-group task-footer-navigation"><button type="button" class="button secondary" data-action="prev">上一步</button><button type="button" class="button primary" data-action="next">下一步${icon('arrow',16)}</button><button type="button" class="button primary" data-action="publish">发布</button></div></div></footer>
+  </div>`;
 }
 function updateSteps(){
   if(!draft || !$('#editor-title'))return;
-  const all=issues();let done=0;
+  const all=[...issues(),...backendIssues(ui.validation)];
   steps.forEach(([id],index)=>{
-    const count=all.filter(i=>i.step===id).length;
+    const count=all.filter(i=>issueStep(i)===id).length;
     const complete=stepComplete(id,{issueCount:count,validation:ui.validation});
-    if(complete)done++;
     const b=$(`[data-step="${id}"]`);b.classList.toggle('active',ui.step===id);b.classList.toggle('completed',complete);b.classList.toggle('error',count>0 && (ui.visited.has(id)||ui.reviewVisible));b.setAttribute('aria-current',ui.step===id?'step':'false');
     b.querySelector('b').innerHTML=complete?icon('check',14):index+1;
     b.querySelector('small').textContent=id==='preview'?(ui.validation?ui.validation.valid?(ui.validation.ready_for_enable===false?'可保存，待确认':'结构通过'):'校验未通过':ui.isNew||ui.revision?'保存后可检查':'可检查'):count?`${count} 项待完善`:id==='filters'&&!ui.filterText.trim()?'无附加条件':'已填写';
   });
-  $('[data-progress-text]').textContent=`填写检查 ${done} / 5`;$('progress').value=done;$('[data-issue-count]').textContent=all.length?`${all.length} 项待处理`:'填写完整，仍需后端校验';
 }
 function render(){
   expressionController?.dispose();expressionController=null;if(!draft)return;
   const previousStep=ui.renderedStep;
   const sameStep=previousStep===ui.step;
   const oldScroll=sameStep?($('.editor-scroll')?.scrollTop||0):0;
-  const details=sameStep?[...dialog.querySelectorAll('#editor-content details')].map(node=>node.open):[];
+  const details=sameStep?new Map([...dialog.querySelectorAll('[data-task-disclosure]')].map(node=>[node.dataset.taskDisclosure,node.open])):new Map();
   const innerScroll=sameStep?[...dialog.querySelectorAll('.source-viewport,.mapping-viewport,.table-scroll')].map(node=>({top:node.scrollTop,left:node.scrollLeft})):[];
   const focusedPath=sameStep?document.activeElement?.dataset?.path:null;
   ui.renderedStep=ui.step;
@@ -218,11 +233,12 @@ function render(){
   $('#editor-title').textContent=ui.readOnlyOnly?'核查任务':ui.isNew?'新建任务':'编辑任务';
   const index=steps.findIndex(([id])=>id===ui.step);
   $('[data-action="prev"]').disabled=index<=0;
-  $('[data-action="prev"]').hidden=ui.readOnlyOnly;
+  $('[data-action="prev"]').hidden=ui.readOnlyOnly||index<=0;
   $('[data-action="next"]').hidden=ui.readOnlyOnly||ui.step==='preview'||ui.step==='readonly';
   $('[data-action="save"]').hidden=ui.readOnlyOnly;
   $('[data-action="save-close"]').hidden=ui.readOnlyOnly;
-  $('[data-action="publish"]').hidden=ui.readOnlyOnly;
+  $('[data-action="publish"]').hidden=ui.readOnlyOnly||ui.step!=='preview';
+  $('.task-more-actions').hidden=ui.readOnlyOnly;
   $('[data-action="publish"]').disabled=ui.isNew||Boolean(ui.revision)||!draft.has_unpublished_changes;
   $('[data-action="publish"]').title=ui.isNew||ui.revision?'请先保存当前草稿':'校验后发布；不自动启用任务';
   $('[data-action="discard-local"]').hidden=ui.readOnlyOnly||!ui.revision;
@@ -231,15 +247,19 @@ function render(){
   $('[data-action="check-step"]').hidden=ui.readOnlyOnly;
   $('[data-action="check-step"]').disabled=false;
   $('[data-action="check-step"]').title='只检查当前配置，不执行目标写入。';
-  if(ui.readOnlyOnly){$('.editor-steps').hidden=true;$('.editor-progress').hidden=true;}
+  if(ui.readOnlyOnly)$('.editor-steps').hidden=true;
   const body=ui.step==='basic'?renderBasic():ui.step==='source'?renderSource():ui.step==='filters'?renderFilters():ui.step==='mapping'?renderMapping():ui.step==='readonly'?renderReadonly():renderPreview();
   $('#editor-content').innerHTML=body;
-  dialog.querySelectorAll('#editor-content details').forEach((node,i)=>{if(details[i]!==undefined)node.open=details[i];});
+  dialog.querySelectorAll('[data-task-disclosure]').forEach(node=>{if(details.has(node.dataset.taskDisclosure))node.open=details.get(node.dataset.taskDisclosure);});
   dialog.querySelectorAll('.source-viewport,.mapping-viewport,.table-scroll').forEach((node,i)=>{if(innerScroll[i]){node.scrollTop=innerScroll[i].top;node.scrollLeft=innerScroll[i].left;}});
   if(focusedPath)dialog.querySelector(`[data-path="${CSS.escape(focusedPath)}"]`)?.focus({preventScroll:true});
   const scroll=$('.editor-scroll');if(scroll)scroll.scrollTop=oldScroll;
-  if(ui.step==='filters')expressionController=mountExpression($('#filter-expression'),{...expressionOptions({filter:true}),text:ui.filterText,filter:true,onChange:text=>{ui.filterText=text;ui.filterDirty=true;ui.filterError='';changed();},onParsed:(node,text)=>{draft.filters=node?[node]:[];ui.filterText=text;ui.filterDirty=false;ui.filterError='';changed();updateSteps();}});
-  if(ui.reviewVisible&&ui.step!=='preview')showIssues(ui.step);
+  if(ui.step==='filters')expressionController=mountExpression($('#filter-expression'),{...expressionOptions({filter:true}),text:ui.filterText,filter:true,onChange:text=>{ui.filterText=text;ui.filterDirty=true;ui.filterError='';changed();},onParsed:(node,text)=>{
+    const edited=ui.filterDirty;ui.filterError='';
+    if(edited){draft.filters=node?[node]:[];ui.filterText=text;ui.filterDirty=false;changed();}
+    else updateSteps();
+  },onParseError:message=>{ui.filterError=message;updateSteps();}});
+  if(ui.step!=='preview'&&(ui.reviewVisible||backendIssues(ui.validation).some(item=>issueStep(item)===ui.step)))showIssues(ui.step);
 }
 function scheduleSelect(){
   const presets=[['每隔 15 分钟','每隔 15 分钟'],['每隔 2 小时','每隔 2 小时'],['每天 08:30','每天 08:30']];
@@ -249,12 +269,15 @@ function scheduleSelect(){
 function renderBasic(){
   const source=connections.sources.find(item=>item.id===draft.source_id),target=connections.targets.find(item=>item.id===draft.target_profile_id),type=currentType();
   const linkCard=(kind,item)=>{
-    const isSource=kind==='source', list=connections[isSource?'sources':'targets'];
-    const selectedId=isSource?draft.source_id:draft.target_profile_id;
+    const isSource=kind==='source', label=isSource?'来源':'目标', selectedId=isSource?draft.source_id:draft.target_profile_id;
+    const test=ui[kind+'Test'], loadError=ui.loadErrors.find(message=>message.startsWith(`${label}连接：`));
+    const unavailable=selectedId&&!item&&!loadError?`当前${label}连接不在目录中，请重新选择。`:'';
+    const missingPassword=item&&!item.password_saved?`未配置密码，请到${label}连接页补充。`:'';
     const account=item?.account_id||draft.target_account||'';
-    return `<section class="editor-section connection-summary" data-symmetry="connection">${cardHead(isSource?'来源连接':'目标连接',isSource?'选择连接名称后自动回填来源数据库。':'选择连接名称后自动回填账套 ID；名称只用于识别，提交使用 ID。',item?'已绑定':'待选择',`<button type="button" class="button secondary" data-test="${kind}" ${item?'':'disabled'}>测试${isSource?'来源':'目标'}连接</button>`)}<div class="editor-grid two">${select(isSource?'来源连接':'目标连接',isSource?'source_id':'target_profile_id',selectedId,connectionChoices(isSource?'sources':'targets'),true)}${field(isSource?'来源数据库':'账套 ID',isSource?'source_database':'target_account',isSource?draft.source_database:account,{readonly:true,required:true,hint:isSource?'来自来源连接配置，不在任务中手写。':'来自目标连接绑定；实际请求使用此 ID，不使用显示名称。'})}</div><dl class="connection-facts"><div><dt>连接名称</dt><dd>${esc(item?.name||item?.id||'尚未绑定')}</dd></div><div><dt>连接 ID</dt><dd><code>${esc(item?.id||'尚未绑定')}</code></dd></div><div><dt>${isSource?'服务器 / 数据库':'目标系统根地址 / 账套 ID'}</dt><dd>${esc(isSource?`${item?.server||item?.host||'尚未配置'} / ${item?.database||draft.source_database||'未配置'}`:`${item?.base_url||'尚未配置'} / ${account||'未配置'}`)}</dd></div><div><dt>密码状态</dt><dd>${item?.password_saved?'已保存 · 无需重复输入':'未配置'}</dd></div></dl><div class="connection-test"><span class="${ui[kind+'Test']?.ok?'success-text':ui[kind+'Test']?'error-text':'muted'}">${esc(ui[kind+'Test']?.message||'尚未测试；已选择不代表连接可用')}</span></div></section>`;
+    return `<section class="task-binding" aria-label="${label}绑定">${field(isSource?'来源数据库（只读）':'账套 ID（只读）',isSource?'source_database':'target_account',isSource?draft.source_database:account,{readonly:true,hint:isSource?'由来源连接带入。':'由目标连接带入。'})}<div class="task-binding-actions"><button type="button" class="button secondary" data-test="${kind}" ${item?'':'disabled'}>测试${label}连接</button><details class="connection-details" data-task-disclosure="${kind}-binding"><summary>连接详情</summary><dl class="connection-facts"><div><dt>连接 ID</dt><dd>${esc(item?.id||'未绑定')}</dd></div><div><dt>${isSource?'服务器':'服务地址'}</dt><dd>${esc((isSource?(item?.server||item?.host):item?.base_url)||'未配置')}</dd></div><div><dt>密码状态</dt><dd>${item?.password_saved?'已保存':'未配置'}</dd></div></dl></details></div>${[loadError,unavailable,missingPassword].filter(Boolean).map(message=>`<p class="task-operation-message error-text" role="alert">${esc(message)}</p>`).join('')}${test?`<p class="task-operation-message ${test.ok?'success-text':'error-text'}" role="${test.ok?'status':'alert'}">${esc(test.message)}</p>`:''}</section>`;
   };
-  return `<div class="editor-inline-note"><span>任务基本信息</span><small>* 为必填</small></div>${ui.loadErrors.length?`<div class="notice error-text">${ui.loadErrors.map(esc).join('；')}</div>`:''}${ui.targetMetadataError?`<div class="notice error-text">${esc(ui.targetMetadataError)}</div>`:''}<section class="editor-section">${cardHead('任务身份','保存用于保留编辑进度；发布前检查来源、映射及目标约束。','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`) }<div class="editor-grid two">${field('任务名称','name',draft.name,{required:true})}${field('任务备注','remark',draft.remark,{hint:'备注供识别任务用途，不参与执行。'})}</div><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>发布版本 <code>${esc(publicationLabel(draft))}</code>${helpTip('发布版本','保存仅更新草稿，发布才生效；启停不增加版本。')}</span></div></section><div class="symmetric-grid">${linkCard('source',source)}${linkCard('target',target)}</div><section class="editor-section">${cardHead('执行策略','选择目标对象、执行动作和触发方式。目标字段以当前账套和操作定义为准。')}<div class="editor-grid four">${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value,label])=>({value,label})),true)}${select('目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${scheduleSelect()}</div>${draft.target_type==='material_group'?'<p class="notice">物料组仅支持保存（GroupSave），不支持提交或审核。</p>':''}<div class="reference-code-note"><strong>引用字段使用目标编码，不填写名称</strong>${helpTip('基础资料编码规则','仓库、单位、组织、供应商、物料、部门等引用字段按目标字段目录使用目标系统编码（通常为 *.FNumber）。名称须先转换为唯一匹配的目标编码。是否必填以当前账套与操作为准。')}</div></section><section class="editor-section">${cardHead('业务参数','只展示当前任务需要的定位、对象和业务参数；不推断生产编码。')}<details class="parameter-details" open><summary>触发参数与目标对象 ${helpTip('记录定位','触发字段用于找到记录；记录唯一键用于稳定读取和去重；变更检测字段用于识别记录变化。三者不能互相替代。')}<span>${esc(draft.target_options?.trigger_selector||'待确认')}</span></summary>${routeEditor()}</details><details class="parameter-details"><summary>变量与函数 <span>字段填充时引用</span></summary><div class="notice parameter-placement-note"><strong>全局业务参数已移出基础信息</strong><span>库存组织、明细数量、采购员、货主、保管者和税率倍率不再在这里硬编码。请在第四步字段映射中选择来源字段、共享变量、函数或“目标系统账套全局参数”。库存状态编码 <code>KCZT01_SYS</code>、结算币别编码 <code>PRE001</code> 和当前账套组织会从固定值目录插入，不能在此定义共享常量。</span></div><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量；点击“共享变量”新增。</span>'}</div></details></section>`;
+  const generalErrors=ui.loadErrors.filter(message=>! /^(来源|目标)连接：/.test(message));
+  return `<section class="editor-section task-identity-section">${cardHead('基本信息','先选择已有连接；数据库和账套由连接带入。')}<div class="task-primary-fields">${field('任务名称','name',draft.name,{required:true})}${select('来源连接','source_id',draft.source_id,connectionChoices('sources'),true)}${select('目标连接','target_profile_id',draft.target_profile_id,connectionChoices('targets'),true)}${select('目标业务对象','target_type',draft.target_type,TARGET_TYPES.map(([value,label])=>({value,label})),true)}</div><div class="task-binding-grid">${linkCard('source',source)}${linkCard('target',target)}</div></section><section class="editor-section task-execution-section">${cardHead('执行与触发')}<div class="task-execution-fields">${select('目标动作链','target_actions',(draft.target_actions||[]).join('|'),(type?.action_chains||[]).map(chain=>({value:chain.join('|'),label:chain.join(' → ')})),true)}${select('执行时机','execution_mode',draft.execution_mode,[['manual','手动触发'],['schedule','定时兜底']])}${draft.execution_mode==='schedule'?scheduleSelect():''}</div>${ui.targetMetadataError?`<p class="task-operation-message error-text" role="alert">${esc(ui.targetMetadataError)}</p>`:''}${generalErrors.map(message=>`<p class="task-operation-message error-text" role="alert">${esc(message)}</p>`).join('')}${draft.target_type==='material_group'?'<p class="task-operation-message">物料组仅支持保存（GroupSave），不支持提交或审核。</p>':''}<details class="parameter-details" data-task-disclosure="trigger" open><summary>触发参数与目标对象 ${helpTip('记录定位','触发字段用于找到记录；记录唯一键用于稳定读取和去重；变更检测字段用于识别记录变化。三者不能互相替代。')}</summary>${routeEditor()}</details></section><section class="editor-section task-business-section">${cardHead('任务设置','','',`<button type="button" class="button secondary" data-action="edit-shared">共享变量</button>`)}${textarea('任务备注','remark',draft.remark,{hint:'备注供识别任务用途，不参与执行。'})}<details class="parameter-details" data-task-disclosure="variables"><summary>变量与函数 ${helpTip('字段填充','字段映射可使用来源字段、共享变量、函数或绑定账套的全局参数。引用字段按目标目录使用目标系统编码。')}</summary><div class="shared-variable-summary">${variables().filter(item=>item.value.startsWith('任务.')).map(item=>`<span class="tag tag-muted">${esc(item.label)} = ${esc(item.description||'')}</span>`).join('')||'<span class="muted">尚未定义任务变量。</span>'}</div></details><div class="metadata-line"><span>任务编号 <code>${esc(draft.id)}</code></span><span>发布版本 <code>${esc(publicationLabel(draft))}</code>${helpTip('发布版本','保存仅更新草稿，发布才生效；启停不增加版本。')}</span></div></section>`;
 }
 const routeBillTypeChoices=()=>{
   if(ui.targetMetadata?.code===draft.target_type&&ui.targetMetadata.bill_types?.length)return ui.targetMetadata.bill_types.map(item=>({value:item.value,label:`${item.label} · ${item.value}`}));
@@ -268,7 +291,7 @@ function routeEditor(){
   const billTypes=routeBillTypeChoices();
   const triggerItems=(catalog.trigger_selectors||[]).map(item=>({value:item.code,label:item.label}));
   const selector=draft.target_options?.trigger_selector||'',root=draft.source_entities?.[0],rootAlias=root?.alias||root?.name||'来源主表';
-  const lookupField=selector==='record_id'?`<label class="editor-field"><span>RecordID 查找字段</span>${pick('来源主表.RecordID',`${rootAlias}.RecordID`,'',true)}<small data-help-description="RecordID 查找字段">固定使用来源主表的 RecordID 接收触发值；找到记录后再转换为第二步配置的记录唯一键。</small></label>`:selector==='business_no'?`<label class="editor-field"><span>业务编号字段<b class="required-mark"> *</b></span>${pick('选择来源主表业务编号字段',businessField,`data-route-business-key`)}<small data-help-description="业务编号字段">只在“按业务编号触发”时使用；必须来自来源主表，并保持前导零。</small></label>`:`<label class="editor-field"><span>触发查找字段</span>${pick('请先选择触发参数类型','', '',true)}</label>`;
+  const lookupField=selector==='record_id'?`<label class="editor-field"><span>RecordID 查找字段${helpTip('RecordID 查找字段','找到记录后转换为第二步配置的记录唯一键。')}</span>${pick('来源主表.RecordID',`${rootAlias}.RecordID`,'',true)}</label>`:selector==='business_no'?`<label class="editor-field"><span>业务编号字段<b class="required-mark"> *</b>${helpTip('业务编号字段','必须来自来源主表，并保持前导零。')}</span>${pick('选择来源主表业务编号字段',businessField,`data-route-business-key`)}</label>`:`<label class="editor-field"><span>触发查找字段</span>${pick('请先选择触发参数类型','', '',true)}</label>`;
   return `<div class="editor-grid two">${select('触发参数类型','target_options/trigger_selector',selector,triggerItems,true)}${field('运行状态','runtime_status',draft.published_version==null?'未发布':(draft.enabled?'已启用':'已停用'),{readonly:true,hint:'在任务列表独立启停；编辑草稿不改变当前运行状态。'})}${lookupField}${formItems.length?select('目标表单标识','target_options/route_review/form_id',route.form_id||formId,formItems,true):field('目标表单标识','target_options/route_review/form_id',route.form_id,{hint:'当前目标对象未提供适配器枚举；必须填写目标服务返回的实际 FormId，不能填写显示名称。'})}${billTypes.length?select('单据类型标识','target_options/route_review/bill_type',route.bill_type||'',billTypes,false):field('单据类型标识','target_options/route_review/bill_type',route.bill_type,{hint:'当前服务未返回单据类型枚举；必须填写当前目标环境的实际单据类型编码，不能填写显示名称。'})}</div>${route.form_id?`<div class="route-code-note"><span>当前表单：<code>${esc(route.form_id)}</code></span>${route.bill_type?`<span>当前单据类型：<code>${esc(route.bill_type)}</code></span>`:''}</div>`:''}`;
 }
 function businessEditor(){
@@ -296,12 +319,13 @@ function detachEntityReferences(entity){
 
 function renderSource(){
   const selectedRows=draft.source_entities.map((e,i)=>{
+    const directoryError=columnErrors.get(entityIdentity(e));
     const label=e.name||'选择表或视图', joins=(draft.joins||[]).filter(join=>join.left_entity===(e.alias||e.name)||join.right_entity===(e.alias||e.name));
-    return `<tr data-entity-row="${i}" class="${ui.selectedEntity===i?'selected':''}" tabindex="0"><td><button type="button" class="picker-trigger entity-picker" data-entity-select="${i}" title="选择来源表或视图"><span><strong>${esc(label)}</strong><small>${esc(e.schema||'dbo')} · ${e.kind==='view'?'视图':'表'}${i===0?' · 来源主表':''}</small></span>${icon('search',14)}</button></td><td><label class="entity-alias-field"><span>查询别名</span><input data-alias="${i}" value="${esc(e.alias||'')}" placeholder="${esc(e.name||'表名')}" aria-label="${esc(label)}查询别名"><small>留空使用表名</small></label></td><td class="detail-entity-cell"><input type="checkbox" aria-label="${esc(label)}作为报文明细实体" data-detail-entity="${i}" ${draft.detail_entity===(e.alias||e.name)?'checked':''}><small>明细实体</small></td><td>${pick('选择记录唯一键',e.key,`data-entity-pick="${i}" data-key="key"`)}</td><td>${pick('选择变更检测字段',e.version_column,`data-entity-pick="${i}" data-key="version_column"`)}</td><td><button type="button" class="table-action" data-join-editor="${i}">${joins.length?`已配置 ${joins.length} 条关联`:'配置多表关联'}</button></td><td><button type="button" class="table-action" data-remove-entity="${i}" title="移除实体并清理其关联引用">${icon('close',14)}移除</button></td></tr>`;
+    return `<tr data-entity-row="${i}" class="${ui.selectedEntity===i?'selected':''}" tabindex="0"><td><button type="button" class="picker-trigger entity-picker" data-entity-select="${i}" title="选择来源表或视图"><span><strong>${esc(label)}</strong><small>${esc(e.schema||'dbo')} · ${e.kind==='view'?'视图':'表'}${i===0?' · 来源主表':''}</small></span>${icon('search',14)}</button>${directoryError?`<p class="task-operation-message error-text" role="alert">${esc(directoryError)}</p>`:''}</td><td><label class="entity-alias-field"><span>查询别名</span><input data-alias="${i}" value="${esc(e.alias||'')}" placeholder="${esc(e.name||'表名')}" aria-label="${esc(label)}查询别名"><small>留空使用表名</small></label></td><td class="detail-entity-cell"><input type="checkbox" aria-label="${esc(label)}作为报文明细实体" data-detail-entity="${i}" ${draft.detail_entity===(e.alias||e.name)?'checked':''}><small>明细实体</small></td><td>${pick('选择记录唯一键',e.key,`data-entity-pick="${i}" data-key="key"`)}</td><td>${pick('选择变更检测字段',e.version_column,`data-entity-pick="${i}" data-key="version_column"`)}</td><td><button type="button" class="table-action" data-join-editor="${i}">${joins.length?`已配置 ${joins.length} 条关联`:'配置多表关联'}</button></td><td><button type="button" class="table-action" data-remove-entity="${i}" title="移除实体并清理其关联引用">${icon('close',14)}移除</button></td></tr>`;
   }).join('');
-  return `<section class="editor-section source-list-section">${cardHead('来源表与视图','记录唯一键从实时主键/唯一索引目录选择；变更检测字段从真实字段目录选择。切换实体会清理旧关联引用。','',`<button type="button" class="button secondary" data-action="reload-source">${icon('refresh',16)}重新读取</button>`)}${ui.sourceError?`<div class="notice error-text">${esc(ui.sourceError)}；已保存实体仍然保留。</div>`:''}${ui.removedReferences?.length?`<div class="notice warning-text source-reference-warning">${ui.removedReferences.map(esc).join('；')}</div>`:''}<div class="source-viewport source-single-list"><table class="entity-table"><colgroup><col style="width:27%"><col style="width:13%"><col style="width:9%"><col style="width:18%"><col style="width:18%"><col style="width:10%"><col style="width:5%"></colgroup><thead><tr><th>来源表 / 视图</th><th>查询别名</th><th>报文明细</th><th>记录唯一键</th><th>变更检测字段</th><th>多表关联</th><th>操作</th></tr></thead><tbody>${selectedRows}<tr class="source-add-row"><td colspan="7"><button type="button" class="picker-trigger empty-picker" data-entity-select="-1">${icon('add',14)}${selectedRows?'添加来源表或视图':'选择来源表或视图'}</button></td></tr></tbody></table></div><div class="source-field-help"><span><b>记录唯一键（必填）</b>用于稳定读取、去重和关联后续数据。可选择 <code>uGroupID</code>、<code>RecordID</code> 等真实单字段主键/唯一索引；它不决定第一步接收哪种触发参数。</span><span><b>变更检测字段（可选）</b>仅用于判断记录是否在读取期间发生变化，优先选择时间戳、rowversion 或最后修改时间；不是主键，也不参与触发查找。</span><span><b>报文明细实体</b>用于多表任务确定明细行来源，不能由系统猜测。</span></div></section><section class="editor-section join-summary-section">${cardHead('关联关系','多表关联统一通过弹窗选择实体、字段和方向；不在表内堆叠下拉框。')}<div class="table-scroll"><table class="join-table"><thead><tr><th>左侧实体</th><th>左侧字段</th><th>方向</th><th>右侧实体</th><th>右侧字段</th><th>操作</th></tr></thead><tbody>${(draft.joins||[]).map((join,i)=>`<tr><td>${esc(join.left_entity||'未选择')}</td><td>${esc(join.left_field||'未选择')}</td><td>${esc({LEFT:'左关联',INNER:'内关联',RIGHT:'右关联'}[join.join_type]||'未选择')}</td><td>${esc(join.right_entity||'未选择')}</td><td>${esc(join.right_field||'未选择')}</td><td><button type="button" class="table-action" data-join-edit-row="${i}">编辑</button><button type="button" class="table-action" data-remove-join="${i}">删除</button></td></tr>`).join('')||'<tr><td colspan="6" class="empty-cell">当前没有多表关联；单表任务无需配置。</td></tr>'}</tbody></table></div><div class="source-field-help join-help"><span><b>关联关系</b>只负责把多个来源实体连接起来；报文明细实体已经在上方来源表列表中勾选。</span></div></section>`;
+  return `<section class="editor-section source-list-section">${cardHead('来源表与视图','记录唯一键从实时主键/唯一索引目录选择；变更检测字段从真实字段目录选择。切换实体会清理旧关联引用。','',`<button type="button" class="button secondary" data-action="reload-source">${icon('refresh',16)}重新读取</button>`)}${ui.sourceError?`<div class="notice error-text">${esc(ui.sourceError)}；已保存实体仍然保留。</div>`:''}${ui.removedReferences?.length?`<div class="notice warning-text source-reference-warning">${ui.removedReferences.map(esc).join('；')}</div>`:''}<div class="source-viewport source-single-list"><table class="entity-table"><colgroup><col style="width:27%"><col style="width:13%"><col style="width:9%"><col style="width:18%"><col style="width:18%"><col style="width:10%"><col style="width:5%"></colgroup><thead><tr><th>来源表 / 视图</th><th>查询别名</th><th>报文明细</th><th>记录唯一键${helpTip('记录唯一键','使用单字段主键或唯一索引，用于稳定读取及去重，不决定触发参数。')}</th><th>变更检测字段${helpTip('变更检测字段','选填，用于判断读取期间记录是否改变，不参与触发查找。')}</th><th>多表关联</th><th>操作</th></tr></thead><tbody>${selectedRows}<tr class="source-add-row"><td colspan="7"><button type="button" class="picker-trigger empty-picker" data-entity-select="-1">${icon('add',14)}${selectedRows?'添加来源表或视图':'选择来源表或视图'}</button></td></tr></tbody></table></div></section><section class="editor-section join-summary-section">${cardHead('关联关系','多表关联统一通过弹窗选择实体、字段和方向；不在表内堆叠下拉框。')}<div class="table-scroll"><table class="join-table"><thead><tr><th>左侧实体</th><th>左侧字段</th><th>方向</th><th>右侧实体</th><th>右侧字段</th><th>操作</th></tr></thead><tbody>${(draft.joins||[]).map((join,i)=>`<tr><td>${esc(join.left_entity||'未选择')}</td><td>${esc(join.left_field||'未选择')}</td><td>${esc({LEFT:'左关联',INNER:'内关联',RIGHT:'右关联'}[join.join_type]||'未选择')}</td><td>${esc(join.right_entity||'未选择')}</td><td>${esc(join.right_field||'未选择')}</td><td><button type="button" class="table-action" data-join-edit-row="${i}">编辑</button><button type="button" class="table-action" data-remove-join="${i}">删除</button></td></tr>`).join('')||'<tr><td colspan="6" class="empty-cell">当前没有多表关联；单表任务无需配置。</td></tr>'}</tbody></table></div></section>`;
 }
-function renderFilters(){return `<section class="editor-section filter-list-section">${cardHead('筛选条件','条件之间使用并且、或者；仅在需要改变运算顺序时加括号。','',`<button type="button" class="button secondary" data-action="format-filters">整理格式</button>`)}<div class="expression-usage-help notice"><strong>书写规范</strong><span>例如 <code>MMPO.RTID = 112</code>。来源模板编号只是来源字段 RTID 的一个筛选条件，不是硬编码输入框，也不属于业务参数。解析检查只验证本步骤表达式的语法和字段引用格式，不读取来源业务数据，也不代表业务结果。</span></div><div id="filter-expression"></div></section>`;}
+function renderFilters(){return `<section class="editor-section filter-list-section">${cardHead('筛选条件','例如 MMPO.RTID = 112。使用并且、或者组合条件。检查只核对写法与来源目录，不读取业务记录。','',`<button type="button" class="button secondary" data-action="format-filters">整理格式</button>`)}<div id="filter-expression"></div></section>`;}
 function renderMapping(){
   return renderMappingView(draft,currentType(),ui,catalog.types||[]);
 }
@@ -310,7 +334,7 @@ function renderPreview(){
   const checkRows=steps.slice(0,4).map(([id,label])=>{const count=displayed.filter(item=>issueStep(item)===id).length;return `<li><span>${count?'<b class="warning-text">!</b>':icon('check',16)}${label}</span><button type="button" class="table-action" data-step="${id}">${count?`${count} 项待处理`:'查看配置'}</button></li>`;}).join('')+`<li><span>${icon('list',16)}配置 JSON</span><button type="button" class="table-action" data-action="view-config">查看配置</button></li>`;
   const validationBadge=result?(result.valid?(result.ready_for_enable===false?'可保存，待确认':'结构通过'):'未通过'):'尚未校验';
   const validationNotice=result?(result.valid?(result.ready_for_enable===false?(result.warnings||[]).map(esc).join('；'):'后端结构校验通过（非生产验收）'):(result.errors||[]).map(esc).join('；')):'';
-  return `<div class="editor-inline-note preview-note"><span>预览检查</span><small>${esc(status)}；只读检查，不触发目标系统提交。</small></div><div class="symmetric-grid"><section class="editor-section">${cardHead('配置摘要')}<dl class="detail-list"><div><dt>来源</dt><dd>${esc(draft.source_database)} · ${draft.source_entities.length} 个实体 / ${draft.joins.length} 条关联</dd></div><div><dt>目标</dt><dd>${esc(currentType()?.label||draft.target_type)} · 账套 ID：${esc(draft.target_account)}</dd></div><div><dt>动作链</dt><dd>${(draft.target_actions||[]).map(esc).join(' → ')}</dd></div><div><dt>字段映射</dt><dd>${check.filled}/${check.total} 已填写 · ${check.missing.length} 项必填缺失</dd></div><div><dt>筛选条件</dt><dd>${ui.filterError?'解析失败':ui.filterDirty?'有未解析修改':ui.filterText.trim()?'已配置':'无附加条件'}</dd></div></dl></section><section class="editor-section">${cardHead('配置检查',result?.message||'校验配置结构与绑定账套的实时字段，不创建业务单据',validationBadge)}<ul class="review-checks">${checkRows}</ul></section></div>${displayed.length?`<section class="editor-section issue-list">${cardHead('问题与后续操作','每项都标明所在步骤和配置路径；点击即可前往修正。')}${displayed.map(item=>`<button type="button" data-step="${issueStep(item)}" class="${item.severity==='warning'?'warning-text':''}">${esc(issueText(item))}</button>`).join('')}</section>`:''}${result?`<div class="notice ${result.valid?(result.ready_for_enable===false?'warning-text':'success-text'):'error-text'}">${validationNotice}</div>`:''}<section class="editor-section">${cardHead('读取真实预览','触发定位值只决定第一条来源查询；找到记录后系统会转为第二步记录唯一键稳定读取。单据上限限制业务单据数，行数上限限制单页来源行数。',ui.isNew||ui.revision?'需先保存当前修改':'可读取',`<button type="button" class="button secondary" data-action="preview" ${ui.isNew||ui.revision?'disabled':''}>读取预览</button>`)}<div class="preview-controls"><label class="editor-field"><span>触发定位值（可选）</span><input data-preview="record_key" value="${esc(ui.previewInputs.record_key)}"><small>${draft.target_options?.trigger_selector==='record_id'?'填写来源主表 RecordID；系统找到记录后会转换为第二步记录唯一键':draft.target_options?.trigger_selector==='business_no'?'填写第一步所选业务编号字段的值，并保留前导零':'未选择触发参数类型时只能读取首批来源数据'}；留空读取首批来源数据，只读且不写入目标。</small></label><label class="editor-field"><span>单据上限</span><input type="number" data-preview="document_limit" value="${esc(ui.previewInputs.document_limit)}" min="1" max="100"><small>限制本次最多读取多少张来源业务单据。</small></label><label class="editor-field"><span>行数上限</span><input type="number" data-preview="row_limit" value="${esc(ui.previewInputs.row_limit)}" min="1" max="1000"><small>限制本次来源查询最多返回多少行。</small></label></div>${ui.previewError?`<p class="error-text">${esc(ui.previewError)}</p>`:''}${ui.preview?`<div class="preview-result-grid"><section class="preview-result-panel"><h4>来源数据（只读）</h4><p class="muted">读取 ${ui.preview.source_rows?.length||0} 行，命中筛选 ${ui.preview.matched_count||0} 行；不会写入来源或目标系统。</p><pre class="preview-output">${esc(JSON.stringify({source_fields:ui.preview.source_fields||[],source_rows:ui.preview.source_rows||[]},null,2))}</pre></section><section class="preview-result-panel"><h4>转换后目标数据</h4><p class="muted">生成 ${ui.preview.documents?.length||0} 张业务单据预览；目标默认值不会出现在本地报文中。</p><pre class="preview-output">${esc(JSON.stringify({documents:ui.preview.documents||[],errors:ui.preview.errors||[],issues:ui.preview.issues||[],warnings:ui.preview.warnings||[]},null,2))}</pre></section></div>`:'<div class="editor-empty">尚未读取真实预览；保存任务后可按触发定位值读取指定来源记录，留空则读取首批来源数据。</div>'}</section>`;
+  return `<section class="editor-section task-review-results">${cardHead('配置检查','校验配置结构与绑定账套的字段，不创建业务单据。',validationBadge)}<p class="task-operation-message muted">${esc(status)}${!result?'；可点击“检查本步”校验。':''}</p>${result&&validationNotice?`<p class="task-operation-message ${result.valid?(result.ready_for_enable===false?'warning-text':'success-text'):'error-text'}">${validationNotice}</p>`:''}${displayed.length?`<ul class="task-review-issues" aria-label="待处理问题">${displayed.map(item=>`<li><button type="button" data-step="${issueStep(item)}" data-review-field="${esc(item.field||'')}" class="${item.severity==='warning'?'warning-text':'error-text'}">${esc(issueText(item))}</button></li>`).join('')}</ul>`:''}<ul class="review-checks">${checkRows}</ul></section><section class="editor-section">${cardHead('配置摘要')}<dl class="detail-list"><div><dt>来源</dt><dd>${esc(draft.source_database)} · ${draft.source_entities.length} 个实体 / ${draft.joins.length} 条关联</dd></div><div><dt>目标</dt><dd>${esc(currentType()?.label||draft.target_type)} · 账套 ID：${esc(draft.target_account)}</dd></div><div><dt>动作链</dt><dd>${(draft.target_actions||[]).map(esc).join(' → ')}</dd></div><div><dt>字段映射</dt><dd>${check.filled}/${check.total} 已填写 · ${check.missing.length} 项必填缺失</dd></div><div><dt>筛选条件</dt><dd>${ui.filterError?'解析失败':ui.filterDirty?'有未解析修改':ui.filterText.trim()?'已配置':'无附加条件'}</dd></div></dl></section><section class="editor-section">${cardHead('读取真实预览','触发定位值只决定第一条来源查询；找到记录后系统会转为第二步记录唯一键稳定读取。单据上限限制业务单据数，行数上限限制单页来源行数。',ui.isNew||ui.revision?'需先保存当前修改':'可读取',`<button type="button" class="button secondary" data-action="preview" ${ui.isNew||ui.revision?'disabled':''}>读取预览</button>`)}<div class="preview-controls"><label class="editor-field"><span>触发定位值（可选）</span><input data-preview="record_key" value="${esc(ui.previewInputs.record_key)}"><small>${draft.target_options?.trigger_selector==='record_id'?'填写来源主表 RecordID；系统找到记录后会转换为第二步记录唯一键':draft.target_options?.trigger_selector==='business_no'?'填写第一步所选业务编号字段的值，并保留前导零':'未选择触发参数类型时只能读取首批来源数据'}；留空读取首批来源数据，只读且不写入目标。</small></label><label class="editor-field"><span>单据上限</span><input type="number" data-preview="document_limit" value="${esc(ui.previewInputs.document_limit)}" min="1" max="100"><small>限制本次最多读取多少张来源业务单据。</small></label><label class="editor-field"><span>行数上限</span><input type="number" data-preview="row_limit" value="${esc(ui.previewInputs.row_limit)}" min="1" max="1000"><small>限制本次来源查询最多返回多少行。</small></label></div>${ui.previewError?`<p class="error-text">${esc(ui.previewError)}</p>`:''}${ui.preview?`<div class="preview-result-grid"><section class="preview-result-panel"><h4>来源数据（只读）</h4><p class="muted">读取 ${ui.preview.source_rows?.length||0} 行，命中筛选 ${ui.preview.matched_count||0} 行；不会写入来源或目标系统。</p><pre class="preview-output">${esc(JSON.stringify({source_fields:ui.preview.source_fields||[],source_rows:ui.preview.source_rows||[]},null,2))}</pre></section><section class="preview-result-panel"><h4>转换后目标数据</h4><p class="muted">生成 ${ui.preview.documents?.length||0} 张业务单据预览；目标默认值不会出现在本地报文中。</p><pre class="preview-output">${esc(JSON.stringify({documents:ui.preview.documents||[],errors:ui.preview.errors||[],issues:ui.preview.issues||[],warnings:ui.preview.warnings||[]},null,2))}</pre></section></div>`:'<div class="editor-empty">尚未读取真实预览；保存任务后可按触发定位值读取指定来源记录，留空则读取首批来源数据。</div>'}</section>`;
 }
 function renderReadonly(){
   const detail=Boolean(draft.detail_entity),fields=['fields','keys','detail_fields','detail_keys'];
@@ -335,34 +359,77 @@ async function loadSource(){
   catch(error){if(epoch===openEpoch)ui.sourceError=error.message;}
   // Never request columns when credentials are blocked; keep persisted entities intact.
   if(!ui.sourceError)await Promise.all(draft.source_entities.map(e=>loadColumns(e,epoch)));
-  feedback(ui.sourceError?`来源目录未读取：${ui.sourceError}`:'来源目录已读取',Boolean(ui.sourceError));
+  if(ui.step==='source')feedback(ui.sourceError?'':'来源目录已读取',false,true);
+  else if(ui.feedback==='正在读取来源表与字段目录…')feedback('',false,true);
 }
-function showIssues(step,{focus=false}={}){
-  const errors=issues().filter(i=>step==='preview'||i.step===step);
+function clearStepIssues(){
   $('#step-validation-summary')?.remove();
-  if(!errors.length)return false;
-  const panel=document.createElement('details');panel.id='step-validation-summary';panel.className='step-validation-summary';
-  panel.open=focus;
-  panel.innerHTML=`<summary>${errors.length} 项待修正</summary><ul>${errors.map(item=>`<li>${esc(item.message)}</li>`).join('')}</ul>`;
-  $('#editor-content')?.prepend(panel);
-  const first=$(`[data-path="${CSS.escape(errors[0].field)}"]`);first?.setAttribute('aria-invalid','true');
-  if(focus){panel.querySelector('summary').focus({preventScroll:true});panel.scrollIntoView({block:'nearest'});}
-  return true;
+  dialog.querySelectorAll('[data-task-issue]').forEach(node=>node.remove());
+  dialog.querySelectorAll('[data-task-invalid]').forEach(node=>{
+    const previous=node.dataset.taskInvalid;
+    if(previous)node.setAttribute('aria-describedby',previous);else node.removeAttribute('aria-describedby');
+    node.removeAttribute('aria-invalid');delete node.dataset.taskInvalid;
+  });
 }
-async function parseFilters(){
-  if(!ui.filterDirty)return;
-  const text=ui.filterText.trim(),revision=ui.revision;
-  if(!text){draft.filters=[];ui.filterDirty=false;ui.filterError='';if(draft.editor_state)draft.editor_state={...draft.editor_state,filter_text:ui.filterText,filter_dirty:false};changed();return;}
-  try{const response=await api.integration.parseExpression(text);if(ui.revision!==revision)throw new Error('解析期间内容已改变，请重试。');draft.filters=[response.node];ui.filterDirty=false;ui.filterError='';if(draft.editor_state)draft.editor_state={...draft.editor_state,filter_text:ui.filterText,filter_dirty:false};changed();}
-  catch(error){ui.filterError=error.message;throw error;}
+function issueAnchor(field){
+  const key=CSS.escape(String(field||''));
+  const exact=$(`[data-path="${key}"]`);
+  if(exact)return exact;
+  const row=String(field||'').match(/^(entity|map|join)-(\d+)$/);
+  if(row){const [,kind,index]=row;return $(kind==='entity'?`[data-entity-row="${index}"]`:kind==='map'?`[data-mapping-row="${index}"]`:`[data-join-edit-row="${index}"]`);}
+  return $({
+    source_entities:'[data-entity-select="-1"]',source_metadata:'[data-action="reload-source"]',joins:'.join-summary-section h3',detail_entity:'.source-list-section h3',
+    filter:'#filter-expression textarea',shared_context:'[data-action="edit-shared"]','target_options/business_parameters/source/business_field':'[data-route-business-key]'
+  }[field]||'[data-task-unknown-issue]');
+}
+function showIssues(step,{focus=false,field}={}){
+  clearStepIssues();
+  const errors=[...issues(),...backendIssues(ui.validation)].filter(item=>issueStep(item)===step);
+  if(!errors.length)return false;
+  let target,preferred;const unplaced=[],byAnchor=new Map();
+  errors.forEach(item=>{
+    const anchor=issueAnchor(item.field);
+    if(!anchor||step==='preview'){unplaced.push(item);return;}
+    if(!byAnchor.has(anchor))byAnchor.set(anchor,[]);
+    byAnchor.get(anchor).push(item);
+  });
+  [...byAnchor].forEach(([anchor,items],index)=>{
+    const message=document.createElement('div');message.id=`task-issue-${index}`;message.className='task-field-issue';message.dataset.taskIssue='';
+    items.forEach(item=>{const line=document.createElement('p');if(item.severity==='warning')line.className='warning-text';line.textContent=item.message;message.append(line);});
+    const host=anchor.closest('.editor-field')||anchor.closest('td')||anchor.cells?.[0]||anchor.parentElement;
+    host.append(message);
+    anchor.dataset.taskInvalid=anchor.getAttribute('aria-describedby')||'';
+    anchor.setAttribute('aria-describedby',[anchor.dataset.taskInvalid,message.id].filter(Boolean).join(' '));
+    if(items.some(item=>item.severity!=='warning'))anchor.setAttribute('aria-invalid','true');
+    if(!target)target=anchor;
+    if(items.some(item=>item.field===field))preferred=anchor;
+  });
+  if(unplaced.length){
+    const panel=document.createElement('section');panel.id='step-validation-summary';panel.className='step-validation-summary';panel.tabIndex=-1;
+    panel.innerHTML=`<strong>${unplaced.length} 项待处理</strong><ul>${unplaced.map(item=>`<li>${esc(item.message)}</li>`).join('')}</ul>`;
+    $('#editor-content')?.prepend(panel);
+    if(!target||unplaced.some(item=>item.field===field))preferred=panel;
+  }
+  if(focus&&(preferred||target)){
+    const anchor=preferred||target;
+    for(let node=anchor.parentElement;node&&node!==dialog;node=node.parentElement)if(node.matches('details'))node.open=true;
+    if(!anchor.matches('input,select,textarea,button,[tabindex]'))anchor.tabIndex=-1;
+    anchor.focus({preventScroll:true});anchor.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  return true;
 }
 async function navigateStep(step,enforce=false){
   if(ui.busy)return;
   ui.visited.add(ui.step);
   if(enforce){
-    if(ui.step==='filters')try{await parseFilters();}catch(error){feedback(error.message,true);updateSteps();return;}
-    if(showIssues(ui.step,{focus:true})){feedback('检查未通过',true,true);updateSteps();return;}
+    if(ui.step==='filters'){
+      const controller=expressionController;
+      try{await controller.parse();}catch(error){if(controller===expressionController)feedback(error.message,true,true);return;}
+      if(controller!==expressionController)return;
+    }
+    if(showIssues(ui.step,{focus:true})){ui.reviewVisible=true;feedback('检查未通过',true,true);updateSteps();return;}
   }
+  if(ui.step!==step&&ui.feedback==='检查未通过')feedback('',false,true);
   ui.step=step;render();
 }
 async function perform(action,work){
@@ -374,10 +441,15 @@ async function perform(action,work){
   finally{if(epoch===openEpoch){ui.busy=false;dialog.querySelectorAll('[data-busy-owned]').forEach(b=>{b.disabled=false;delete b.dataset.busyOwned;});}}
 }
 async function checkStep(){
-  const step=ui.step;ui.visited.add(step);
+  const step=ui.step,controller=expressionController;ui.visited.add(step);
   try{
-    if(['source','filters','mapping','preview'].includes(step)&&(ui.sourceError||columnErrors.size))throw new Error(ui.sourceError||'部分来源实体字段目录读取失败，请重新读取目录后检查。');
-    if(step==='filters')await parseFilters();
+    if(['source','filters','mapping','preview'].includes(step)&&(ui.sourceError||columnErrors.size)){
+      ui.reviewVisible=true;
+      if(step==='source'||step==='preview'){render();showIssues(step,{focus:true});}
+      feedback('来源目录未完整读取，请到第二步重新读取目录。',true,true);return;
+    }
+    const expressionCheck=step==='filters'?(await controller.parse()).check:null;
+    if(step==='filters'&&controller!==expressionController)return;
     if(['mapping','preview'].includes(step))await refreshTargetMetadata();
     await reviewDependencies();
     const local=issues().filter(item=>step==='preview'||item.step===step);
@@ -387,8 +459,12 @@ async function checkStep(){
       const messages=backendIssues(result).map(issueText);
       feedback(result.valid?(result.ready_for_enable===false?messages.join('；'):'配置与当前账套字段检查通过；仍需真实业务验收。'):messages.join('；')||(result.errors||[]).join('；'),!result.valid);return;
     }
+    if(step==='filters'){if(controller===expressionController)feedback(expressionCheck?.message||'无附加条件',false,true);return;}
     render();feedback(`${steps.find(([id])=>id===step)?.[1]||'本步'}检查通过。`);
-  }catch(error){feedback(error.message,true);render();}
+  }catch(error){
+    if(step==='filters'){if(controller===expressionController)feedback(error.message,true,true);return;}
+    feedback(error.message,true);render();
+  }
 }
 function openConfigJson(){
   const resume=suspendParent(dialog),child=document.createElement('dialog');child.className='json-preview-dialog';makeDialogWindow(child);child.setAttribute('aria-labelledby','config-json-title');child.innerHTML=`<div class="json-preview-shell"><header class="editor-head"><h2 id="config-json-title">查看配置</h2><button type="button" class="icon-close" data-json-close aria-label="关闭配置 JSON">${icon('close')}</button></header><div class="json-preview-body"><p class="notice">当前任务配置，只读。</p><pre>${esc(JSON.stringify(cleanConfig(draft),null,2))}</pre></div><footer class="editor-foot"><span class="muted">只读</span><button type="button" class="button primary" data-json-close>关闭</button></footer></div>`;
@@ -410,7 +486,11 @@ async function handleClick(event){
     if(field?.suggested_value===undefined||ui.targetMetadataError)return;
     row.use_target_default=false;setMappingExpression(draft,row,{kind:'constant',value:field.suggested_value});changed();render();return;
   }
-  const step=event.target.closest('[data-step]');if(step)return navigateStep(step.dataset.step);
+  const step=event.target.closest('[data-step]');if(step){
+    const field=step.dataset.reviewField;
+    if(field!==undefined){ui.reviewVisible=true;await navigateStep(step.dataset.step);showIssues(ui.step,{focus:true,field});return;}
+    return navigateStep(step.dataset.step);
+  }
   const entityRow=event.target.closest('[data-entity-row]');if(entityRow){ui.selectedEntity=Number(entityRow.dataset.entityRow);dialog.querySelectorAll('[data-entity-row]').forEach(row=>row.classList.toggle('selected',row===entityRow));}
   const entitySelect=event.target.closest('[data-entity-select]');if(entitySelect)return chooseSource(Number(entitySelect.dataset.entitySelect));
   const joinEditor=event.target.closest('[data-join-editor]');if(joinEditor)return editJoinForEntity(Number(joinEditor.dataset.joinEditor));
@@ -447,7 +527,9 @@ async function handleClick(event){
   });
   if(action==='add-source')return chooseSource();
   if(action==='format-filters')return perform('正在检查并整理筛选条件…',async()=>{
-    await parseFilters();const formatted=filterText(draft.filters);if(ui.filterText!==formatted){ui.filterText=formatted;changed();}render();feedback('已整理格式；未改变筛选条件。');
+    let check;
+    try{({check}=await expressionController.parse());}catch(error){feedback(error.message,true,true);return;}
+    const formatted=filterText(draft.filters);if(ui.filterText!==formatted){ui.filterText=formatted;changed();}render();feedback(check?.status==='warning'?check.message:'已整理格式；未改变筛选条件。',false,true);
   });
   if(action==='detect-defaults')return perform('正在检测当前账套的目标默认值…',async()=>{
     const result=await refreshTargetMetadata(true),counts=detectTargetDefaults(draft,result);
@@ -563,7 +645,7 @@ async function testConnection(kind){
   return perform(`正在测试${kind==='source'?'来源':'目标'}连接…`,async()=>{
     const config=connections[kind==='source'?'sources':'targets'].find(i=>i.id===draft[kind==='source'?'source_id':'target_profile_id']);if(!config)throw new Error('请先选择连接。');
     try{const result=kind==='source'?await api.integration.discoverDatabases(config):await api.integration.testTarget(config);const ok=result?.ok!==false&&result?.success!==false;ui[kind+'Test']={ok,message:ok?'连接测试完成 · 非业务写入验收':result.message||'连接测试未通过'};}
-    catch(error){ui[kind+'Test']={ok:false,message:error.message};}render();feedback(ui[kind+'Test'].message,!ui[kind+'Test'].ok);
+    catch(error){ui[kind+'Test']={ok:false,message:error.message};}render();feedback('',false,true);
   });
 }
 async function readOnly(kind){

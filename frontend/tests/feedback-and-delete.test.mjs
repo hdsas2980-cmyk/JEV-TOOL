@@ -72,8 +72,8 @@ test('删除客户端使用DELETE和当前配置版本，不调用目标业务�
 
 function deletionHarness({confirmed=true,error=null}={}){
   const calls=[];
-  const state={data:{items:[{id:'task-test',name:'删除测试'}]},executionTask:'task-test',executionTaskVersion:8,executionQuery:{}};
-  const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function selectExecutionTask('));
+  const state={data:{items:[{id:'task-test',name:'删除测试'}]}};
+  const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function handleAction('));
   const context={state,confirmAction:async options=>{calls.push(['confirm',options]);return confirmed;},
     api:{integration:{deleteTask:async(id,version)=>{calls.push(['delete',id,version]);if(error)throw Error(error);}}},
     toast:(...args)=>calls.push(['notify',...args]),reloadCurrentPage:()=>async()=>calls.push(['reload']),loadModule:async()=>calls.push(['reload'])};
@@ -104,21 +104,21 @@ test('表单原生校验转换为组件通知，同一轮提交只显示一次',
   scheduled();handler(event);assert.equal(notices.length,2);
 });
 
-test('取消删除不发送请求，确认后刷新并清理已删除任务选择',async()=>{
+test('取消删除不发送请求，确认后刷新任务列表',async()=>{
   const canceled=deletionHarness({confirmed:false});await canceled.run(canceled.button);
   assert.equal(canceled.calls.length,1);assert.equal(canceled.button.disabled,false);
   const accepted=deletionHarness();await accepted.run(accepted.button);
   assert.equal(accepted.calls[0][0],'confirm');
   assert.match(accepted.calls[0][1].message,/删除测试.*task-test/);
   assert.deepEqual(accepted.calls[1],['delete','task-test',8]);
-  assert.equal(accepted.state.executionTask,'');assert.equal(accepted.button.disabled,false);
+  assert.equal(accepted.button.disabled,false);
   assert.ok(accepted.calls.some(call=>call[0]==='reload'));
   assert.ok(main.includes('aria-label="删除任务"'));
 });
 
 test('删除冲突显示错误，不假报成功或移除列表',async()=>{
   const h=deletionHarness({error:'版本已改变'});await h.run(h.button);
-  assert.equal(h.state.executionTask,'task-test');assert.equal(h.button.disabled,false);
+  assert.equal(h.button.disabled,false);
   assert.ok(h.calls.some(call=>call[0]==='notify'&&call[1]==='版本已改变'&&call[2]==='error'));
   assert.ok(!h.calls.some(call=>call[0]==='reload'));
 });

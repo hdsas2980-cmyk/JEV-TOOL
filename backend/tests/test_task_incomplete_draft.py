@@ -22,7 +22,6 @@ def test_empty_draft_roundtrip_and_execution_isolation(admin):
     assert repo.get_draft("unfinished") == draft
     assert repo.get("unfinished") is None
     assert any(v["id"] == "unfinished" for v in admin.get(BASE).json()["items"])
-    assert admin.get("/v1/integration/execution/tasks").json()["items"] == []
     assert admin.post(BASE + "/unfinished/publish", json=token(draft)).status_code == 409
     assert admin.post(BASE + "/unfinished/status", json=dict(token(draft), status="enabled")).status_code == 409
     assert admin.put(BASE + "/unfinished", json=draft).json() == draft

@@ -2,7 +2,7 @@ import {bindDialogEscape} from '../src/dialog-exit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {modules, normalizeRoute, parseRoute, routeHash, parentRoute, routeLabel, createNavigation} from '../src/navigation.js';
+import {modules, normalizeRoute, parseRoute, routeHash, parentRoute, routeLabel, createNavigation, createReadCoalescer} from '../src/navigation.js';
 
 function browser(hash='#home', initial=null){
   const listeners=new Map();let cursor=0;const entries=[{url:hash,state:initial}];
@@ -28,27 +28,33 @@ test('legacy aliases, invalid route and prototype keys normalize safely',()=>{
   assert.deepEqual(parseRoute('#print'),{module:'system',context:'security'});
   assert.deepEqual(parseRoute('#interfaces'),{module:'system',context:'security'});
   for(const hash of ['#missing/bad','#__proto__','#constructor'])assert.equal(parseRoute(hash).module,'home');
-  assert.deepEqual(parseRoute('#execution'),{module:'execution',context:'tasks'});
+  assert.deepEqual(parseRoute('#execution'),{module:'home',context:'overview'});
 });
-test('task identity and publication version survive refresh without leaking unrelated params',()=>{
-  const route={module:'execution',context:'records',task:'物料/1?x&y',version:16};
+test('retired workbench has no route alias or task parameters', () => {
+  for (const route of ['#execution/tasks','#execution/records?task=t','#execution/evidence?task=t']) {
+    assert.equal(routeHash(parseRoute(route)), '#home/overview');
+  }
+  assert.equal(routeHash(parseRoute('#integration/records?task=t&version=4')), '#integration/records?task=t');
+});
+test('task identity survives refresh without leaking unrelated params',()=>{
+  const route={module:'integration',context:'records',task:'物料/1?x&y'};
   assert.deepEqual(parseRoute(routeHash(route)),route);
   assert.deepEqual(parseRoute('#system/settings?password=secret&task=ignored&version=-1'),{module:'system',context:'security'});
-  assert.deepEqual(normalizeRoute({...route,context:'tasks'}),{module:'execution',context:'tasks'});
+  assert.deepEqual(normalizeRoute({...route,context:'tasks'}),{module:'integration',context:'tasks'});
 });
 test('gateway editor supports durable route and direct-link return fallback',()=>{
   assert.deepEqual(parseRoute('#gateway/apis?edit=new'),{module:'gateway',context:'apis',editor:'new'});
   assert.deepEqual(parentRoute(parseRoute('#gateway/apis?edit=api-1')),{module:'gateway',context:'apis'});
-  const win=browser('#execution/records?task=t');const nav=createNavigation({window:win});nav.back();assert.equal(win.location.hash,'#execution/tasks');
+  const win=browser('#integration/records?task=t');const nav=createNavigation({window:win});nav.back();assert.equal(win.location.hash,'#integration/tasks');
 });
-test('enter records, back and forward restore exact task version, origin and scroll',()=>{
+test('enter records, back and forward restore exact task, origin and scroll',()=>{
   const win=browser();let view={scroll:[[0,380]]};let renders=0;
   const nav=createNavigation({window:win,capture:()=>view,onChange:()=>renders++});
-  nav.navigate({module:'execution',context:'tasks'});
-  nav.navigate({module:'execution',context:'records',task:'t-1',version:16});
-  assert.equal(routeLabel(nav.parent),'任务状态');
+  nav.navigate({module:'integration',context:'tasks'});
+  nav.navigate({module:'integration',context:'records',task:'t-1'});
+  assert.equal(routeLabel(nav.parent),'任务列表');
   view={scroll:[[0,0]]};nav.back();assert.equal(nav.route.context,'tasks');assert.equal(nav.view.scroll[0][1],380);
-  win.history.forward();assert.equal(nav.route.task,'t-1');assert.equal(nav.route.version,16);assert.equal(renders,4);
+  win.history.forward();assert.equal(nav.route.task,'t-1');assert.equal(renders,4);
 });
 test('same route does not refetch or append duplicate history',()=>{
   const win=browser('#integration/tasks');let calls=0;const nav=createNavigation({window:win,onChange:()=>calls++});
@@ -56,12 +62,12 @@ test('same route does not refetch or append duplicate history',()=>{
 });
 test('dirty cancel preserves address, content and both history directions',()=>{
   const win=browser();let dirty=false;const nav=createNavigation({window:win,canLeave:()=>!dirty});nav.navigate({module:'system',context:'security'});
-  dirty=true;assert.equal(nav.navigate({module:'execution'}),false);nav.back();assert.equal(win.location.hash,'#system/security');assert.equal(nav.route.module,'system');
+  dirty=true;assert.equal(nav.navigate({module:'integration'}),false);nav.back();assert.equal(win.location.hash,'#system/security');assert.equal(nav.route.module,'system');
   dirty=false;nav.back();assert.equal(nav.route.module,'home');win.history.forward();assert.equal(nav.route.context,'security');
 });
 test('browser Back closes top modal before changing the underlying route',()=>{
   const win=browser();let modal=true;const nav=createNavigation({window:win,consumeOverlay:()=>{if(!modal)return false;modal=false;return true;}});
-  nav.navigate({module:'execution',context:'records',task:'t'});win.history.back();assert.equal(modal,false);assert.equal(nav.route.context,'records');assert.equal(win.location.hash,'#execution/records?task=t');
+  nav.navigate({module:'integration',context:'records',task:'t'});win.history.back();assert.equal(modal,false);assert.equal(nav.route.context,'records');assert.equal(win.location.hash,'#integration/records?task=t');
   win.history.back();assert.equal(nav.route.module,'home');
 });
 test('busy modal blocks navigation without losing history entry',()=>{
@@ -74,16 +80,16 @@ test('manual hash navigation is normalized, reversible and guarded',()=>{
   allowed=true;nav.back();assert.equal(nav.route.module,'home');
 });
 test('reload retains the existing origin and return destination',()=>{
-  const win=browser();const first=createNavigation({window:win});first.navigate({module:'execution',context:'tasks'});first.navigate({module:'execution',context:'records',task:'record'});first.dispose();
+  const win=browser();const first=createNavigation({window:win});first.navigate({module:'integration',context:'tasks'});first.navigate({module:'integration',context:'records',task:'record'});first.dispose();
   const reloaded=createNavigation({window:win});assert.equal(reloaded.route.task,'record');assert.equal(reloaded.parent.context,'tasks');reloaded.back();assert.equal(reloaded.route.context,'tasks');
 });
 test('gateway filters, page and selected ids return with list; draft SQL is not serialized',()=>{
   const win=browser('#gateway/apis');const nav=createNavigation({window:win,capture:()=>({gateway:{search:'inventory',page:3,group:'g1',selected:['a']}})});
   nav.navigate({module:'gateway',context:'apis',editor:'a'});assert.equal(nav.view.gateway.search,'inventory');nav.back();assert.equal(nav.view.gateway.page,3);assert.equal(win.location.hash,'#gateway/apis');assert.doesNotMatch(JSON.stringify(win.history.state),/sql|password|token/);
 });
-test('query close aborts GET only; release remains guarded and never auto-dispatches',()=>{
+test('closing command verification cancels its read-only query',()=>{
   const code=readFileSync(new URL('../src/command-recovery.js',import.meta.url),'utf8');
-  assert.match(code,/返回执行记录/);assert.match(code,/queryController\?\.abort\(\)/);assert.match(code,/operation === 'release'/);assert.match(code,/signal:queryController.signal/);assert.doesNotMatch(code,/triggerTask|external-executions|\.dispatch\(/);
+  assert.match(code,/返回执行记录/);assert.match(code,/queryController\?\.abort\(\)/);assert.match(code,/signal: queryController.signal/);assert.doesNotMatch(code,/triggerTask|releaseCommand|external-executions|\.dispatch\(/);
 });
 test('full page login cannot be canceled to expose the workspace',()=>{
   const code=readFileSync(new URL('../src/auth-dialog.js',import.meta.url),'utf8');
@@ -110,7 +116,7 @@ test('rapid Back then another menu queues the newer intent until history settles
 test('long lists remain scrollable below the persistent return strip',()=>{const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');assert.match(css,/\.content-area \{ flex:1 1 auto; min-height:0; height:auto; overflow:auto;/);});
 
  test('collection keeps five menus and an accessible admin child route',()=>{
- assert.deepEqual(modules.collection.nav.map(([key])=>key),['apis','sources','targets','tasks','runs']);
+ assert.deepEqual(modules.collection.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
  assert.deepEqual(parseRoute('#collection/principals'),{module:'collection',context:'principals'});
  assert.equal(routeLabel({module:'collection',context:'principals'}),'采集账户');
  assert.deepEqual(parentRoute({module:'collection',context:'principals'}),{module:'collection',context:'sources'});
@@ -131,8 +137,90 @@ test('LAN HTTP navigation initializes and restores deep links without randomUUID
 });
 
  test('gateway SQL and module directory have distinct durable routes',()=>{
- assert.equal(routeLabel({module:'gateway',context:'apis'}),'SQL API');
+ assert.equal(routeLabel({module:'gateway',context:'apis'}),'接口管理');
+ assert.equal(routeLabel({module:'gateway',context:'modules'}),'接口总览');
+ assert.deepEqual(parseRoute('#gateway'),{module:'gateway',context:'apis'});
+ assert.deepEqual(parseRoute('#gateway/sources'),{module:'gateway',context:'sources'});
+ assert.equal(routeLabel({module:'gateway',context:'sources'}),'数据源');
+ assert.deepEqual(parentRoute({module:'gateway',context:'sources'}),{module:'gateway',context:'apis'});
  assert.deepEqual(parseRoute('#gateway/modules'),{module:'gateway',context:'modules'});
  assert.equal(routeHash({module:'gateway',context:'modules'}),'#gateway/modules');
  assert.deepEqual(normalizeRoute({module:'gateway',context:'modules',editor:'new'}),{module:'gateway',context:'modules'});
  });
+
+
+test('a third-level leaf has a durable hash and a breadcrumb label', () => {
+  const old = modules.gateway.nav;
+  try {
+    modules.gateway.nav = [...old, ['branch', '分组', [['nested', '三级页面']]]];
+    assert.deepEqual(parseRoute('#gateway/nested'), {module:'gateway', context:'nested'});
+    assert.equal(routeLabel({module:'gateway', context:'nested'}), '三级页面');
+    assert.equal(routeHash({module:'gateway', context:'nested'}), '#gateway/nested');
+    assert.deepEqual(parseRoute('#gateway/branch'), {module:'gateway', context:'apis'});
+  } finally {
+    modules.gateway.nav = old;
+  }
+});
+
+test('Back and Forward restore each visit to a list, not the most recent visit globally', () => {
+  const win=browser('#gateway/apis');
+  let view={gateway:{search:'first',page:3},scroll:[[0,90]]};
+  const nav=createNavigation({window:win,capture:()=>view});
+  nav.navigate({module:'gateway',context:'modules'});
+  view={gateway:{moduleSearch:'module'},scroll:[[0,40]]};
+  nav.navigate({module:'gateway',context:'apis'});
+  view={gateway:{search:'second',page:2},scroll:[[0,150]]};
+  nav.back();
+  view=nav.view;
+  nav.back();
+  assert.equal(nav.view.gateway.search,'first');
+  assert.equal(nav.view.gateway.page,3);
+  assert.deepEqual(nav.view.scroll,[[0,90]]);
+  view=nav.view;
+  win.history.forward();
+  view=nav.view;
+  win.history.forward();
+  assert.equal(nav.view.gateway.search,'second');
+  assert.equal(nav.view.gateway.page,2);
+});
+
+test('an interrupted read does not replace the last scroll checkpoint', () => {
+  const win=browser('#integration/tasks');
+  let view={scroll:[[12,340]]};
+  const nav=createNavigation({window:win,capture:()=>view});
+  nav.navigate({module:'integration',context:'logs',task:'task-1'});
+  view=undefined;
+  nav.back();
+  assert.deepEqual(nav.view.scroll,[[12,340]]);
+  nav.navigate({module:'ocr',context:'templates'});
+  nav.back();
+  assert.deepEqual(nav.view.scroll,[[12,340]]);
+});
+
+test('same-route pending reads coalesce but cleared or settled reads do not', async () => {
+  const reads = createReadCoalescer();
+  let release;
+  const first = reads.run('list', () => new Promise(resolve => {release=resolve;}));
+  const duplicate = reads.run('list', () => assert.fail('duplicate pending read'));
+  assert.equal(first, duplicate);
+  await Promise.resolve();
+  reads.clear();
+  let finish;
+  const next = reads.run('list', () => new Promise(resolve => {finish=resolve;}));
+  release('old');
+  assert.equal(await first, 'old');
+  assert.equal(reads.run('list', () => assert.fail('old completion removed a newer read')), next);
+  finish('new');
+  assert.equal(await next, 'new');
+  assert.equal(await reads.run('list', () => 'fresh'), 'fresh');
+  await assert.rejects(reads.run('list', () => {throw Error('read failed');}), /read failed/);
+  assert.equal(await reads.run('list', () => 'retry'), 'retry');
+});
+
+test('service navigation keeps endpoint documentation last and integration journey ordered',()=>{
+  assert.deepEqual(modules.integration.nav.map(([key])=>key),['sources','targets','tasks','logs','overview']);
+  assert.deepEqual(modules.integration.nav.map(([,label])=>label),['来源链接','目标链接','任务列表','任务日志','接口说明']);
+  assert.deepEqual(modules.collection.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
+  assert.equal(modules.collection.nav.at(-1)[1],'接口说明');
+  assert.equal(modules.ocr.nav.at(-1)[1],'接口说明');
+});

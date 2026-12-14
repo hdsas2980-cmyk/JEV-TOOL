@@ -42,6 +42,7 @@ export function actionAllowed(data,action,attrs={}) {
   return !!checkpoint&&checkpoint.owner===access.username&&(checkpoint.editor.task_id?allows(access,'task.edit','tasks',checkpoint.editor.task_id):canCreate(access));
  }
  if(!task)return false;
+ if(action==='collection-task-logs')return allows(access,'read','tasks',id);
  if(action==='collection-edit')return allows(access,'task.edit','tasks',id)&&canUseDefinition(access,task.draft);
  if(action==='collection-archive')return allows(access,'task.edit','tasks',id);
  if(action==='collection-database-progress')return allows(access,'read','tasks',id);

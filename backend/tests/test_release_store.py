@@ -289,10 +289,13 @@ def test_capability_metadata_tampering_is_rejected(catalog):
         store.manifest("r1")
 
 
-def test_manually_redirected_profile_cannot_start_formal_port(catalog):
-    c=ReleaseController(catalog[0].root);p=c.create_profile("qa","r1",18884,test_only=True)
-    p["port"]=8766;c.save(p)
-    with pytest.raises(ReleaseError):c.profile("qa")
+def test_isolated_candidate_can_use_standard_8766_port_on_loopback(catalog):
+    c=ReleaseController(catalog[0].root)
+    p=c.create_profile("qa","r1",8766,test_only=True)
+    assert c.profile("qa")["port"] == 8766
+    p["host"]="0.0.0.0";c.save(p)
+    with pytest.raises(ReleaseError,match="回环地址"):
+        c.profile("qa")
 
 
 def test_prune_retains_current_and_previous_and_collects_objects(tmp_path):

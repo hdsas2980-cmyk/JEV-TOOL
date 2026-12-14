@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {integrationLogTaskId} from '../src/integration-history.js';
 
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const functionSource = source.slice(source.indexOf('function renderLogTable('), source.indexOf('function renderUnavailable('));
 const render = runInNewContext(functionSource + '\nrenderLogTable;', {
-  state: {}, renderEmpty: () => 'empty', escapeHtml: String,
+  state: {}, integrationLogTaskId, renderEmpty: () => 'empty', escapeHtml: String,
   showValue: (value, fallback) => value || fallback,
 });
 

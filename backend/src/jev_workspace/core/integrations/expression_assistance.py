@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 
+from jev_workspace.core.integrations.configuration import ExpressionNode
 from jev_workspace.core.integrations.expression import (
+    ExpressionTypeError,
     infer_type,
     parse_expression,
     resolve_type,
@@ -13,6 +17,7 @@ from jev_workspace.core.integrations.expression import (
 from jev_workspace.core.integrations.expression_catalog import (
     FUNCTION_ALIASES,
     FUNCTION_BY_NAME,
+    SQL_FIELD_TYPES,
     VARIABLE_TYPES,
 )
 
@@ -120,3 +125,62 @@ def analyze_expression(text: str, *, fields: dict[str, str] | None = None,
     except ValueError as error:
         result.status, result.message = "error", str(error)
     return result
+
+
+_QUOTED_FIELD = re.compile(r"\[([^\[\]\r\n]+\.[^\[\]\r\n]+)\]")
+
+
+def check_filter(node: ExpressionNode, source_fields: dict[str, str] | None,
+                 shared_variables: dict[str, str]) -> dict[str, str]:
+    """Check the editor's current metadata snapshot, without reading rows or changing the AST."""
+    def walk(item):
+        yield item
+        for child in item.args:
+            yield from walk(child)
+
+    items = list(walk(node))
+    references = list(dict.fromkeys(str(item.value) for item in items if item.kind == "field"))
+    quoted = next((match.group(0) for item in items if item.kind == "constant" and isinstance(item.value, str)
+                   if (match := _QUOTED_FIELD.search(item.value))), None)
+    hint = (f"引号内的 {quoted} 会按文本处理，不会读取字段。若要引用字段，请把它移到引号外。"
+            if quoted else "")
+    labels = {"unknown": "未知类型", "number": "数值", "text": "文本", "null": "空值", "date": "日期", "datetime": "日期时间",
+              "time": "时间", "mixed": "混合类型"}
+
+    def require_condition(kind):
+        if kind != "boolean":
+            raise ExpressionTypeError(f"筛选条件必须返回真或假，当前返回{labels.get(kind, kind)}。请补写比较条件，例如「字段 >= 1」。")
+
+    try:
+        for item in items:
+            if item.kind == "variable" and str(item.value).startswith("任务.") and item.value not in shared_variables:
+                raise ExpressionTypeError(f"任务变量「{item.value}」不存在，请从变量目录重新选择。")
+        kind = infer_type(node, shared_variables)
+        if kind != "unknown":
+            require_condition(kind)
+        if references and source_fields is None:
+            return {"status": "warning", "message": "来源字段未核对。请在第二步读取来源目录后再检查。" + hint}
+        qualified = source_fields or {}
+        names = Counter(path.rsplit(".", 1)[-1] for path in qualified)
+        field_types = {path: SQL_FIELD_TYPES.get(sql_type.lower(), "unknown") for path, sql_type in qualified.items()}
+        for path in qualified:
+            name = path.rsplit(".", 1)[-1]
+            if names[name] == 1:
+                field_types[name] = field_types[path]
+        for ref in references:
+            if names[ref] > 1:
+                raise ExpressionTypeError(f"「{ref}」在多个来源表中存在，请使用「别名.字段」指定来源。")
+            if ref not in field_types:
+                raise ExpressionTypeError(f"来源字段「{ref}」不存在，请从左侧来源树重新选择。")
+            if field_types[ref] == "unknown":
+                raise ExpressionTypeError(f"无法识别来源字段「{ref}」的数据类型，请在第二步核对该字段。")
+        try:
+            require_condition(resolve_type(node, field_types, shared_variables))
+        except ExpressionTypeError as error:
+            location = f"涉及来源字段：{'、'.join(references)}。" if references else ""
+            raise ExpressionTypeError(f"{error}{location}") from error
+    except ExpressionTypeError as error:
+        return {"status": "error", "message": str(error) + hint}
+    if hint:
+        return {"status": "warning", "message": hint}
+    return {"status": "valid", "message": "筛选条件检查通过"}

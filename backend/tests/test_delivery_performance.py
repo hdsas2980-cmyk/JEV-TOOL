@@ -164,20 +164,21 @@ def test_ambiguous_write_error_never_replays(code, monkeypatch):
     assert calls == [1]
 
 
-def test_latest_lookup_indexes_legacy_identity_without_loading_history(monkeypatch):
+def test_task_history_is_indexed_without_loading_command_payload(monkeypatch):
     service = KingdeeService.in_memory()
     for i in range(5):
         item = service.submit(request() | {"source_version": str(i)})
     service.store._connection.execute("UPDATE kingdee_outbox SET source_record_id='' ")
     service.store._connection.commit()
     monkeypatch.setattr(service.store, "_row", lambda *_: pytest.fail("no payload decoding"))
-    assert service.store.latest_task_record("test", "1") == (item["outbox_id"], 5)
-    assert service.store.latest_task_record("test", "absent") == (None, 0)
+    rows = service.store.integration_execution_records("test", 2)
+    assert len(rows) == 2 and rows[0]["command_id"] == item["outbox_id"]
+    assert rows[0]["source_record_id"] == "1"
+    assert service.store.integration_execution_records("absent") == []
     plan = service.store._connection.execute(
         "EXPLAIN QUERY PLAN SELECT outbox_id FROM kingdee_outbox WHERE source_system=? "
-        "AND COALESCE(NULLIF(source_record_id,''),source_document_id)=? "
-        "ORDER BY created_at DESC,rowid DESC LIMIT 1", ("nx-task:test", "1")).fetchall()
-    assert any("idx_kingdee_outbox_record_lookup" in str(tuple(row)) for row in plan)
+        "ORDER BY created_at DESC,sequence DESC LIMIT 2", ("nx-task:test",)).fetchall()
+    assert any("idx_kingdee_outbox_task_created" in str(tuple(row)) for row in plan)
     service.close()
 
 
@@ -206,7 +207,7 @@ def test_legacy_database_migrates_without_losing_commands(tmp_path):
     service.close()
     store = KingdeeStore(path)
     assert store.get(item["outbox_id"])["performance"] == {}
-    assert store.latest_task_record("test", "1") == (item["outbox_id"], 1)
+    assert store.integration_execution_records("test")[0]["command_id"] == item["outbox_id"]
     store.close()
 
 

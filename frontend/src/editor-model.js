@@ -177,7 +177,8 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
     const known=new Set(availableFields.map(value=>String(value).toLowerCase()));
     const invalid=node=>referencedFields(node,sharedVariableNodes).filter(value=>value && !known.has(value.toLowerCase()));
     (config.mappings||[]).forEach((row,i)=>{const stale=invalid(row.expression);if(stale.length)add('mapping',`map-${i}`,`第 ${i+1} 行引用不存在的来源字段：${[...new Set(stale)].join('、')}。请重新选择，不会兼容忽略。`);});
-    (config.filters||[]).forEach(node=>{const stale=invalid(node);if(stale.length)add('filters','filter',`筛选条件引用不存在的来源字段：${[...new Set(stale)].join('、')}。`);});
+    const bareCounts=new Map();for(const path of availableFields){const name=String(path).split('.').at(-1);bareCounts.set(name,(bareCounts.get(name)||0)+1);}
+    (config.filters||[]).forEach(node=>{const stale=invalid(node).filter(value=>bareCounts.get(value)!==1);if(stale.length)add('filters','filter',`筛选条件引用不存在或同名的来源字段：${[...new Set(stale)].join('、')}。请使用别名.字段。`);});
     (config.joins||[]).forEach((join,i)=>{if(!known.has(`${join.left_entity}.${join.left_field}`.toLowerCase())||!known.has(`${join.right_entity}.${join.right_field}`.toLowerCase()))add('source',`join-${i}`,'多表关联包含已失效的来源字段，请重新选择。');});
     for(const [name,node] of Object.entries(sharedVariableNodes||{})){const stale=invalid(node);if(stale.length)add('basic','shared_context',`共享变量 ${name} 引用不存在的来源字段：${[...new Set(stale)].join('、')}。请编辑共享变量。`);}
     for(const ref of businessSourceReferences(config)){if(!known.has(ref.value.toLowerCase()))add('basic',ref.path,`${ref.label}引用不存在的来源字段：${ref.value}。请重新选择。`);}

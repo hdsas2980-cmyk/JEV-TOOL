@@ -223,13 +223,8 @@ class KingdeeStore:
                     (table, high_water),
                 )
             self._connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_task_record "
-                "ON kingdee_outbox(source_system, source_record_id, created_at DESC)"
-            )
-            self._connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_record_lookup "
-                "ON kingdee_outbox(source_system, "
-                "COALESCE(NULLIF(source_record_id,''), source_document_id), created_at DESC)"
+                "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_task_created "
+                "ON kingdee_outbox(source_system, created_at DESC, sequence DESC)"
             )
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_kingdee_outbox_created "
@@ -433,23 +428,6 @@ class KingdeeStore:
             ).fetchall()
         return [self._row(row) for row in rows]
 
-    def task_record_history(self, task_id: str, record_id: str) -> list[dict]:
-        """Return durable command history without reopening the source task.
-
-        The caller-owned lookup identity is the immutable task id plus the NX
-        root RecordID.  Do not read the current task configuration here: the
-        task may have been disabled, edited, or removed after dispatch, while
-        its command history must remain queryable.
-        """
-        with self._lock:
-            rows = self._connection.execute(
-                "SELECT * FROM kingdee_outbox WHERE source_system=? "
-                "AND COALESCE(NULLIF(source_record_id,''), source_document_id)=? "
-                "ORDER BY created_at DESC, sequence DESC",
-                ("nx-task:" + task_id, record_id),
-            ).fetchall()
-        return [self._row(row) for row in rows]
-
     def retire_reconciled_dedupe(self, outbox_id: str) -> None:
         """Keep history intact after live target absence retires its active key."""
         with self._lock, self._connection:
@@ -535,28 +513,13 @@ class KingdeeStore:
             self._connection.execute(statement.sql, statement.params)
         return receipt
 
-    def latest_task_record(self, task_id: str, record_id: str):
-        # Never load/deserialise every historical request to locate one command.
-        where = ("source_system=? AND "
-                 "COALESCE(NULLIF(source_record_id,''), source_document_id)=?")
-        args = ("nx-task:" + task_id, record_id)
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT outbox_id FROM kingdee_outbox WHERE " + where
-                + " ORDER BY created_at DESC, sequence DESC LIMIT 1", args,
-            ).fetchone()
-            count = self._connection.execute(
-                "SELECT COUNT(*) FROM kingdee_outbox WHERE " + where, args,
-            ).fetchone()[0]
-        return (row[0] if row else None), count
-
     def integration_execution_records(
         self, task_id: str, limit: int = 100
     ) -> list[dict[str, Any]]:
         """Return a redacted, task-scoped execution projection.
 
         Payload and response bodies deliberately stay inside the store.  The
-        execution menu only needs status, target identifiers, errors and timing.
+        task history only needs status, target identifiers, errors and timing.
         """
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("执行记录查询上限为 1~500。")
@@ -599,65 +562,6 @@ class KingdeeStore:
             }
             for row in rows
         ]
-
-    def add_integration_test_evidence(self, item: dict[str, Any]) -> dict[str, Any]:
-        required = {"evidence_id", "task_id", "task_version", "kind", "title", "detail", "status", "author"}
-        if not required.issubset(item):
-            raise ValueError("联调证据字段不完整。")
-        row = {
-            "evidence_id": str(item["evidence_id"]),
-            "task_id": str(item["task_id"]),
-            "task_version": int(item["task_version"]),
-            "kind": str(item["kind"]),
-            "title": str(item["title"]),
-            "detail": str(item["detail"]),
-            "status": str(item["status"]),
-            "source_record_id": item.get("source_record_id"),
-            "command_id": item.get("command_id"),
-            "supersedes_id": item.get("supersedes_id"),
-            "created_at": item.get("created_at") or utc_now(),
-            "author": str(item["author"]),
-            "snapshot_json": json_dumps(item.get("snapshot") or {}),
-        }
-        with self._lock, self._connection:
-            sequence = self._next_sequence(self._connection, "integration_test_evidence")
-            statement = self.dml.insert_evidence(row, sequence)
-            self._connection.execute(statement.sql, statement.params)
-        return self._evidence_public(row)
-
-    def integration_test_evidence(
-        self, task_id: str | None = None, limit: int = 100
-    ) -> list[dict[str, Any]]:
-        if type(limit) is not int or not 1 <= limit <= 500:
-            raise ValueError("联调证据查询上限为 1~500。")
-        query = "SELECT * FROM integration_test_evidence"
-        args: list[Any] = []
-        if task_id:
-            query += " WHERE task_id=?"
-            args.append(task_id)
-        query += " ORDER BY created_at DESC, sequence DESC LIMIT ?"
-        args.append(limit)
-        with self._lock:
-            rows = self._connection.execute(query, args).fetchall()
-        return [self._evidence_public(dict(row)) for row in rows]
-
-    @staticmethod
-    def _evidence_public(row: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "evidence_id": row["evidence_id"],
-            "task_id": row["task_id"],
-            "task_version": row["task_version"],
-            "kind": row["kind"],
-            "title": row["title"],
-            "detail": row["detail"],
-            "status": row["status"],
-            "source_record_id": row.get("source_record_id"),
-            "command_id": row.get("command_id"),
-            "supersedes_id": row.get("supersedes_id"),
-            "created_at": row["created_at"],
-            "author": row["author"],
-            "snapshot": json_loads(row.get("snapshot_json") or "{}", {}),
-        }
 
     def bind_source_record_id(
         self, outbox_id: str, source_system: str, record_id: str
@@ -951,24 +855,6 @@ class KingdeeStore:
             statement = self.dml.list_runs(config_id, limit)
             rows = self._connection.execute(statement.sql, statement.params).fetchall()
         return [json_loads(row[0], {}) for row in rows]
-
-    def connection_unresolved_commands(self, kind: str, identifier: str, task_ids: set[str]) -> list[dict]:
-        """Read all nonclosed commands, including ones whose task was archived."""
-        with self._lock:
-            rows = self._connection.execute(
-                "SELECT outbox_id, source_system, status, dedupe_key FROM kingdee_outbox "
-                "WHERE status NOT IN ('saved','submitted','audited','completed')"
-            ).fetchall()
-        result = []
-        for row in rows:
-            if str(row["dedupe_key"]).startswith("retired:"):
-                continue
-            binding = self.setting("integration-command-target:" + row["outbox_id"]) or {}
-            task_id = str(row["source_system"]).removeprefix("nx-task:")
-            if (kind == "target" and binding.get("profile_id") == identifier
-                    or str(row["source_system"]).startswith("nx-task:") and task_id in task_ids):
-                result.append({"command_id": row["outbox_id"], "task_id": task_id, "status": row["status"]})
-        return result
 
     def delete_setting(self, name: str) -> None:
         with self._lock, self._connection:

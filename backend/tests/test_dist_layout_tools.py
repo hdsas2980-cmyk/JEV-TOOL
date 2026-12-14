@@ -146,7 +146,7 @@ def test_dry_run_rejects_junction(layout, tmp_path):
 
 @pytest.fixture
 def online(tmp_path):
-    # Copy the tool so its default output is isolated from the real repository.
+    # Keep all package outputs in the fixture, never the repository.
     script = tmp_path / "scripts/New-JevOnlineRelease.ps1"
     script.parent.mkdir()
     shutil.copyfile(ROOT / "scripts/New-JevOnlineRelease.ps1", script)
@@ -158,7 +158,7 @@ def online(tmp_path):
     bootstrap = tmp_path / "bootstrap.exe"
     bootstrap.write_bytes(b"test-only")
     output = tmp_path / "backend/dist" / (RELEASE + "-remote")
-    args = ["-PortableZip", portable, "-BootstrapExe", bootstrap, "-ReleaseId", RELEASE, "-Version", "0.3.5"]
+    args = ["-PortableZip", portable, "-BootstrapExe", bootstrap, "-ReleaseId", RELEASE, "-Version", "0.3.5", "-OutputDirectory", output]
     return script, output, args
 
 
@@ -172,7 +172,14 @@ def test_online_rejects_full_desktop_binary_as_bootstrap(online):
     assert not output.exists()
 
 
-def test_online_default_naming_components_and_manifest(online):
+def test_online_requires_explicit_output(online):
+    script, output, args = online
+    result = run(script, *args[:-2])
+    assert result.returncode != 0
+    assert "OutputDirectory" in result.stderr
+    assert not output.exists()
+
+def test_online_naming_components_and_manifest(online):
     script, output, args = online
     ok(run(script, *args))
     assets = list(output.iterdir())
@@ -199,7 +206,7 @@ def test_online_rejects_inconsistent_release_metadata_before_writing(online, tmp
     elif problem == "package_name":
         extra = ["-PackageBaseName", OLD]
     elif problem == "output_name":
-        extra = ["-OutputDirectory", tmp_path / "online-wrong-name"]
+        args = [*args[:-1], tmp_path / "online-wrong-name"]
     else:
         portable = Path(args[1])
         with zipfile.ZipFile(portable, "w") as archive:
@@ -334,25 +341,35 @@ def test_online_electron_files_stay_in_gui_component_and_require_new_bootstrap(o
 def test_portable_template_has_no_retired_attendance_or_gui_collection_config(tmp_path):
     bundle = tmp_path / "bundle"
     for name in ("Runtime/jev-runtime.exe", "Jev.Launcher.exe", "frontend/index.html", "BUILD-IDENTITY.json"):
-        write(bundle / name, "{}" if name.endswith(".json") else "fixture")
+        write(bundle / name, json.dumps({"release_id": RELEASE, "product_version": "0.3.7", "managed_protocol": 1, "data_contract": 1, "capabilities": ["configuration_seed_v1"]}) if name.endswith(".json") else "fixture")
     write(bundle / "jev.env", "JEV_DINGTALK_APP_SECRET=do-not-distribute")
     import sqlite3
     with sqlite3.connect(bundle / "sqlite.db") as db:
         db.execute("CREATE TABLE kingdee_settings(name TEXT PRIMARY KEY,value_json TEXT)")
         db.execute("INSERT INTO kingdee_settings VALUES (?,?)", ("source:s1", json.dumps({"id": "s1", "password_encrypted": "private-history"})))
+    bootstrap = tmp_path / "bootstrap.exe"
+    write(bootstrap, "bootstrap fixture")
+    root = "jev-workspace/"
+    payload = root + f"app/{RELEASE}/payload/"
     target = tmp_path / (RELEASE + "-portable.zip")
-    ok(run(ROOT / "scripts/New-JevPortableRelease.ps1", "-Bundle", bundle, "-OutputZip", target, "-Version", "0.3.7"))
+    ok(run(ROOT / "scripts/New-JevPortableRelease.ps1", "-Bundle", bundle, "-OutputZip", target, "-Version", "0.3.7", "-BootstrapExe", bootstrap))
     with zipfile.ZipFile(target) as archive:
-        config = archive.read("jev-workspace/jev.env").decode("utf-8-sig")
+        assert archive.read(root + "Jev.Launcher.exe") == b"bootstrap fixture"
+        assert archive.read(payload + "Jev.Launcher.exe") == b"fixture"
+        assert root + ".installation/prepared.json" in archive.namelist()
+        assert root + "bootstrap-state.json" not in archive.namelist()
+        assert payload + "sqlite.db" not in archive.namelist()
+        assert root + "data/cache.db" not in archive.namelist()
+        config = archive.read(root + "data/jev.env").decode("utf-8-sig")
         assert "JEV_JWT_TTL_SECONDS=28800" in config
         assert not any(key in config for key in ("JEV_ATTENDANCE_", "JEV_DINGTALK_", "JEV_COLLECTION_", "do-not-distribute"))
-        assert "jev-workspace/sqlite.db" in archive.namelist()
-        assert "jev-workspace/initial-data/sqlite.db" in archive.namelist()
-        assert b"private-history" not in archive.read("jev-workspace/sqlite.db")
+        assert root + "data/sqlite.db" in archive.namelist()
+        assert payload + "initial-data/sqlite.db" in archive.namelist()
+        assert b"private-history" not in archive.read(root + "data/sqlite.db")
         import tempfile
         from contextlib import closing
         with tempfile.TemporaryDirectory() as extracted:
-            archive.extract("jev-workspace/sqlite.db", extracted)
-            archive.extract("jev-workspace/initial-data/sqlite.db", extracted)
-            with closing(sqlite3.connect(Path(extracted) / "jev-workspace/sqlite.db")) as first, closing(sqlite3.connect(Path(extracted) / "jev-workspace/initial-data/sqlite.db")) as seed:
+            archive.extract(root + "data/sqlite.db", extracted)
+            archive.extract(payload + "initial-data/sqlite.db", extracted)
+            with closing(sqlite3.connect(Path(extracted) / (root + "data/sqlite.db"))) as first, closing(sqlite3.connect(Path(extracted) / (payload + "initial-data/sqlite.db"))) as seed:
                 assert list(first.iterdump()) == list(seed.iterdump())

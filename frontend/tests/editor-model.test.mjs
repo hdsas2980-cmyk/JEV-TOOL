@@ -224,3 +224,10 @@ test('目标目录大小写差异不否定原映射，也不生成重复项',()=
   c.mappings.pop();c.mappings[0].target='Model.FPOOrderEntry[].FWrong.FNumber';
   assert.equal(localIssues(c,{type}).filter(issue=>issue.message.includes('不属于当前目标对象')).length,1);
 });
+
+test('筛选字段无别名时仅接受来源目录中的唯一字段名',()=>{
+  const c=base();c.filters=[{kind:'comparison',value:'ge',args:[field('ReportStatus'),{kind:'constant',value:1}]}];
+  const fieldIssues=availableFields=>localIssues(c,{availableFields}).filter(issue=>issue.step==='filters');
+  assert.deepEqual(fieldIssues(['p.ReportStatus']),[]);
+  assert.match(fieldIssues(['p.ReportStatus','i.ReportStatus'])[0].message,/ReportStatus.*别名.字段/);
+});

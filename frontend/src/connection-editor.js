@@ -31,8 +31,10 @@ function ensure(){
     setFeedback('有未保存修改',false,true);
   };
   dialog.addEventListener('input',changed);dialog.addEventListener('change',changed);
+  dialog.addEventListener('input',event=>clearFieldError(event.target.dataset.connectionField));
   dialog.addEventListener('click',event=>{
     const action=event.target.closest('[data-connection-action]')?.dataset.connectionAction;
+    if(action==='toggle-password'){const input=$('#connection-field-password'),button=event.target.closest('button');const show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';button.setAttribute('aria-pressed',String(show));return;}
     if(action==='edit'){viewOnly=false;render();return;}
     if(action==='close'||action==='collapse')closeEditor();if(action==='maximize')toggleDialogMaximized(dialog);if(action==='save')save();if(action==='test')test();if(action==='discover')discover();if(action==='nx-refresh')refreshNxToken();
     const account=event.target.closest('[data-discover-value]');if(account)selectDiscovery(account);
@@ -57,8 +59,28 @@ function syncAccountBinding(){
   if(status){status.textContent=id?(original?.password_saved&&!connectionIdentityChanged(kind,original,draft)?'已绑定':'已选择'):'待选择';status.className=`tag ${id?'tag-success':'tag-muted'}`;}
   dialog.querySelectorAll('[data-discover-value]').forEach(node=>{const chosen=Boolean(id)&&node.dataset.discoverValue===id;node.classList.toggle('is-selected',chosen);node.setAttribute('aria-pressed',String(chosen));});
 }
-function setFeedback(text,error=false,silent=false){for(const node of [$('#connection-feedback'),$('#connection-foot-feedback')])if(node){node.textContent=text;node.classList.toggle('error-text',error);node.classList.toggle('success-text',!error&&/已保存|完成|已返回/.test(text));}if(!silent)notifyFeedback(text,error);}
-function setField(key,value){const input=$(`[data-connection-field="${key}"]`);if(input)input.value=value;draft[key]=value;dirty=true;dialog.dataset.dirty='true';}
+function setFeedback(text,error=false,silent=false){
+  const node=$('#connection-foot-feedback');
+  if(node){node.textContent=text;node.classList.toggle('error-text',error);node.classList.toggle('success-text',!error&&/已保存|完成|已返回/.test(text));}
+  if(!silent&&!dialog?.open)notifyFeedback(text,error);
+}
+function clearFieldError(key){
+  if(!key)return;
+  const input=$(`[data-connection-field="${CSS.escape(key)}"]`),message=$(`#connection-error-${CSS.escape(key)}`);
+  if(!message||!input)return;
+  message.remove();input.removeAttribute('aria-invalid');
+  const descriptions=(input.getAttribute('aria-describedby')||'').split(' ').filter(id=>id&&id!==message.id);
+  if(descriptions.length)input.setAttribute('aria-describedby',descriptions.join(' '));else input.removeAttribute('aria-describedby');
+}
+function showFieldError(key,text){
+  clearFieldError(key);
+  const input=$(`[data-connection-field="${CSS.escape(key)}"]`),host=input?.closest('.editor-field');
+  if(!host)return false;
+  const message=document.createElement('small');message.id=`connection-error-${key}`;message.className='connection-field-error';message.setAttribute('role','alert');message.textContent=text;host.append(message);
+  input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',[input.getAttribute('aria-describedby'),message.id].filter(Boolean).join(' '));
+  const details=input.closest('details');if(details)details.open=true;if(key!=='account_id')input.focus();return true;
+}
+function setField(key,value){clearFieldError(key);const input=$(`[data-connection-field="${key}"]`);if(input)input.value=value;draft[key]=value;dirty=true;dialog.dataset.dirty='true';}
 function read(mode='save'){
   const fields=mode==='discover'
     ?(kind==='target'?['base_url']:['server','port','username','password','tds_version'])
@@ -67,12 +89,14 @@ function read(mode='save'){
     if(fields&&!fields.includes(node.dataset.connectionField))continue;
     if(node.validity.valid && (!node.required || node.value.trim()))continue;
     node.focus();
-    throw new Error((node.labels?.[0]?.textContent?.trim()||'当前字段')+'：'+(node.validationMessage||'请填写必填内容。'));
+    const detail=node.validationMessage||'请填写必填内容。';
+    const label=node.labels?.[0]?.querySelector?.('span')?.firstChild?.textContent||node.labels?.[0]?.textContent?.trim()||'当前字段';
+    throw Object.assign(new Error(`${label}：${detail}`),{field:node.dataset.connectionField,detail});
   }
   const next={...draft};dialog.querySelectorAll('[data-connection-field]').forEach(node=>{const value=node.value.trim();next[node.dataset.connectionField]=node.type==='number'&&value!==''?Number(value):value;});
   if(kind==='source'){const nxField=selector=>dialog?.querySelector?.(selector);const nxValue=(selector,fallback)=>String(nxField(selector)?.value||fallback);next.nx_token_sync={enabled:Boolean(nxField('[data-nx-enabled]')?.checked),schema:nxValue('[data-nx-schema]','dbo').trim()||'dbo',table:nxValue('[data-nx-table]','JU_VER').trim()||'JU_VER',token_field:nxValue('[data-nx-token-field]','access_token').trim()||'access_token',expires_field:nxValue('[data-nx-expires-field]','expires_in').trim()||'expires_in',key_field:nxValue('[data-nx-key-field]','').trim(),key_value:nxValue('[data-nx-key-value]','').trim(),refresh_interval_hours:Number(nxValue('[data-nx-interval]','12'))};}
   if(kind==='target'&&mode!=='discover'&&!String(next.account_id||'').trim()){
-    $('[data-connection-action="discover"]')?.focus();throw new Error('请先发现账套并选择一项，再测试或保存连接。');
+    $('[data-connection-action="discover"]')?.focus();const detail='请先发现账套并选择一项，再测试或保存连接。';throw Object.assign(new Error(detail),{field:'account_id',detail});
   }
   return next;
 }
@@ -94,28 +118,25 @@ function result(value,error=false){
 function render(){
   const isSource=kind==='source';const saved=Boolean(original?.password_saved);const bindingLocked=viewOnly;const hasSavedConfig=Boolean(isSource?original?.server:original?.base_url);
   dialog.innerHTML=`<div class="connection-editor-shell">
-    <header class="editor-head connection-editor-heading"><h2 id="connection-editor-title">${viewOnly?'查看':hasSavedConfig?'修改':'新增'}${isSource?'来源连接':'目标连接'}</h2><div class="editor-window-actions"><span class="tag ${saved?'tag-success':'tag-muted'}">${saved?'密码已保存':'需要凭据'}</span><button type="button" class="icon-close" data-connection-action="collapse" aria-label="收起弹窗" title="收起">${icon('minimize')}</button><button type="button" class="icon-close" data-connection-action="maximize" aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-connection-action="close" aria-label="关闭" title="关闭">${icon('close')}</button></div></header>
+    <header class="editor-head connection-editor-heading"><h2 id="connection-editor-title">${viewOnly?'查看':hasSavedConfig?'修改':'新增'}${isSource?'来源连接':'目标连接'}</h2><div class="editor-window-actions"><span class="tag ${saved?'tag-success':'tag-muted'}">${saved?'密码已保存':'需要凭据'}</span><button type="button" class="icon-close" data-connection-action="maximize" hidden aria-hidden="true" tabindex="-1">${icon('expand')}</button><button type="button" class="icon-close" data-connection-action="close" aria-label="关闭" title="关闭">${icon('close')}</button></div></header>
     <section class="connection-editor-body">${viewOnly?'<p class="notice">只读查看；点击“修改连接”进行编辑。</p>':''}
       <div class="connection-layout"><section class="editor-section"><div class="editor-section-head"><h3>连接基本信息</h3><span class="tag tag-muted">${hasSavedConfig?'已配置连接':'新连接'}</span></div>
         <div class="editor-grid two">
-          ${field('连接 ID','id',draft.id,'readonly')}${field('连接名称','name',draft.name||'','required placeholder="用于页面识别"')}
+          ${field('连接名称','name',draft.name||'','required placeholder="用于页面识别"')}
           ${isSource?field('服务器','server',draft.server,`required placeholder="主机名或 IP" ${bindingLocked?'readonly':''}`):`<div class="connection-full-row">${field('目标系统根地址','base_url',draft.base_url,`type="url" required placeholder="http://host/K3Cloud" ${bindingLocked?'readonly':''}`)}</div>`}
           ${isSource?field('端口','port',draft.port??1433,`type="number" min="1" max="65535" ${bindingLocked?'readonly':''}`)+field('数据库','database',draft.database,`required ${bindingLocked?'readonly':''}`):''}
           ${field('用户名','username',draft.username,'required')}
-          ${isSource?field('TDS 版本','tds_version',draft.tds_version||'7.0','placeholder="7.0"'):field('系统适配器','system',draft.system||'kingdee','readonly')}
         </div>
-        ${saved?'<div class="connection-binding-note"><strong>环境变更</strong><span>可修改连接定位。保存前检查引用任务；须停用关联任务、重新输入凭据并确认，不会自动启用任务。</span></div>':''}
-        <label class="editor-field connection-password"><span>新密码</span><input data-connection-field="password" type="password" autocomplete="new-password" ${saved?'':'required'} placeholder="${saved?'留空保留已保存密码':'首次保存必须填写'}"></label>
-        <div class="connection-security-note"><strong>凭据</strong><span>${saved?'留空保留已保存密码；服务端不回显密码。':isSource?'发现数据库、测试或首次保存需填写密码。':'首次测试或保存需填写密码；发现账套不需要凭据。'}</span></div>
+        <div class="editor-field connection-password"><label for="connection-field-password">${saved?'新密码':'密码'}${helpTip('密码',saved?'留空保留已保存密码；服务端不回显密码。':isSource?'发现数据库、测试和首次保存需要凭据。':'首次测试或保存需要凭据；发现账套不需要。')}</label><div class="connection-password-control"><input id="connection-field-password" data-connection-field="password" type="password" autocomplete="new-password" ${saved?'':'required'} placeholder="${saved?'留空保留已保存密码':'首次保存必须填写'}"><button type="button" class="button secondary" data-connection-action="toggle-password" aria-controls="connection-field-password" aria-pressed="false" ${viewOnly?'hidden':''}>显示</button></div>${!saved?'<small class="connection-credential-note">未配置密码。'+(isSource?'发现数据库、测试和保存需要凭据。':'测试和保存需要凭据。')+'</small>':''}</div>
+        <details class="connection-technical"><summary>连接详情${saved?helpTip('环境变更','修改连接定位须停用引用任务、重新输入凭据并确认；不会自动启用任务。'):''}</summary><div class="editor-grid two">${field('连接 ID','id',draft.id,'readonly')}${isSource?field('TDS 版本','tds_version',draft.tds_version||'7.0','placeholder="7.0"'):field('系统适配器','system',draft.system||'kingdee','readonly')}</div></details>
       </section>
-      <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'测试与发现':'账套发现与绑定'}</h3><p data-help-description="发现与绑定">${isSource?'发现数据库后点击条目回填。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。'}</p></div></div>
-        <div id="connection-feedback" class="connection-inline-feedback muted" role="status" aria-live="polite">未执行</div>
+      <section class="editor-section connection-result-panel"><div class="editor-section-head"><div><h3>${isSource?'数据库发现':'账套绑定'}${helpTip('发现与绑定',isSource?'选择发现结果即可带入数据库。':'仅需服务地址即可发现账套，点击条目自动绑定 ID。')}</h3></div></div>
         <div id="connection-result" class="connection-result">${isSource?'填写服务器与凭据，点击“发现数据库”。':'点击“发现账套”读取目录，无需预先填写账套 ID。'}</div>
-        ${isSource?`<section class="nx-token-sync" aria-labelledby="nx-token-sync-title"><div class="nx-token-sync-head"><div><h3 id="nx-token-sync-title">NX 令牌同步</h3><span>由 JEV 定时更新 JU_VER，NX 模板直接读取。</span></div><label class="nx-token-toggle"><input type="checkbox" data-nx-enabled ${draft.nx_token_sync?.enabled?'checked':''} ${viewOnly?'disabled':''}><span>启用</span></label></div><div class="nx-token-sync-grid"><label class="editor-field"><span>表架构</span><input data-nx-schema value="${esc(draft.nx_token_sync?.schema||'dbo')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>表名</span><input data-nx-table value="${esc(draft.nx_token_sync?.table||'JU_VER')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>令牌字段</span><input data-nx-token-field value="${esc(draft.nx_token_sync?.token_field||'access_token')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>到期时间字段</span><input data-nx-expires-field value="${esc(draft.nx_token_sync?.expires_field||'expires_in')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>唯一定位字段</span><input data-nx-key-field value="${esc(draft.nx_token_sync?.key_field||'')}" placeholder="例如：FId" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>定位值</span><input data-nx-key-value value="${esc(draft.nx_token_sync?.key_value||'')}" placeholder="仅更新匹配的一行" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>刷新周期</span><select data-nx-interval ${viewOnly?'disabled':''}><option value="1" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===1?'selected':''}>每 1 小时</option><option value="6" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===6?'selected':''}>每 6 小时</option><option value="12" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===12?'selected':''}>每 12 小时</option></select></label></div><p class="nx-token-sync-note">令牌有效 24 小时；刷新会保留旧令牌至其到期，避免正在执行的 NX 请求因换令牌中断。建议 expires_in 使用 DATETIME2，来源账号需有该行令牌与到期时间字段的更新权限。</p><div class="nx-token-sync-status" data-nx-status>${esc(nxStatusText(nxSyncStatus))}</div><div class="nx-token-sync-actions"><button type="button" class="button secondary" data-connection-action="nx-refresh" ${!original?.password_saved||viewOnly?'disabled':''}>立即刷新</button></div></section>`:''}
+        ${isSource?`<details class="nx-token-sync connection-technical" aria-labelledby="nx-token-sync-title" ${draft.nx_token_sync?.enabled?'open':''}><summary id="nx-token-sync-title">NX 令牌同步</summary><div class="nx-token-sync-head"><span>由 JEV 定时更新 JU_VER，NX 模板直接读取。</span><label class="nx-token-toggle"><input type="checkbox" data-nx-enabled ${draft.nx_token_sync?.enabled?'checked':''} ${viewOnly?'disabled':''}><span>启用</span></label></div><div class="nx-token-sync-grid"><label class="editor-field"><span>表架构</span><input data-nx-schema value="${esc(draft.nx_token_sync?.schema||'dbo')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>表名</span><input data-nx-table value="${esc(draft.nx_token_sync?.table||'JU_VER')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>令牌字段</span><input data-nx-token-field value="${esc(draft.nx_token_sync?.token_field||'access_token')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>到期时间字段</span><input data-nx-expires-field value="${esc(draft.nx_token_sync?.expires_field||'expires_in')}" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>唯一定位字段</span><input data-nx-key-field value="${esc(draft.nx_token_sync?.key_field||'')}" placeholder="例如：FId" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>定位值</span><input data-nx-key-value value="${esc(draft.nx_token_sync?.key_value||'')}" placeholder="仅更新匹配的一行" ${viewOnly?'readonly':''}></label><label class="editor-field"><span>刷新周期</span><select data-nx-interval ${viewOnly?'disabled':''}><option value="1" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===1?'selected':''}>每 1 小时</option><option value="6" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===6?'selected':''}>每 6 小时</option><option value="12" ${Number(draft.nx_token_sync?.refresh_interval_hours||12)===12?'selected':''}>每 12 小时</option></select></label></div><p class="nx-token-sync-note">令牌有效 24 小时；刷新会保留旧令牌至其到期，避免正在执行的 NX 请求因换令牌中断。建议 expires_in 使用 DATETIME2，来源账号需有该行令牌与到期时间字段的更新权限。</p><div class="nx-token-sync-status" data-nx-status>${esc(nxStatusText(nxSyncStatus))}</div><div class="nx-token-sync-actions"><button type="button" class="button secondary" data-connection-action="nx-refresh" ${!original?.password_saved||viewOnly?'disabled':''}>立即刷新</button></div></details>`:''}
         ${isSource?'':`<section class="connection-account-binding" aria-label="账套绑定"><div class="connection-account-heading"><strong id="connection-account-label">尚未选择账套</strong><span id="connection-account-status" class="tag tag-muted">待选择</span></div>${field('账套 ID','account_id',draft.account_id,'readonly placeholder="选择上方账套后自动填入" aria-describedby="connection-account-help"')}<small id="connection-account-help">${saved?'切换账套需确认引用影响并重新输入密码。':'选择只更新当前表单，点击“保存连接”后生效。'}</small></section>`}
       </section></div>
     </section>
-    <footer class="editor-foot"><span class="editor-feedback" id="connection-foot-feedback">${saved?'密码已保存；可直接测试连接。':'未保存'}</span><div class="editor-actions"><button type="button" class="button secondary" data-connection-action="discover">${isSource?'发现数据库':'发现账套'}</button><button type="button" class="button secondary" data-connection-action="test">测试连接</button><button type="button" class="button secondary" data-connection-action="close">取消</button><button type="button" class="button primary" data-connection-action="save">保存连接</button></div></footer>
+    <footer class="editor-foot"><span class="editor-feedback" id="connection-foot-feedback" role="status">${saved?'密码已保存；可直接测试连接。':'未保存'}</span><div class="editor-actions"><button type="button" class="button secondary" data-connection-action="discover">${isSource?'发现数据库':'发现账套'}</button><button type="button" class="button secondary" data-connection-action="test">测试连接</button><button type="button" class="button secondary" data-connection-action="close">取消</button><button type="button" class="button primary" data-connection-action="save">保存连接</button></div></footer>
   </div>`;
   syncAccountBinding();
   if(viewOnly){
@@ -139,13 +160,13 @@ async function closeEditor(){
 }
 async function run(mode,work){
   if(busy)return;
-  let config;try{config=read(mode);}catch(error){setFeedback(error.message,true);return;}
+  let config;try{config=read(mode);}catch(error){if(error.field&&showFieldError(error.field,error.detail))setFeedback('');else setFeedback(error.message,true);return;}
   const token=++epoch;setBusy(true,mode);
-  try{await work(config,()=>token===epoch&&dialog.open);}catch(error){if(token===epoch&&dialog.open){result(error.message,true);setFeedback(error.message,true);}}
+  try{await work(config,()=>token===epoch&&dialog.open);}catch(error){if(token===epoch&&dialog.open){setFeedback(error.message,true);}}
   finally{if(token===epoch)setBusy(false);}
 }
 async function test(){
-  return run('test',async(config,active)=>{setFeedback('正在测试真实连接…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.testTarget(config,password);if(!active())return;const failed=value?.ok===false||value?.success===false;if(kind==='source'||failed)result(value,failed);setFeedback(failed?(value.message||'连接测试未通过'):'连接测试完成 · 非业务写入验收',failed);});
+  return run('test',async(config,active)=>{setFeedback('正在测试真实连接…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.testTarget(config,password);if(!active())return;const failed=value?.ok===false||value?.success===false;if(kind==='source'&&!failed)result(value);setFeedback(failed?(value.message||'连接测试未通过'):'连接测试完成 · 非业务写入验收',failed);});
 }
 async function discover(){
   return run('discover',async(config,active)=>{setFeedback('正在读取真实目录…');const password=config.password||'';delete config.password;const value=kind==='source'?await api.integration.discoverDatabases(config,password):await api.integration.discoverAccounts(config.base_url,config.system||'kingdee');if(!active())return;result({items:value.items||value});setFeedback('目录已返回，请选择一项。');});
@@ -163,7 +184,7 @@ async function save(){
       const usage=await api.integration.connectionUsage(kind,original.id);
       if(!active())return;
       if(usage.connection_revision!==original.connection_revision)throw new Error('连接已变化，请关闭并重新打开。');
-      if(!usage.can_rebind)throw new Error('请先停用引用任务或处理未闭合命令。'+connectionUsageText(usage));
+      if(!usage.can_rebind)throw new Error('请先停用引用任务或解除映射引用。'+connectionUsageText(usage));
       if(!config.password)throw new Error('更换连接定位时必须重新输入密码。');
       if(!await confirmAction({title:'确认修改连接定位',message:connectionUsageText(usage)+'\n旧预览会失效；历史命令不会改查新账套。请重新检查任务来源、账套和字段映射，再发布/启用。',confirmText:'确认修改连接',tone:'warning'}))return;
       if(!active())return;

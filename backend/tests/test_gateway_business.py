@@ -133,19 +133,63 @@ def test_gateway_command_lookup_rejects_record_id_without_misrouting(business):
     assert calls == [("query", "original-command")]
 
 
-def test_unknown_command_requires_review_and_does_not_use_collection_retry(business, monkeypatch):
-    client, calls = business
-    def reject(*args, **kwargs):
-        raise KingdeeRequestError("原命令目标状态无法确认，请核对金蝶。", code="unknown_manual_review")
-    monkeypatch.setattr(client.app.state.kingdee_service, "trigger_task", reject)
-    response = client.post(EXECUTE, json={"task_id": "t", "record_id": "r"})
-    assert response.status_code == 409 and response.json()["error"] == "unknown_manual_review"
-    assert response.json()["details"]["manual_review_required"] is True
-    assert response.json()["details"]["new_dispatch_started"] is False
-    queried = client.get(COMMAND, params={"command_id": "original-command"})
-    assert queried.status_code == 200 and queried.json()["delivery_status"] == "unknown"
-    assert queried.json()["kingdee_status_verified"] is False
-    assert calls == [("query", "original-command")]
+@pytest.mark.parametrize("failure_code, failure_message, unknown", [
+    ("kingdee_save_failed", '字段“采购员”是必填项', False),
+    ("kingdee_save_failed", '单据编号重复', False),
+    ("kingdee_timeout", '目标响应超时', True),
+])
+def test_public_dispatch_returns_target_result_and_new_call_needs_no_unlock(
+    gateway, monkeypatch, failure_code, failure_message, unknown,
+):
+    from test_delivery_trigger_regression import configured_service
+
+    from jev_workspace.core.integrations.kingdee.client import KingdeeClientError
+
+    service, target = configured_service(monkeypatch)
+    monkeypatch.setattr(gateway.app.state, "kingdee_service", service)
+    original_save = target.save
+    attempts = []
+
+    def save(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise KingdeeClientError(failure_code, failure_message, unknown=unknown)
+        return original_save(**kwargs)
+
+    target.save = save
+    def no_preflight(*_args):
+        pytest.fail("A fresh request must not probe any prior target document")
+    monkeypatch.setattr(service.targets, "command_document_status", no_preflight)
+    payload = {"task_id": "task-po", "record_id": "-7"}
+    try:
+        rejected = gateway.post(EXECUTE, json=payload)
+        assert rejected.status_code == 409
+        body = rejected.json()
+        assert body["error_code"] == failure_code and body["failed_operation"] == "save"
+        assert body["delivery_status"] == ("unknown" if unknown else "failed")
+        if not unknown:
+            assert body["error_message"] == failure_message
+        assert "manual_review_required" not in body
+        assert len(attempts) == 1  # Never retry a write inside the first request.
+        old = body["command_id"]
+        # Historical reservations from earlier builds must not affect dispatch.
+        service.store.claim_trigger("old-source-claim", "old-payload")
+        service.store.bind_trigger_claim("old-source-claim", old)
+        service.store.put_trigger_key("old-request-key", "old-selector", old)
+        command = gateway.get(COMMAND, params={"command_id": old})
+        assert command.status_code == 200 and command.json()["error_code"] == failure_code
+        monkeypatch.setattr(service.targets, "command_document_status", lambda *_args: {
+            "kingdee_status_verified": True, "kingdee_document_status": "B",
+        })
+        current = gateway.post(EXECUTE, json=payload)
+        assert current.status_code == 200
+        assert current.json()["command_id"] != old
+        assert current.json()["kingdee_fid"] == "9001"
+        assert len(attempts) == 2
+        assert service.store.get(old)["error_message"] == failure_message
+        assert service.store.get_trigger_key("old-request-key")["outbox_id"] == old
+    finally:
+        service.close()
 
 
 @pytest.mark.parametrize("request_options", [
@@ -327,7 +371,7 @@ def test_template_gateway_preserves_admin_only_authority(business, path, method)
 def test_statistics_attribute_gateway_business_calls_to_the_business_not_sql():
     from jev_workspace.dashboard import business_module
     assert business_module(OCR, "POST") == "ocr"
-    assert business_module(EXECUTE, "POST") == "execution"
+    assert business_module(EXECUTE, "POST") == "integration"
     assert business_module("/g/modules/collection/tasks/t/runs", "POST") == "collection"
     assert business_module("/g/customer-query", "GET") == "gateway"
 

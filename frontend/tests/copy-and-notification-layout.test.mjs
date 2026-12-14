@@ -32,7 +32,7 @@ test('任务复制调用独立管理接口并携带当前版本',async()=>{
 function copyHarness({confirmed=true,error=null}={}){
   const calls=[];
   const state={data:{items:[{id:'source-task',name:'原任务'}]}};
-  const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function selectExecutionTask('));
+  const source=main.slice(main.indexOf('async function handleTaskOperation('),main.indexOf('async function handleAction('));
   const context={state,confirmAction:async options=>{calls.push(['confirm',options]);return confirmed;},
     api:{integration:{copyTask:async(id,version)=>{calls.push(['copy',id,version]);if(error)throw Error(error);return {id:'new-copy',name:'原任务（副本）'};}}},
     toast:(...args)=>calls.push(['notify',...args]),reloadCurrentPage:()=>async()=>calls.push(['reload']),loadModule:async()=>calls.push(['reload'])};

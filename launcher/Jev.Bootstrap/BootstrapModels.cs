@@ -53,6 +53,7 @@ public sealed record OnlineAsset(string Name,Uri Url,long Bytes,string Sha256,st
 
 public sealed record OnlineManifest(string Version,string ReleaseId,string Profile,int Port,string MinimumBootstrapVersion,OnlineAsset FullPackage,IReadOnlyList<OnlineAsset> Components,int LayoutVersion=1)
 {
+ public IReadOnlyList<OnlineAsset> AssetsForInstall(bool initialInstall)=>initialInstall||Components.Count==0?[FullPackage]:Components;
  public static OnlineManifest Parse(string json,Uri? updateServer=null)
  {
   using var doc=JsonDocument.Parse(json,new JsonDocumentOptions{MaxDepth=16});var root=doc.RootElement;

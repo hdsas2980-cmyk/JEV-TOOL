@@ -19,6 +19,7 @@ param(
     [string]$ReleaseStore = (Join-Path $PSScriptRoot "release-store"),
     [switch]$SkipReleaseStore,
     [ValidateSet("Electron")][string]$DesktopShell = "Electron",
+    [ValidateRange(1024,65535)][int]$CandidatePort = 8766,
     [switch]$KeepBuildScratch
 )
 Set-StrictMode -Version Latest
@@ -284,15 +285,16 @@ try {
 
     & (Join-Path $Project 'launcher\package.ps1') -Bundle $Bundle -ProductVersion $ProductVersion.Trim()
     if ($LASTEXITCODE -ne 0) { throw 'GUI交付构建失败。' }
+    $BootstrapExe = & (Join-Path $Project "launcher\package-bootstrap.ps1") -OutputDirectory (Join-Path $Work "bootstrap-publish")
     $SigningStatus = [ordered]@{
         requested=[bool]$CodeSigningThumbprint; required=[bool]$RequireSignature; status="unsigned";
         thumbprint=""; timestamp_url=$TimestampUrl; timestamped=$false; files=@()
     }
     if ($CodeSigningThumbprint) {
-        $SigningTargets = @("Runtime\jev-runtime.exe", "Jev.Launcher.exe", "Set-JevProductionAcl.ps1")
+        $SigningTargets = @("Runtime\jev-runtime.exe", "Jev.Launcher.exe", "Set-JevProductionAcl.ps1", "root/Jev.Launcher.exe")
         $SigningResults = @()
         foreach ($RelativeTarget in $SigningTargets) {
-            $Target = Join-Path $Bundle $RelativeTarget
+            $Target = if ($RelativeTarget -eq "root/Jev.Launcher.exe") { $BootstrapExe } else { Join-Path $Bundle $RelativeTarget }
             if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) {
                 throw "缺少必须签名的交付文件：$RelativeTarget"
             }
@@ -343,6 +345,35 @@ try {
                 sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
         }
     $HashRows | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Bundle "SHA256SUMS.json") -Encoding utf8
+    # Move the temporary mixed bundle into this build's verified scratch boundary.
+    # The candidate directory itself becomes the install root; no duplicate legacy bundle is delivered.
+    $FrozenInput = Join-Path $Work "frozen-input"
+    $ResolvedInput = (Resolve-Path -LiteralPath $Bundle).Path
+    $ResolvedRelease = (Resolve-Path -LiteralPath $Release).Path
+    $ResolvedWork = (Resolve-Path -LiteralPath $Work).Path
+    if ($ResolvedInput -ne [IO.Path]::GetFullPath((Join-Path $ResolvedRelease 'jev-workspace')) -or
+        $ResolvedRelease -ne [IO.Path]::GetFullPath((Join-Path $Backend "dist\candidates\release-$Stamp")) -or
+        $ResolvedWork -ne [IO.Path]::GetFullPath((Join-Path $Backend "build\release-$Stamp")) -or
+        (Test-Path -LiteralPath $FrozenInput)) { throw "候选布局装配路径不符合预期，拒绝移动。" }
+    foreach ($Directory in @($ResolvedInput,$ResolvedRelease,$ResolvedWork)) {
+        if ((Get-Item -LiteralPath $Directory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "候选布局包含重解析点，拒绝移动。" }
+    }
+    Move-Item -LiteralPath $ResolvedInput -Destination $FrozenInput
+    # Keep the Electron runtime audit under installation metadata, not beside the root launcher.
+    $ElectronVerification = Join-Path $ResolvedRelease 'ELECTRON-VERIFICATION.json'
+    if (Test-Path -LiteralPath $ElectronVerification -PathType Leaf) {
+        $FrozenElectronVerification = Join-Path $ResolvedWork 'ELECTRON-VERIFICATION.json'
+        Move-Item -LiteralPath $ElectronVerification -Destination $FrozenElectronVerification
+    }
+    $Prepare = @('--bundle', $FrozenInput, '--root', $ResolvedRelease, '--bootstrap', $BootstrapExe, '--port', "$CandidatePort")
+    if ($ProductionAuth) { $Prepare += '--production' }
+    & $Python (Join-Path $Backend 'packaging\prepare_installation.py') @Prepare
+    if ($LASTEXITCODE -ne 0) { throw '候选安装布局装配失败，不得启动；原始构建输入留在本轮临时目录。' }
+    $Bundle = Join-Path $Release "app\release-$Stamp\payload"
+    $ConfigurationCheck = @("--source", $SourceDatabase, "--candidate", (Join-Path $Release "data\sqlite.db"))
+    if ($PreserveTaskConfiguration) { $ConfigurationCheck += "--preserve-task-configuration" }
+    & $Python (Join-Path $Backend "packaging\check_configuration_delivery.py") @ConfigurationCheck
+    if ($LASTEXITCODE -ne 0) { throw "独立数据目录与来源配置不一致，禁止交付。" }
     if (-not $SkipReleaseStore) {
         $Register = @{ action="register"; bundle=$Bundle; release_id="release-$Stamp" } | ConvertTo-Json -Compress
         & $Python -m jev_workspace --release-store $ReleaseStore --release-control $Register
@@ -362,5 +393,5 @@ try {
         Remove-Item -LiteralPath $ResolvedWork -Recurse -Force
         Write-Host '本次成功构建的临时文件已清理；SOURCE-STATE及发布清单仍随候选保留。'
     }
-    Write-Host "联调候选包（签名状态：$($SigningStatus.status)，非生产验收完成）：$Bundle"
+    Write-Host "联调候选包（签名状态：$($SigningStatus.status)，非生产验收完成）：$Release"
 } finally { Pop-Location; Stop-Transcript | Out-Null }

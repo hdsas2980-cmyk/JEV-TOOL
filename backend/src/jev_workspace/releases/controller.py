@@ -55,8 +55,6 @@ class ReleaseController:
         port = value.get("port")
         test_only = value.get("test_only") is True
         self.validate_address(value.get("host"), port, test_only)
-        if test_only and port == 8766:
-            raise ReleaseError("候选实例不得占用正式8766端口。")
         return value
 
     @staticmethod
@@ -67,8 +65,8 @@ class ReleaseController:
             raise ReleaseError("监听地址必须为IP地址或localhost。") from exc
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ReleaseError("受管端口必须位于1024到65535之间。")
-        if test_only and (not address.is_loopback or port == 8766):
-            raise ReleaseError("测试实例必须使用回环地址且不得占用8766端口。")
+        if test_only and not address.is_loopback:
+            raise ReleaseError("测试实例必须使用回环地址。")
 
     def data(self, profile):
         return no_links(self.store.root.parent / "data" if self.store.installed else self.profile_dir(profile["name"]) / "data")
@@ -76,13 +74,11 @@ class ReleaseController:
     def save(self, profile):
         atomic_json(self.profile_dir(profile["name"]) / "profile.json", profile)
 
-    def create_profile(self, name, release_id, port=8884, *, test_only=False,
-                       adopt_adjacent_databases=False):
+    def create_profile(self, name, release_id, port=8766, *, test_only=False,
+                       adopt_adjacent_databases=False, seed_configuration=True):
         identifier(name)
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ReleaseError("端口必须位于1024到65535之间。")
-        if test_only and port == 8766:
-            raise ReleaseError("候选实例不得占用正式8766端口。")
         if self.profile_dir(name).exists():
             raise ReleaseError("配置已存在，禁止覆盖数据库或环境。")
         manifest = self.store.manifest(release_id)
@@ -120,7 +116,8 @@ class ReleaseController:
                 if cache_source.is_file():
                     import_database(cache_source, data / "cache.db")
                     adopted.append({"name": "cache.db", "sha256": digest(cache_source)})
-            if not test_only and not (data / "sqlite.db").exists() and "configuration_seed_v1" in manifest.get("capabilities", []):
+            if (seed_configuration and not test_only and not (data / "sqlite.db").exists()
+                    and "configuration_seed_v1" in manifest.get("capabilities", [])):
                 from .seed import snapshot, validate_seed
                 seed = validate_seed(self.store.payload(release_id))
                 snapshot(seed, data / "sqlite.db")
@@ -392,8 +389,6 @@ class ReleaseController:
         self.validate_config(profile)
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ReleaseError("端口必须位于1024到65535之间。")
-        if profile.get("test_only") and port == 8766:
-            raise ReleaseError("候选实例不得占用正式8766端口。")
         if any(p.get("name") != name and p.get("port") == port for p in self.list_profiles()):
             raise ReleaseError("该端口已分配给另一个配置。")
         self.snapshot(profile)
@@ -452,7 +447,7 @@ class ReleaseController:
                     raise ReleaseError("保留版本列表无效。")
                 return self.store.prune(keep)
             if action == "create-profile":
-                return self.create_profile(request["profile"], request["release_id"], request.get("port", 8884),
+                return self.create_profile(request["profile"], request["release_id"], request.get("port", 8766),
                                            test_only=request.get("test_only") is True,
                                            adopt_adjacent_databases=request.get("adopt_adjacent_databases") is True)
             if action == "start":

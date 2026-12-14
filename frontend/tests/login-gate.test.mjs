@@ -8,7 +8,7 @@ test('initial HTML hides shell before any JavaScript executes', () => {
   assert.match(code('../src/styles.css'), /\[hidden\]\s*\{\s*display: none !important/);
 });
 test('safe canonical return routes preserve task, version and editor, strip external redirects', () => {
-  for (const hash of ['#integration/tasks','#execution/records?task=abc&version=3','#gateway/apis?edit=new']) assert.equal(routeHash(parseRoute(hash)), hash);
+  for (const hash of ['#integration/tasks','#integration/records?task=abc','#gateway/apis?edit=new']) assert.equal(routeHash(parseRoute(hash)), hash);
   for (const hash of ['https://evil.test','//evil.test','#javascript:alert(1)','#login?returnTo=https://evil.test']) assert.equal(routeHash(parseRoute(hash)), '#home/overview');
   assert.equal(routeHash(parseRoute('#integration/tasks?access_token=secret&redirect=//evil.test')), '#integration/tasks');
 });

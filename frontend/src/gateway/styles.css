@@ -70,3 +70,30 @@
 .module-directory td:last-child{width:var(--layout-column-action);white-space:nowrap}
 .module-directory .empty{padding:var(--space-12) var(--space-4)}
 @media(max-width:700px){.directory-filter,.module-directory .gateway-search{width:100%}.directory-filter select{flex:1}.module-directory .toolbar-start{width:100%}.module-route{align-items:flex-start}}
+
+.api-select-page-label{display:none}
+/* SQL API rows become action-first cards on narrow screens. */
+@media(max-width:640px){
+ .api-list-table{overflow:visible;border:0;background:transparent}
+ .api-list-table table{display:block;width:100%;min-width:0}
+ .api-list-table thead,.api-list-table thead tr,.api-list-table th.selection-cell{display:block;height:auto;width:auto}
+ .api-list-table thead th:not(.selection-cell){display:none}
+ .api-list-table th.selection-cell label{display:flex;align-items:center;gap:8px}
+ .api-list-table .api-select-page-label{display:inline}
+ .api-list-table tbody{display:grid;gap:10px}
+ .api-list-table tbody tr{display:grid;height:auto;min-width:0;padding:8px 12px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface)}
+ .api-list-table tbody td{display:grid;grid-template-columns:84px minmax(0,1fr);align-items:start;gap:8px;height:auto;min-width:0;box-sizing:border-box;padding:7px 0;border:0;border-bottom:1px solid var(--border);white-space:normal;overflow-wrap:anywhere}
+ .api-list-table tbody td::before{content:attr(data-label);color:var(--color-text-muted);font-size:11px;line-height:20px}
+ .api-list-table tbody td.selection-cell{grid-template-columns:1fr;justify-items:start;padding-top:2px}
+ .api-list-table tbody td.selection-cell::before{content:none}
+ .api-list-table tbody td.api-row-actions{display:block;padding:9px 0 2px;border-bottom:0}
+ .api-list-table tbody td.api-row-actions::before{display:block;margin-bottom:6px}
+ .api-list-table .row-buttons{display:flex;flex-wrap:wrap;gap:6px}
+ .api-list-table .row-buttons .btn{min-height:32px;padding:6px 9px}
+ .api-list-table .name-cell{min-width:0}
+ .api-list-table .api-path-value{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+ .api-list-table .badge,.api-list-table .hint{justify-self:start}
+ .api-list-table .path{overflow-wrap:anywhere;word-break:break-word}
+}
+
+.head-actions a.btn{text-decoration:none}

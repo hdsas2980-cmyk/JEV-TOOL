@@ -19,20 +19,46 @@ from jev_workspace.target_catalog import (
 )
 
 
-def test_creation_time_order_survives_edit_publish_copy_and_restart(admin, config):
+def test_modification_order_refreshes_after_edit_publish_and_copy(admin, config):
     repo = admin.app.state.kingdee_service.configurations
     first = repo.save_draft(dict(config, id='z-first'), create=True)
-    second = repo.save_draft(dict(config, id='a-second', created_at='1900-01-01T00:00:00Z'), create=True)
-    assert second['created_at'] >= first['created_at']
+    second = repo.save_draft(dict(config, id='a-second'), create=True)
     assert [row['id'] for row in repo.list_drafts()][:2] == ['a-second', 'z-first']
-    changed = repo.save_draft(dict(first, remark='edited', created_at='2999-01-01T00:00:00Z'))
+    assert repo.save_draft(dict(first, modified_at='2999-01-01T00:00:00Z'))['modified_at'] == first['modified_at']
+    step_only = repo.save_draft(dict(first, editor_state={'step': 'source'}))
+    assert step_only['modified_at'] == first['modified_at']
+    assert repo.list_drafts()[0]['id'] == 'a-second'
+    remark = '\n第一行 <A>\n第二行 & B'
+    changed = repo.save_draft(dict(step_only, remark=remark, modified_at='1900-01-01T00:00:00Z'))
+    assert changed['remark'] == remark
+    assert changed['modified_at'] > second['modified_at']
+    assert changed['version'] == first['version']
+    assert repo.list_drafts()[0]['id'] == 'z-first'
     published = repo.publish('z-first', expected_version=changed['version'], expected_revision=changed['revision'])
     assert published['created_at'] == first['created_at']
+    assert published['modified_at'] >= changed['modified_at']
     restored = type(repo)(repo.store)
-    assert restored.list_drafts()[0]['id'] == 'a-second'
+    assert restored.list_drafts()[0]['id'] == 'z-first'
     copy = restored.save_draft(dict(published, id='copied'), create=True)
-    assert copy['created_at'] >= second['created_at']
+    assert copy['modified_at'] >= published['modified_at']
     assert restored.list_drafts()[0]['id'] == 'copied'
+
+
+def test_legacy_task_order_never_uses_creation_date(admin, config):
+    repo = admin.app.state.kingdee_service.configurations
+    fixtures = {
+        'a-only-created': {'created_at': '2999-01-01T00:00:00Z'},
+        'b-published': {'published_at': '2026-01-01T00:00:00Z'},
+        'c-modified': {'modified_at': '2026-01-01T01:00:00+00:30'},
+        'd-no-dates': {'modified_at': 'invalid'},
+    }
+    for task_id, release in fixtures.items():
+        value = IntegrationConfig.from_dict(dict(config, id=task_id)).to_dict()
+        value['_release'] = release
+        repo.store.put_setting(repo.PREFIX + task_id, value)
+    rows = repo.list_drafts()
+    assert [row['id'] for row in rows] == ['c-modified', 'b-published', 'a-only-created', 'd-no-dates']
+    assert [row['modified_at'] for row in rows] == ['2026-01-01T01:00:00+00:30', '2026-01-01T00:00:00Z', None, None]
 
 
 def test_legacy_creation_date_is_not_invented_or_written(admin, config):

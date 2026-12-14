@@ -12,8 +12,8 @@ from starlette.concurrency import run_in_threadpool
 from .security import require_admin
 from .version import __version__
 
-MODULES = ("system", "ocr", "collection", "integration", "gateway", "execution")
-NAMES = dict(zip(MODULES, ("主机服务", "OCR识别", "采集服务", "集成服务", "网关服务", "集成执行")))
+MODULES = ("system", "ocr", "collection", "integration", "gateway")
+NAMES = dict(zip(MODULES, ("主机服务", "OCR识别", "采集服务", "集成服务", "网关服务")))
 router = APIRouter()
 
 
@@ -28,7 +28,7 @@ def business_module(path: str, method: str) -> str | None:
     if path.startswith("/g/modules/ocr/") and method == "POST":
         return "ocr"
     if path == "/g/modules/integration/executions" and method == "POST":
-        return "execution"
+        return "integration"
     if path.startswith("/g/modules/collection/tasks/") and path.endswith("/runs") and method == "POST":
         return "collection"
     if path.startswith("/g/"):
@@ -43,7 +43,7 @@ def business_module(path: str, method: str) -> str | None:
     ):
         return "collection"
     if path == "/v1/nx/integration/external-executions" and method == "POST":
-        return "execution"
+        return "integration"
     if method == "POST" and path.startswith("/v1/integration/tasks/") and path.rsplit("/", 1)[-1] in {
         "preview", "inspection", "reconciliation"
     }:
@@ -54,7 +54,7 @@ def business_module(path: str, method: str) -> str | None:
 
 
 class CallMetrics:
-    """At most 1440 minute buckets x six fixed modules; resets on restart."""
+    """At most 1440 minute buckets x five fixed modules; resets on restart."""
     def __init__(self, clock=time.time):
         self.clock = clock
         self.started = clock()
@@ -138,21 +138,24 @@ def core_tiles(app):
                           ("执行中", active)]))
     except Exception:
         rows.append(tile("collection", "error", "采集配置或执行状态读取失败"))
+    integration = app.state.kingdee_service
+    resources = []
+    detail = "配置可读取 · 外部连接未检测"
+    state = "ready"
     try:
-        integration = app.state.kingdee_service
-        tasks = integration.configurations.list_available()
-        rows.append(tile("integration", "ready", "配置可读取 · 外部连接未检测",
-                         [("任务", len(tasks)), ("来源", len(integration.sources.sources())),
-                          ("目标", len(integration.targets.list()))]))
+        resources.extend([("任务", len(integration.configurations.list_available())),
+                          ("来源", len(integration.sources.sources())),
+                          ("目标", len(integration.targets.list()))])
     except Exception:
-        rows.append(tile("integration", "error", "集成配置读取失败；未连接业务系统"))
+        state, detail = "error", "集成配置读取失败；未连接业务系统"
     try:
-        stats = app.state.kingdee_service.store.stats()
-        rows.append(tile("execution", "ready", "本机投递记录 · 不代表外部业务验收通过",
-                         [("投递总数", stats["total"]), ("待处理", sum(stats.get(key, 0) for key in ("received", "queued", "sending"))),
-                          ("失败", stats.get("failed", 0))]))
+        stats = integration.store.stats()
+        resources.extend([("投递总数", stats["total"]),
+                          ("待处理", sum(stats.get(key, 0) for key in ("received", "queued", "sending"))),
+                          ("失败", stats.get("failed", 0))])
     except Exception:
-        rows.append(tile("execution", "error", "投递统计读取失败"))
+        state, detail = "error", detail + " · 投递统计读取失败"
+    rows.append(tile("integration", state, detail, resources))
     return rows
 
 

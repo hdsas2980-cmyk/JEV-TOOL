@@ -25,12 +25,12 @@ CATALOG = (
      "retry": "只裁剪图片，无业务投递；二进制响应不套JSON外壳"},
     {"id": "integration.execute", "module": "integration", "method": "POST",
      "path": "/g/modules/integration/executions", "title": "执行已发布集成任务",
-     "authorization": "管理员 JWT；保留任务发布与目标状态保护",
+     "authorization": "管理员 JWT；执行已发布且启用的任务",
      "body": {"task_id": "已发布任务标识", "record_id": "按RecordID定位时填写",
               "business_no": "按业务单号定位时填写；与record_id互斥，须符合任务配置"},
      "formats": ["application/json", "query"],
      "example": {"json": {"task_id": "published-task", "record_id": "source-record"}},
-     "retry": "未知状态先查询原命令及金蝶，不得自动重投"},
+     "retry": "每次调用都是新投递，金蝶明确拒绝时返回原因；结果不明先查原命令，不应自动重试"},
     {"id": "integration.command", "module": "integration", "method": "GET",
      "path": "/g/modules/integration/commands", "title": "查询JEV命令历史或金蝶目标",
      "authorization": "管理员 JWT", "formats": ["query"],
@@ -146,7 +146,7 @@ def validate_body(raw, request, policy):
         return
     media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media != "application/json":
-        raise GatewayError("集成执行只接受JSON Body或Query参数。", 415, "unsupported_media_type")
+        raise GatewayError("集成投递只接受JSON Body或Query参数。", 415, "unsupported_media_type")
     def unique(pairs):
         result = {}
         for key, value in pairs:

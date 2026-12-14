@@ -5,6 +5,26 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 
+if(args.Length==2&&args[0]=="--prepared-integration"){
+ var local=InstallLayout.ForExecutable(Path.Combine(Path.GetFullPath(args[1]),"Jev.Launcher.exe"));
+ if(BootstrapState.Load(local.StateFile)!=null)throw new Exception("requires a fresh isolated prepared root");
+ var prepared=PreparedInstallation.Load(local)??throw new Exception("prepared layout missing");
+ var data=Path.Combine(local.DataRoot("production"),"sqlite.db");
+ var before=SHA256.HashData(File.ReadAllBytes(data));
+ var launches=0;
+ using var noNetwork=new HttpClient(new RejectNetworkHandler());using var quiet=new NullProgress();
+ var app=new BootstrapApplication(local,noNetwork,quiet,new Uri("https://invalid.example/"),(id,opts)=>{
+  if(id!=prepared.ReleaseId||opts.StartService!=(launches==0&&prepared.Scope=="public"))throw new Exception("wrong offline launch intent");
+  launches++;
+ });
+ await app.RunAsync(new BootstrapOptions(false,null));
+ if(!File.Exists(local.ConfigFile)||BootstrapState.Load(local.StateFile)?.CurrentReleaseId!=prepared.ReleaseId||!before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(data))))throw new Exception("offline first launch changed data or did not create local binding");
+ await app.RunAsync(new BootstrapOptions(false,null));
+ if(launches!=2)throw new Exception("normal local launch failed");
+ Console.WriteLine("PASS prepared-first-launch-local-files-without-network-and-preserves-data");
+ Console.WriteLine("PASS prepared-repeat-launch-without-network");
+ return;
+}
 if(args.Length==2&&args[0]=="--owned-integration"){await OwnedDesktopIntegration.Run(Path.GetFullPath(args[1]));return;}
 if(args.Length==3&&args[0]=="--desktop-probe")
 {
@@ -52,6 +72,7 @@ Case("proxy-ignores-invalid-schemes",()=>{var values=new Dictionary<string,strin
 var assetBytes=System.Text.Encoding.UTF8.GetBytes("asset");var sha=Convert.ToHexString(SHA256.HashData(assetBytes)).ToLowerInvariant();
 var manifest=$$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"release-20261128-143214","profile":"production","port":8766,"minimum_bootstrap_version":"0.2.0","installation_layout":2,"full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/v0.3.0/release-20261128-143214-portable.zip","bytes":5,"sha256":"{{sha}}"},"components":[]}""";
 Case("manifest-valid",()=>{var value=OnlineManifest.Parse(manifest);if(value.ReleaseId!="release-20261128-143214"||value.FullPackage.Name!="release-20261128-143214-portable.zip")throw new Exception();});
+Case("first-install-uses-full-package-to-include-sanitized-data",()=>{var withComponents=manifest.Replace("\"components\":[]", "\"components\":[{\"name\":\"ui.zip\",\"url\":\"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/v0.3.0/ui.zip\",\"bytes\":5,\"sha256\":\""+sha+"\",\"component\":\"frontend\",\"required\":true}]");var value=OnlineManifest.Parse(withComponents);if(value.AssetsForInstall(true).Single().Name!=value.FullPackage.Name||value.AssetsForInstall(false).Single().Component!="frontend")throw new Exception();});
 Case("manifest-custom-server-overrides-assets",()=>{var server=UpdateSource.Normalize("https://downloads.example.com/jev/");var value=OnlineManifest.Parse(manifest,server);if(value.FullPackage.Url.AbsoluteUri!="https://downloads.example.com/jev/release-20261128-143214-portable.zip")throw new Exception(value.FullPackage.Url.AbsoluteUri);});
 Case("manifest-reject-http",()=>OnlineManifest.Parse(manifest.Replace("https://","http://")),true);
 Case("manifest-reject-path-name",()=>OnlineManifest.Parse(manifest.Replace("release-20261128-143214-portable.zip","../bad.zip")),true);
@@ -158,10 +179,10 @@ static string Hash(string path){using var stream=File.OpenRead(path);return Conv
 static async Task ComponentIntegration(string manifestPath,string assets)
 {
  var root=Path.Combine(Path.GetTempPath(),"jev-bootstrap-components-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var layout=InstallLayout.ForExecutable(Path.Combine(root,"Jev.Launcher.exe"));
- var port=FreePort();var manifest=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(manifestPath),"\\\"port\\\"\\s*:\\s*8766","\"port\": "+port);var handler=new DirectoryReleaseHandler(manifest,assets);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
+ var port=FreePort();var manifest=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(manifestPath),"\\\"port\\\"\\s*:\\s*8766","\"port\": "+port);manifest=System.Text.RegularExpressions.Regex.Replace(manifest,"\\\"components\\\"\\s*:\\s*\\[[^]]*\\]","\"components\": []");var handler=new DirectoryReleaseHandler(manifest,assets);using var http=new HttpClient(handler){Timeout=TimeSpan.FromMinutes(10)};using var progress=new NullProgress();
  try
  {
-  var parsed=OnlineManifest.Parse(manifest);var app=new BootstrapApplication(layout,http,progress,new Uri("https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/latest/download/jev-release-manifest.json"),(_,_)=>{},TimeSpan.FromSeconds(3));await app.RunAsync(new BootstrapOptions(false,null));var controller=new ManagedController(layout,layout.Controller(parsed.ReleaseId));var status=controller.Status(parsed.Profile);if(status.GetProperty("status").GetString()!="running")throw new Exception("component install not running");var profile=ManagedProfile.Parse(status.GetProperty("profile"));controller.Call(new System.Text.Json.Nodes.JsonObject{{"action","stop"},{"profile",parsed.Profile},{"revision",profile.Revision}},90);Console.WriteLine("PASS integration-component-install");
+  var parsed=OnlineManifest.Parse(manifest);var app=new BootstrapApplication(layout,http,progress,new Uri("https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/latest/download/jev-release-manifest.json"),(_,_)=>{},TimeSpan.FromSeconds(3));await app.RunAsync(new BootstrapOptions(false,null));var controller=new ManagedController(layout,layout.Controller(parsed.ReleaseId));var status=controller.Status(parsed.Profile);if(!DesktopProbe.Stopped(status))throw new Exception("installer left a detached Runtime");var data=status.GetProperty("data_root").GetString()!;if(!File.Exists(Path.Combine(data,"sqlite.db")))throw new Exception("first online install omitted sanitized configuration database");using(var owned=DesktopProbe.Open(layout.Controller(parsed.ReleaseId),layout.DataRoot(parsed.Profile))){if(owned.Call("start").GetProperty("status").GetString()!="running")throw new Exception("GUI could not start its owned Runtime after download");owned.StopAndClose();}Console.WriteLine("PASS integration-first-online-install-full-package-preserves-sanitized-database-and-GUI-owns-Runtime");
  }
  finally{try{foreach(var file in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);Directory.Delete(root,true);}catch{}}
 }
@@ -189,11 +210,10 @@ sealed class NullProgress:IProgressSink{public void Report(string text,int perce
 
 sealed class ReleaseHandler(string package):HttpMessageHandler
 {
- private readonly HttpMessageInvoker _inner=new(new HttpClientHandler(),true);public string Manifest{get;set;}="";public bool FailHealth{get;set;}
+ private readonly HttpMessageInvoker _inner=new(new HttpClientHandler(),true);public string Manifest{get;set;}="";public bool FailHealth{get;set;}public bool IncludeComponents{get;set;}
  public string BuildManifest(string release,int port)
  {
-  var bytes=new FileInfo(package).Length;using var stream=File.OpenRead(package);var sha=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();return $$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"{{release}}","profile":"production","port":{{port}},"minimum_bootstrap_version":"0.2.0","installation_layout":2,"full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/test/release-20261128-143214-portable.zip","bytes":{{bytes}},"sha256":"{{sha}}"},"components":[]}""";
- }
+  var bytes=new FileInfo(package).Length;using var stream=File.OpenRead(package);var sha=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();var components=IncludeComponents?$"[{{\"name\":\"dummy.zip\",\"url\":\"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/test/dummy.zip\",\"bytes\":{bytes},\"sha256\":\"{sha}\",\"component\":\"core\",\"required\":true}}]":"[]";return $$"""{"format":"jev-online-channel-v1","channel":"stable","version":"0.3.0","release_id":"{{release}}","profile":"production","port":{{port}},"minimum_bootstrap_version":"0.2.0","installation_layout":2,"full_package":{"name":"release-20261128-143214-portable.zip","url":"https://github.com/hdsas2980-cmyk/JEV-TOOL/releases/download/test/release-20261128-143214-portable.zip","bytes":{{bytes}},"sha256":"{{sha}}"},"components":{{components}}}"""; }
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
  {
   if(request.RequestUri!.Host=="github.com"&&request.RequestUri.AbsolutePath.EndsWith("jev-release-manifest.json"))return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(Manifest)});

@@ -29,7 +29,7 @@ test('on-screen reference uses structured headings and escaped fields, not raw M
 test('empty SQL list is not presented as an empty business gateway',async()=>{
  const {readFile}=await import('node:fs/promises');
  const source=await readFile(new URL('../src/gateway/workspace.js',import.meta.url),'utf8');
- assert.match(source,/尚无SQL接口/);assert.match(source,/创建 SQL API/);assert.doesNotMatch(source,/从第一个 API 开始/);
+ assert.match(source,/尚无SQL接口/);assert.match(source,/创建接口/);assert.doesNotMatch(source,/从第一个 API 开始/);
 });
 
 test('legacy aliases explain shared admission and dynamic run identifiers have visible documentation',()=>{
@@ -61,7 +61,7 @@ test('Web OCR management does not depend on the external gateway switch',async()
  const source=await readFile(new URL('../src/gateway/workspace.js',import.meta.url),'utf8');
  const sql=source.slice(source.indexOf('function renderList()'),source.indexOf('function renderSources()'));
  assert.doesNotMatch(sql,/moduleActionsPanel|renderModuleActions|统一查看模块|上方模块接口/);
- assert.match(sql,/moduleConflictNotice/);assert.match(sql,/创建 SQL API/);assert.match(sql,/group-filter/);
+ assert.match(sql,/moduleConflictNotice/);assert.match(sql,/创建接口/);assert.match(sql,/group-filter/);
  assert.match(source,/context==='modules'\)renderModuleActions/);
  assert.match(source,/id==='search-module'&&event.key==='Enter'/);
  assert.match(source,/moduleSearch:\$\('#search-module'\)/);

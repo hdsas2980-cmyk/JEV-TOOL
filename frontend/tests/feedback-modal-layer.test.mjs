@@ -55,7 +55,7 @@ test('gateway group controls do not inherit full-width text input layout or impl
  assert.match(css,/\.grant-option input\[type="checkbox"\][^}]+flex:0 0 var\(--size-icon-sm\)/);
  assert.match(css,/\.grant-name[^}]+flex:1;min-width:0/);
  assert.match(css,/@media\(max-width:640px\)\{\.grant-list/);
- assert.match(source,/<fieldset class="grant-fieldset span-all"><legend>允许访问的 SQL API 分组/);
+ assert.match(source,/<fieldset class="grant-fieldset span-all"><legend>允许访问的接口分组/);
  assert.match(source,/data-grant-count role="status"/);assert.match(source,/x.groups.includes\(g.id\)/);assert.match(source,/未选择的分组不可访问/);
 });
 test('gateway notifications share the accessible component host instead of an obscured private toast',()=>{

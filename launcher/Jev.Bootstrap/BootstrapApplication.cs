@@ -11,7 +11,31 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
  public async Task RunAsync(BootstrapOptions options,CancellationToken token=default)
  {
   Directory.CreateDirectory(layout.Root);var state=BootstrapState.Load(layout.StateFile);OnlineManifest? manifest=null;var startOwnedDesktop=false;
-  // Normal installed startup never queries the release channel or invokes a controller.
+  var prepared=layout.Modern?PreparedInstallation.Load(layout):null;
+  if(prepared?.Scope=="candidate"&&options.UpdateRequested)
+   throw new InvalidOperationException("本地联调候选不连接稳定渠道，请使用新候选目录验收。");
+  if(state==null&&prepared!=null){
+   progress.Report("正在核对本地程序与数据目录…",72);
+   var controllerPath=layout.Controller(prepared.ReleaseId);PreparedInstallation.RequireLocal(controllerPath);
+   DesktopLifecycle.RequireSame(true,layout.ReleasePayload(prepared.ReleaseId));
+   var controller=new ManagedController(layout,controllerPath);
+   controller.Call(new JsonObject{{"action","verify"},{"release_id",prepared.ReleaseId}},180);
+   var profile=controller.ProfileFromStatus("production");
+   if(profile.ReleaseId!=prepared.ReleaseId||!string.Equals(profile.DataRoot,layout.DataRoot(profile.Name),StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("本地程序与数据目录绑定不一致，未启动服务。");
+   controller.WriteLauncherConfig(profile);
+   state=new BootstrapState(profile.ReleaseId,profile.PreviousReleaseId,profile.Name,layout.ConfigFile,options.UpdateServer,2);
+   state.Save(layout.StateFile);
+   if(!options.UpdateRequested){LaunchGui(state.CurrentReleaseId,options with {StartService=options.StartService||prepared.Scope=="public"});return;}
+  }
+  // Normal installed startup never queries the release channel. A moved prepared
+  // folder regenerates its path-bound launcher config from its local profile.
+  if(state!=null&&prepared!=null&&(!File.Exists(layout.ConfigFile)||!string.Equals(state.ConfigFile,layout.ConfigFile,StringComparison.OrdinalIgnoreCase))){
+   var controllerPath=layout.Controller(state.CurrentReleaseId);PreparedInstallation.RequireLocal(controllerPath);
+   var controller=new ManagedController(layout,controllerPath);var profile=controller.ProfileFromStatus(state.Profile);
+   if(profile.ReleaseId!=state.CurrentReleaseId)throw new InvalidOperationException("本地程序与当前版本记录不一致。");
+   controller.WriteLauncherConfig(profile);state=state with {ConfigFile=layout.ConfigFile};state.Save(layout.StateFile);
+  }
   if(state!=null&&!options.UpdateRequested){
    if(options.UpdateServerExplicit){state=state with {UpdateServer=options.UpdateServer};state.Save(layout.StateFile);}
    LaunchGui(state.CurrentReleaseId,options);return;
@@ -29,7 +53,7 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
    var previous=state?.CurrentReleaseId;ManagedProfile? selected=null;var originalLayout=layout;var originalConfig=File.Exists(layout.ConfigFile)?File.ReadAllBytes(layout.ConfigFile):null;var migrated=false;var committed=false;string? migrationRuntime=null;
    try
    {
-    var bundle=await AcquireBundle(manifest,token);var sourceOwnsRuntime=DesktopLifecycle.OwnsRuntime(bundle);var controllerPath=Path.Combine(bundle,"Runtime","jev-runtime.exe");var controller=new ManagedController(layout,controllerPath);
+    var bundle=await AcquireBundle(manifest,token,state==null);var sourceOwnsRuntime=DesktopLifecycle.OwnsRuntime(bundle);var controllerPath=Path.Combine(bundle,"Runtime","jev-runtime.exe");var controller=new ManagedController(layout,controllerPath);
     if(state!=null&&!layout.Modern){
      var old=PrepareProfile(controller,state.Profile);
      controller.Call(new JsonObject{{"action","migrate-installation"},{"profile",state.Profile},{"revision",old.Revision}},600);
@@ -113,17 +137,21 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
   }
   return controller.ProfileFromStatus(profile);
  }
- private async Task<string> AcquireBundle(OnlineManifest manifest,CancellationToken token)
+ private async Task<string> AcquireBundle(OnlineManifest manifest,CancellationToken token,bool initialInstall)
  {
   var assembly=Path.Combine(layout.Staging,manifest.ReleaseId+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(assembly);var written=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var downloader=new AssetDownloader(http);
-  var assets=manifest.Components.Count>0?manifest.Components:[manifest.FullPackage];long total=assets.Sum(a=>a.Bytes),doneBase=0;
+  var assets=manifest.AssetsForInstall(initialInstall);long total=assets.Sum(a=>a.Bytes),doneBase=0;
   foreach(var asset in assets)
   {
    progress.Report("正在下载 "+(asset.Component??"完整程序")+"…",5+(int)(doneBase*65/total));
    var report=new Progress<(long Done,long Total)>(p=>progress.Report("正在下载 "+(asset.Component??"完整程序")+"…",5+(int)((doneBase+p.Done)*65/total)));
    var archive=await downloader.DownloadAsync(asset,layout.Downloads,report,token);SafeArchive.Extract(archive,assembly,written);doneBase+=asset.Bytes;
   }
-  var bundle=Path.Combine(assembly,"jev-workspace");
+  var legacy=Path.Combine(assembly,"jev-workspace");
+  var unified=Path.Combine(legacy,"app",manifest.ReleaseId,"payload");
+  // Component transport remains compatible with historical downloaders. Full
+  // archives can instead be the same user-install tree as the offline ZIP.
+  var bundle=Directory.Exists(unified)?unified:legacy;
   if(!File.Exists(Path.Combine(bundle,"Runtime","jev-runtime.exe"))||!File.Exists(Path.Combine(bundle,"Jev.Launcher.exe"))||!File.Exists(Path.Combine(bundle,"frontend","index.html"))||!File.Exists(Path.Combine(bundle,"SHA256SUMS.json")))throw new InvalidOperationException("下载组件未组成完整JEV发布包。");
   return bundle;
  }

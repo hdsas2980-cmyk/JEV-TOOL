@@ -189,7 +189,7 @@ def test_service_reads_disabled_task_without_source_history_or_persistence(monke
     assert result["delivery_status"] == "not_applicable"
     assert result["nx_writeback_persisted"] is False
     assert list(service.store._connection.iterdump()) == before
-    assert service.query_command_by_task_record(config["id"], "1") is None
+    assert service.store.integration_execution_records(config["id"]) == []
     service.store.close()
 
 

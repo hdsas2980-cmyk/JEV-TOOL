@@ -25,9 +25,11 @@ This file is the mandatory working agreement for future automated or human maint
 - Passwords and connection secrets use a label above an input and an explicit show/hide control inside or beside the input.
 - Launcher owns host-level configuration (host, port, deployment, JWT lifetime, storage connection and backup policy) in `jev.env`; local identity/reset belongs to `.auth`. GUI Runtime Parameters owns MODULE_SPECS runtime switches in the unified core database through Python. Web owns business tasks, collection applications/connections, OCR templates and gateway endpoint configuration. Retired attendance has no editable owner. Do not expose duplicate editable owners. Migrate legacy module env values once without overwriting database settings; retain rollback evidence.
 - Installed startup is local-first and must not wait for the network. First installation downloads components; subsequent updates require an explicit action.
+- New candidates, full-package previews and public portable/online installations share one runnable root: user entry `Jev.Launcher.exe`, programs under `app/<build ID>/payload`, mutable files under `data`. A full-package preview reuses the candidate rather than adding a package type. Existing historical packages retain their layout; `-remote` remains an asset directory, not a runnable installation.
 - End-user installs retain one current program and at most one rollback program, with independent persistent data. The developer release/object store is not the user installation layout. Migrate existing installs only after backup, identity verification and successful health checks.
+- Integration operations live under Integration Service. Do not reintroduce the standalone execution menu, its route aliases, duplicate task list, RecordID-based management lookup, or manual test-evidence UI/API. Keep task-scoped dispatch history, read-only command verification, and durable historical audit; this does not retire the public integration gateway contracts.
 - Task editing and task publication are separate actions. Repeated saves must not create published versions.
-- Manual-review/idempotency locks must be visible, explainable, and operable through an authorized reset or explicit ignore policy; operators must not need a code edit to recover.
+- Integration task command history and target verification are read-only; prior unlock receipts remain audit data, not a prerequisite for new delivery.
 
 ## Data and integrations
 
@@ -36,14 +38,14 @@ This file is the mandatory working agreement for future automated or human maint
 - Preserve task configuration during UI-only or packaging builds by using `-PreserveTaskConfiguration` and compare snapshots before and after candidate switching.
 - Treat parent/child master-data fields as part of the business contract. When fixing one hierarchical mapping, audit equivalent tasks.
 - Do not infer that metadata discovery proves real Save/Submit/Audit behavior.
-- Never re-dispatch a command whose target state is unknown. Recovery must query the original command and expose manual review.
+- Integration task POST is a new delivery, never a replay of an earlier command. Do not gate it on historical claims, matching RecordID, or target-code existence, and do not require a Web unlock. Return definite Kingdee rejection directly. Do not automatically retry uncertain writes; the caller can query the recorded command before deciding on a new POST.
 
 ## Frozen module scope (2026-11-30)
 
 - Attendance is DingTalk configuration, people/record collection jobs, scheduling, durable collection storage and management logs only. NX reads the collection table directly; no JEV-side cleaning. Do not restore NX delivery, external attendance endpoints or business import/export without a new explicit requirement. Keep legacy storage columns inert for compatibility, not as active product features.
 - Attendance management routes are internal, admin-JWT protected; cookie writes require CSRF. The attendance landing page must expose collection jobs, not API export documentation.
 - Source/target connections require explicit View/Edit/Delete. Rebinding must require a read revision, fresh credentials, explicit confirmation, disabled referenced tasks and no unresolved commands; deletion requires no draft/published/mapping references and archives configuration only. Never cascade into source or target business data.
-- Preserve OCR recognition/normalization and its admin-vs-gateway-role boundary; preserve integration save/publish, read-only sources, explicit delivery and visible manual recovery. Route additions require reviewed scope and matching contract tests.
+- Preserve OCR recognition/normalization and its admin-vs-gateway-role boundary; preserve integration save/publish, read-only sources, explicit delivery and visible read-only command verification. Route additions require reviewed scope and matching contract tests.
 
 ## Authentication migration (2026-11-30)
 
@@ -54,15 +56,16 @@ This file is the mandatory working agreement for future automated or human maint
 
 ## Releases, cleanup, and rollback
 
-- Build new candidates under `backend\dist\candidates\release-YYYYMMDD-HHMMSS`. Keep only named stage checkpoints; their presence is not publication approval.
-- After release acceptance, the current frozen program is `backend\dist\release-YYYYMMDD-HHMMSS`; its audited remote assets are `backend\dist\release-YYYYMMDD-HHMMSS-remote`. Map the semantic version/tag to these paths in `backend\dist\RELEASES.json` and the versioned acceptance note. Never infer product versions from directory timestamps.
+- Daily builds produce only `backend\dist\candidates\release-YYYYMMDD-HHMMSS`; preview from the same candidate. Keep three build IDs in total, including the newest candidate and two explicitly identified rollback/milestone builds. Record the retention list before cleanup. Never infer a deletion allowlist from timestamps alone.
+- Small, low-risk changes (e.g. UI polish, copy, localized fixes) go into the latest local candidate under its existing candidate ID after verification. Refresh the candidate program and build evidence without replacing its `data/` or touching a running install. Large changes (e.g. architecture, interface contracts, data migration, substantial workflows) require a separate candidate ID; retain the prior candidate as a rollback point until verified.
+- Only `scripts/Publish-JevRelease.ps1`, after an explicit online release request initiated by the user for that release, creates the retained `backend\dist\release-YYYYMMDD-HHMMSS-remote` asset set. The portable ZIP belongs inside the same set, not in a separate preview or frozen program tree. Keep the semantic version/tag and build ID linked in the versioned acceptance note; do not infer product versions from timestamps.
 - GitHub Release display titles must be `JEV X.Y.Z` only. Keep Git tags as `vX.Y.Z`; put change descriptions in release notes, not the title. Editing a title must not alter tags, notes, assets, checksums or download URLs.
 - New portable/component asset names must use the same release ID. Do not retroactively rename or overwrite already published assets. Build transcripts go under `dist\evidence\builds\<release-id>`; test evidence under `dist\evidence\<version>`, not the dist root.
-- A local frozen bundle may contain private DB/env data. Publish only the audited assets in the remote directory, never the entire local frozen tree.
+- A local candidate contains private DB/env data. Publish only audited staging assets with a sanitized `sqlite.db`, never the entire candidate. Packaging tests must use temporary outputs.
 - `backend\release-store` is the deduplicated historical store; do not replace it with repeated full copies and do not delete it as build cache.
 - For classified dist layouts, use `scripts\Organize-JevDist.ps1` for move-only archival: dry-run plan, verify paths/processes/reparse points and hashes, then apply the same plan. After candidate relocation, preview/apply `scripts/repair_dist_release_references.py` against the completed plan to back up and repair developer-store source pointers without changing payloads. The legacy `cleanup-release-workspace.ps1` refuses classified layouts; do not bypass it. Any future deletion needs an explicit reviewed retention/data-backup plan and post-verification.
 - Never use `git reset --hard`, `git clean`, or broad recursive deletion to solve a dirty worktree.
-- Never delete runtime databases, `jev.env`, evidence, or a running candidate during cleanup.
+- Preserve runtime databases, `jev.env`, identity, test reports, logs and screenshots during cleanup. Historical program trees may be deleted after their mutable state and metadata have been archived and hash-verified. Historical test-installation binaries and downloaded packages may be removed with an inventory while their reports and data remain available. Never delete a running candidate.
 - A rollback node must record the Git commit/tag, package release, source package, release-store content hash, test counts, preserved data counts, and open business-acceptance boundaries.
 
 ## Validation and completion claims
@@ -188,7 +191,7 @@ This file is the mandatory working agreement for future automated or human maint
 - Fixed gateway execution accepts task_id plus exactly one explicit selector: record_id or business_no, matching the published task's trigger_selector. Do not relabel a business number as RecordID, alter task selection silently, or mix both selectors. External RecordID and a configured stable source key remain distinct.
 - Target Save payload serialization preserves the explicit mapping/assignment order, including nested objects and entries. Canonical JSON remains for fingerprints/idempotency; do not globally disable sorted hashes or alphabetize transport payloads.
 - Unit references must use observed target codes, not source display names. If a reviewed source already contains target codes (for example WMM.UnitID), prefer explicit published mappings/joins backed by cardinality and unit-equivalence checks. Do not restore hidden runtime rewriting, hardcode transliteration, change quantities or substitute a default unit.
-- New-record probes with test identifiers are separate from original-task regression results. Preserve exact evidence and list target artifacts; do not claim a probe bypasses or validates original task deduplication. Query target state before any retry and never automatically delete or unaudit target data.
+- New-record probes with test identifiers are separate from original-task regression results. Preserve exact evidence and list target artifacts; do not claim a probe proves the original task wrote successfully. Query target state before any retry and never automatically delete or unaudit target data.
 
 ## Dual-unit and live regression evidence rules (2026-12-07)
 

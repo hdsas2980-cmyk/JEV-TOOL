@@ -137,7 +137,7 @@
     "method": "POST",
     "path": "/g/modules/integration/executions",
     "title": "执行已发布集成任务",
-    "authorization": "管理员 JWT；保留任务发布与目标状态保护",
+    "authorization": "管理员 JWT；执行已发布且启用的任务",
     "body": {
       "task_id": "已发布任务标识",
       "record_id": "按RecordID定位时填写",
@@ -153,7 +153,7 @@
         "record_id": "source-record"
       }
     },
-    "retry": "未知状态先查询原命令及金蝶，不得自动重投",
+    "retry": "每次调用都是新投递，金蝶明确拒绝时返回原因；结果不明先查原命令，不应自动重试",
     "legacy_path": "/v1/nx/integration/external-executions"
   },
   {

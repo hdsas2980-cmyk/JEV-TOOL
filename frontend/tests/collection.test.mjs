@@ -19,8 +19,8 @@ test('source cards display capability gates and escape untrusted names',()=>{
 });
 test('collection routes return safely and legacy attendance redirects to collection',()=>{
  assert.deepEqual(parseRoute('#collection/sources'),{module:'collection',context:'sources'});
- assert.deepEqual(parentRoute({module:'collection',context:'sources'}),{module:'collection',context:'apis'});
- assert.equal(parseRoute('#attendance').module,'collection');
+ assert.deepEqual(parentRoute({module:'collection',context:'sources'}),{module:'home',context:'overview'});
+ assert.deepEqual(parseRoute('#attendance'),{module:'collection',context:'tasks'});
 });
 
 test('publication and execution are separate and only published tasks can execute',()=>{
@@ -90,11 +90,36 @@ test('retired protocols have no create edit or credential actions',()=>{
  const html=renderCollection({adapters:{items:[{id:'mqtt.subscription',can_create:true}]},tasks:{items:[old],retirement_pending:true}});
  assert.doesNotMatch(html,/collection-mqtt-new|collection-mqtt-copy|collection-sample|data-collection-id="old"/);
  assert.match(html,/collection-retired-cleanup/);
- assert.equal(parseRoute('#collection/brokers').context,'apis');
+ assert.equal(parseRoute('#collection/brokers').context,'sources');
 });
 
 test('task source label distinguishes actual SQL and table modes without a new adapter',()=>{
  assert.equal(collectionSourceLabel({kind:'database.reader',query:{sql:'SELECT id FROM t'}}),'数据库 · SQL查询');
  assert.equal(collectionSourceLabel({kind:'database.reader',table:'t'}),'数据库 · 表读取');
  assert.equal(collectionSourceLabel({kind:'dingtalk.attendance'}),'钉钉考勤');
+});
+
+test('collection documentation route uses clear interface-description wording',()=>{
+ const html=renderCollection({gatewayActions:{enabled:true,items:[]},tasks:{items:[]}},'apis');
+ assert.match(html,/<h1>接口说明<\/h1>/);
+ assert.match(html,/先在采集列表中保存并发布任务/);
+});
+
+
+test('collection task log is an in-context row link and respects read permissions',async()=>{
+ const {actionAllowed}=await import('../src/collection/permissions.js');
+ const data={permissions:{role:'collection',grants:[{permission:'read',kind:'tasks',ids:['task-1']}]},tasks:{items:[{id:'task-1',draft:{name:'采集任务',source:{kind:'database.reader'},execution:{invocation:'manual'}},draft_revision:1,releases:[]}]}};
+ const html=renderCollection(data,'tasks');
+ assert.match(html,/collection-row-log-action[^>]+data-action="collection-task-logs"/);
+ assert.equal(actionAllowed(data,'collection-task-logs',{collectionId:'task-1'}),true);
+ assert.equal(actionAllowed(data,'collection-task-logs',{collectionId:'other'}),false);
+});
+
+
+test('mobile collection task cards keep labels and wrap the full action set',async()=>{
+ const html=renderCollection({adapters:{items:[{id:'dingtalk.attendance',can_publish:true}]},tasks:{items:[{id:'task-mobile',draft_revision:3,draft:{name:'钉钉打卡采集',source:{kind:'dingtalk.attendance'},execution:{invocation:'manual'}},releases:[{version:2,definition:{execution:{invocation:'manual'}}}]}]}});
+ for(const label of ['任务','来源','草稿修订','发布版本','运行方式','操作'])assert.ok(html.includes(`data-label="${label}"`));
+ assert.match(html,/data-action="collection-edit"/);assert.match(html,/data-action="collection-run"/);assert.match(html,/data-action="collection-archive"/);
+ const shell=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../src/styles.css',import.meta.url),'utf8'));
+ assert.match(shell,/\.collection-page \.collection-actions-table tbody td\.collection-task-actions \{ display: block;/);
 });

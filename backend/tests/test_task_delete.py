@@ -23,10 +23,13 @@ def test_delete_removes_only_config_and_archives_for_recovery(admin, config, ena
     store.put_setting('integration-config:api-roundtrip', config)
     store.put_setting('source:unchanged', {'id': 'unchanged'})
     store.put_integration_run({'run_id': 'history-1', 'config_id': config['id'], 'started_at': '2026-11-24T00:00:00Z'})
-    evidence = admin.post('/v1/integration/execution/tasks/api-roundtrip/evidence', json={
-        'task_version': 7, 'kind': 'test_result', 'title': 'isolated history', 'detail': 'retain after deletion',
-    })
-    assert evidence.status_code == 200
+    with store._connection:
+        store._connection.execute(
+            "INSERT INTO integration_test_evidence (evidence_id, task_id, task_version, kind, title, detail, "
+            "status, created_at, author, snapshot_json, sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("audit-1", config["id"], 7, "command_release", "isolated audit", "retain after deletion",
+             "verified", "2026-11-24T00:00:00Z", "test", "{}", 1),
+        )
     preserved_tables = ['kingdee_outbox', 'integration_runs', 'integration_test_evidence', 'integration_trigger_keys', 'integration_trigger_claims']
     before = {table: store._connection.execute(f'SELECT * FROM {table}').fetchall() for table in preserved_tables}
     response = admin.delete('/v1/integration/tasks/api-roundtrip', params={'expected_version': 7})
@@ -35,7 +38,6 @@ def test_delete_removes_only_config_and_archives_for_recovery(admin, config, ena
     assert response.json()['target_written'] is False
     assert admin.get('/v1/integration/tasks/api-roundtrip').status_code == 404
     assert admin.get('/v1/integration/tasks').json()['items'] == []
-    assert admin.get('/v1/integration/execution/tasks').json()['items'] == []
     assert store.setting('source:unchanged') == {'id': 'unchanged'}
     for table in preserved_tables:
         assert store._connection.execute(f'SELECT * FROM {table}').fetchall() == before[table]

@@ -27,27 +27,21 @@ def refers(value, kind, identifier):
 
 def usage(service, kind, identifier):
     value = current(service, kind, identifier)
-    references, task_ids = [], set()
+    references = []
     for item in service.store.settings("integration-config:"):
         published = item.get("_release", {}).get("published", True)
         draft = item.get("_release", {}).get("draft", {})
         if refers(item, kind, identifier) or refers(draft, kind, identifier):
-            task_ids.add(item["id"])
             active = bool(published and refers(item, kind, identifier) and item.get("enabled"))
             references.append({"kind": "task", "id": item["id"], "name": item.get("name") or item["id"], "enabled": active})
-    for archived in service.store.settings("integration-deleted-config:"):
-        item = archived.get("config", {})
-        if refers(item, kind, identifier) or refers(item.get("_release", {}).get("draft", {}), kind, identifier):
-            task_ids.add(item["id"])
     if kind == "source":
         for item in service.store.settings("mapping:"):
             if refers(item, kind, identifier):
                 references.append({"kind": "mapping", "id": item["id"], "name": item.get("name") or item["id"], "enabled": True})
-    commands = service.store.connection_unresolved_commands(kind, identifier, task_ids)
     active = [row for row in references if row["enabled"]]
     return {"id": identifier, "kind": kind, "connection_revision": fingerprint(value),
-            "references": references, "unresolved_commands": commands,
-            "can_delete": not references and not commands, "can_rebind": not active and not commands,
+            "references": references,
+            "can_delete": not references, "can_rebind": not active,
             "history_preserved": True}
 
 
@@ -76,8 +70,6 @@ def save(service, kind, identifier, payload):
         check_revision(previous, payload.expected_revision, required=rebind)
     if rebind:
         report = usage(service, kind, identifier)
-        if report["unresolved_commands"]:
-            raise HTTPException(409, "仍有未闭合命令，先在集成执行中核查处理：" + summary(report["unresolved_commands"]))
         active = [row for row in report["references"] if row["enabled"]]
         if active:
             raise HTTPException(409, "请先停用引用任务再修改连接定位；映射引用需先解除：" + summary(active))
@@ -98,8 +90,6 @@ def delete(service, kind, identifier, expected_revision):
     report = usage(service, kind, identifier)
     if report["references"]:
         raise HTTPException(409, "连接仍被任务草稿、发布配置或映射引用，请先更换/移除引用：" + summary(report["references"]))
-    if report["unresolved_commands"]:
-        raise HTTPException(409, "连接仍有未闭合命令，请先在集成执行中核查处理：" + summary(report["unresolved_commands"]))
     try:
         service.store.archive_and_delete_setting(PREFIX[kind] + identifier, value,
             f"integration-deleted-connection:{kind}:{identifier}:{uuid4().hex}")

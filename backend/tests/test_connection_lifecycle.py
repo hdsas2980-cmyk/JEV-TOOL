@@ -88,19 +88,19 @@ def test_delete_requires_admin_and_csrf(admin,client,saved):
     assert client.delete(path,params=query).status_code==401
 
 
-def test_unknown_target_command_blocks_even_after_task_deleted(monkeypatch):
+@pytest.mark.parametrize("status", ["failed", "unknown", "sending"])
+def test_old_target_command_does_not_lock_connection_after_task_deleted(monkeypatch, status):
     from test_delivery_trigger_regression import configured_service
     service,_target=configured_service(monkeypatch)
     try:
         result=service.trigger_task('task-po',selector={'record_id':'-7'})
-        command=result['command_id'];service.store.update(command,status='unknown')
+        command=result['command_id'];service.store.update(command,status=status)
         service.store.put_setting('integration-target:target',{'id':'target','base_url':'http://test.invalid/K3Cloud','account_id':'acct'})
         service.store.delete_setting('integration-config:task-po')
         usage=connections.usage(service,'target','target')
-        assert not usage['can_delete'] and not usage['can_rebind']
-        assert usage['unresolved_commands'][0]['command_id']==command
-        service.store.retire_reconciled_dedupe(command)
-        assert connections.usage(service,'target','target')['can_delete']
+        assert usage['can_delete'] and usage['can_rebind']
+        assert connections.delete(service,'target','target',usage['connection_revision'])['deleted']
+        assert service.store.get(command)['status']==status
     finally:service.close()
 
 

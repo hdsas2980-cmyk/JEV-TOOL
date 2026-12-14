@@ -69,6 +69,8 @@ export async function resolveInstallation(options,{packaged,executable}){
   return {root,executable:runtime,prefixArgs:[],userLauncher,startupArgs:['--startup','--config',configPath],startupAllowed:packaged};
  }
  if(!packaged)throw Error('开发运行须提供--dev-root，界面隔离验证使用--fixture。');
- const launcher=await checkedPath(executable),root=await checkedPath(dirname(launcher),{directory:true});await checkedPath(join(root,'jev.env'));const runtime=await checkedPath(join(root,'Runtime','jev-runtime.exe'));
+ const programDirectory=dirname(executable);
+ if(basename(programDirectory).toLowerCase()==='payload'&&['app','releases'].includes(basename(dirname(dirname(programDirectory))).toLowerCase()))throw Error('请从安装根目录打开 Jev.Launcher.exe。');
+ const launcher=await checkedPath(executable),root=await checkedPath(programDirectory,{directory:true});await checkedPath(join(root,'jev.env'));const runtime=await checkedPath(join(root,'Runtime','jev-runtime.exe'));
  return {root,executable:runtime,prefixArgs:[],userLauncher:launcher,startupArgs:['--startup'],startupAllowed:true};
 }

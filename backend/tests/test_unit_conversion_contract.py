@@ -6,14 +6,12 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from jev_workspace.core.integrations.configuration import IntegrationConfig
 from jev_workspace.core.integrations.evaluation import evaluate
 from jev_workspace.core.integrations.preview import target_value
-from jev_workspace.core.integrations.targets import TargetProfiles
 from jev_workspace.core.integrations.unit_conversion import (
     UNIT_GROUP_TASK_SETTING,
     UNIT_TASK_SETTING,
@@ -243,68 +241,6 @@ def test_convert_type_accepts_only_confirmed_labels_and_fails_closed():
     assert unknown is None
     with pytest.raises(ValueError, match="必填值为空"):
         target_value(unknown, "text", required=True)
-
-
-def unit_payload(*, current="U002", base="U001", group="G001"):
-    return {
-        "Model": {
-            "FNumber": current,
-            "FUnitGroupId": {"FNumber": group},
-            "SubHeadEntity": {
-                "FCurrentUnitId": {"FNumber": current},
-                "FDestUnitId": {"FNumber": base},
-                "FConvertType": "0",
-                "FConvertDenominator": 1,
-                "FConvertNumerator": 10,
-            },
-        }
-    }
-
-
-def test_unit_preflight_requires_group_and_base_then_checks_duplicate(monkeypatch):
-    observed = []
-
-    class Reader:
-        def business_info(self, form):
-            return {"Id": form, "PkFieldName": "FCustomIdentity", "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": []}]}
-
-        def exact_code_exists(self, form_id, field, value):
-            observed.append((form_id, field, value))
-            return (form_id, value) in {
-                ("BD_UNITGROUP", "G001"),
-                ("BD_UNIT", "U001"),
-            }
-
-    targets = TargetProfiles(None)
-    monkeypatch.setattr(targets, "readonly_inspection", lambda config: (Reader(), "binding"))
-    targets.ensure_new_record(SimpleNamespace(target_type="unit"), unit_payload(), "BD_UNIT")
-    assert observed == [
-        ("BD_UNITGROUP", "FNumber", "G001"),
-        ("BD_UNIT", "FNumber", "U001"),
-        ("BD_UNIT", "FNumber", "U002"),
-    ]
-
-
-@pytest.mark.parametrize(
-    "payload,existing,message",
-    [
-        (unit_payload(group="G404"), set(), "所属计量组尚不存在"),
-        (unit_payload(base="U404"), {("BD_UNITGROUP", "G001")}, "目标基准单位尚不存在"),
-        (unit_payload(current="U001", base="U001"), set(), "禁止重复新建基准单位"),
-    ],
-)
-def test_unit_preflight_blocks_incomplete_dependencies(monkeypatch, payload, existing, message):
-    class Reader:
-        def business_info(self, form):
-            return {"Id": form, "PkFieldName": "FCustomIdentity", "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": []}]}
-
-        def exact_code_exists(self, form_id, field, value):
-            return (form_id, value) in existing
-
-    targets = TargetProfiles(None)
-    monkeypatch.setattr(targets, "readonly_inspection", lambda config: (Reader(), "binding"))
-    with pytest.raises(ValueError, match=message):
-        targets.ensure_new_record(SimpleNamespace(target_type="unit"), payload, "BD_UNIT")
 
 
 def _database(path: Path, config: dict, group_config: dict | None = None) -> None:

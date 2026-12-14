@@ -346,27 +346,6 @@ def test_master_objects_catalog_has_fields_and_real_refresh_status(admin, kind):
     assert entry["metadata_status"] == "account_metadata_required"
 
 
-@pytest.mark.parametrize("kind,form", [("warehouse", "BD_STOCK"), ("unit_group", "BD_UNITGROUP")])
-def test_master_create_only_checks_number_not_billno(kind, form, monkeypatch):
-    from types import SimpleNamespace
-
-    from jev_workspace.core.integrations.targets import TargetProfiles
-
-    observed = []
-    class Reader:
-        def business_info(self, form):
-            return {"Id": form, "PkFieldName": "FCustomIdentity", "Entrys": [{"Key": "Head", "EntityType": "HeadEntity", "Fields": []}]}
-
-        def exact_code_exists(self, form_id, field, value):
-            observed.append((form_id, field, value))
-            return True
-    targets = TargetProfiles(None)
-    monkeypatch.setattr(targets, "readonly_inspection", lambda config: (Reader(), "binding"))
-    with pytest.raises(ValueError, match="禁止覆盖"):
-        targets.ensure_new_record(SimpleNamespace(target_type=kind), {"Model": {"FNumber": "NX001"}}, form)
-    assert observed == [(form, "FNumber", "NX001")]
-
-
 @pytest.mark.parametrize("kind", ["warehouse", "unit_group", "unit"])
 def test_master_metadata_error_remains_failure(admin, app, monkeypatch, kind):
     def fail(*args):

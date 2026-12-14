@@ -42,8 +42,9 @@ def test_business_routes_exclude_polls_and_config():
     assert business_module('/g/a-secret-object','GET')=='gateway'
     assert business_module('/g/a','OPTIONS') is None
     assert business_module('/v1/ocr/recognitions','POST')=='ocr'
-    assert business_module('/v1/nx/integration/external-executions','POST')=='execution'
+    assert business_module('/v1/nx/integration/external-executions','POST')=='integration'
     assert business_module('/v1/integration/tasks/id/preview','POST')=='integration'
+    assert business_module('/g/modules/integration/executions','POST')=='integration'
 
 
 def test_overview_requires_auth(client):
@@ -57,8 +58,10 @@ def test_overview_is_readonly_and_poll_not_counted(admin,monkeypatch):
     r=admin.get('/v1/workspace/dashboard')
     assert r.status_code==200
     result=r.json()
-    assert len(result['modules'])==6 and result['summary']['calls']==0
+    assert len(result['modules'])==5 and result['summary']['calls']==0
     assert next(x for x in result['modules'] if x['key']=='gateway')['state']=='disabled'
+    integration = next(x for x in result['modules'] if x['key']=='integration')
+    assert {'任务', '来源', '目标', '投递总数', '待处理', '失败'} == {r['label'] for r in integration['resources']}
     assert admin.get('/v1/workspace/dashboard').json()['summary']['calls']==0
     assert admin.get('/v1/workspace/dashboard?hours=7').status_code==422
     assert 'password' not in r.text.lower() and 'source_id' not in r.text
