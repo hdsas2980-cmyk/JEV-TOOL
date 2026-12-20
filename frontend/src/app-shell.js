@@ -1,7 +1,7 @@
-import { House, PanelLeft, Menu, ChevronDown, ChevronRight, X, ArrowLeftRight, Database, Network, ScanLine, UserRound } from 'lucide';
+import { House, PanelLeft, Menu, ChevronDown, ChevronRight, X, ArrowLeftRight, Database, Users, Network, ScanLine, UserRound } from 'lucide';
 import {moduleLanding, routeHash, shellModuleOrder} from './navigation.js';
 
-const moduleIcons = {home:House, integration:ArrowLeftRight, collection:Database, gateway:Network, ocr:ScanLine};
+const moduleIcons = {home:House, integration:ArrowLeftRight, sync:Database, dingtalk:Users, gateway:Network, ocr:ScanLine};
 const svg = (nodes, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${nodes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([name, val]) => `${name}="${val}"`).join(' ')}/>`).join('')}</svg>`;
 const escapeText = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 
@@ -17,7 +17,7 @@ export function shellMenu(allowedModules) {
 export function activeShellPage(route) {
   if (route.module === 'integration' && route.context === 'records') return {context:'tasks', current:'location'};
   if (route.module === 'gateway' && route.context === 'sources') return {context:'apis', current:'location'};
-  if (route.module === 'collection' && route.context === 'principals') return {context:'sources', current:'location'};
+  if (['sync','dingtalk'].includes(route.module) && route.context === 'principals') return {context:'sources', current:'location'};
   return {context:route.context, current:route.task || route.editor ? 'location' : 'page'};
 }
 
@@ -167,14 +167,17 @@ export function createAppShell(app) {
     updateGroups();
   });
 
+  let menuKey;
   function render(session, route, allowedModules) {
-    if (role !== session.role) {
+    const nextMenu=allowedModules.map(([key])=>key).join(':');
+    if (role !== session.role || menuKey !== nextMenu) {
+      menuKey=nextMenu;
       role = session.role;
       extraModule = null;
-      const landing = moduleLanding(role === 'collection' ? 'collection' : 'home');
+      const landing = moduleLanding(role === 'collection' ? allowedModules[0]?.[0] || 'sync' : 'home');
       brand.dataset.module = landing.module;
       brand.href = routeHash(landing);
-      brand.setAttribute('aria-label', role === 'collection' ? 'JEV采集服务' : 'JEV工作台首页');
+      brand.setAttribute('aria-label', role === 'collection' ? 'JEV 业务工作台' : 'JEV工作台首页');
       closeFlyout({focus:false});
       nav.innerHTML = `<ul class="shell-nav-groups">${shellMenu(allowedModules).map(({key,title,landing,children}) => {
         const label = escapeText(title), glyph = svg(moduleIcons[key]), items = renderShellItems(key,children);
@@ -203,7 +206,7 @@ export function createAppShell(app) {
     const signature = JSON.stringify([session.authenticated, session.role, session.username]);
     if (account === signature) return;
     account = signature;
-    const username = escapeText(session.username || (role === 'collection' ? '采集账户' : '管理员'));
+    const username = escapeText(session.username || (role === 'collection' ? '业务账户' : '管理员'));
     sessionControls.innerHTML = session.authenticated
       ? `<details class="account-menu"><summary class="header-button" title="${username}">${svg(UserRound,16)}<span>${username}</span>${svg(ChevronDown,13)}</summary><div class="account-menu-items">${role === 'collection' ? '' : '<a href="#system/security" data-module="system" data-context="security">管理安全与认证说明</a>'}<button type="button" data-action="logout">退出登录</button></div></details>`
       : '<button type="button" class="header-button header-button-primary" data-action="login">登录管理面</button>';

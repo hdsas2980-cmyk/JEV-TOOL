@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {saveHostSettings,displayError} from '../ui/settings-save.js';
 function fixture({status={status:'running',pid:42},stop={status:'stopped',pid:null},start={status:'running',pid:43},answer=true,fail}={}){
  const calls=[];let committed=false;
- const api={refresh:async()=>calls.push('refresh'),status:async()=>{calls.push('status');return status;},stop:async()=>{calls.push('stop');if(fail==='stop')throw Error('拒绝停止其他进程');return stop;},saveSettings:async payload=>{calls.push('save');if(fail==='save')throw Error('配置已变化');return {revision:'new',payload};},start:async()=>{calls.push('start');if(fail==='start')throw Error('端口被占用');return start;}};
+ const api={refresh:async()=>calls.push('refresh'),status:async()=>{calls.push('status');return status;},stop:async()=>{calls.push('stop');if(fail==='stop')throw Error('拒绝停止其他进程');return stop;},saveSettings:async payload=>{calls.push('save');if(fail==='save')throw Error('配置已变化');if(fail==='blocked')return {blocked:true,message:'数据库身份不一致'};return {revision:'new',payload};},start:async()=>{calls.push('start');if(fail==='start')throw Error('端口被占用');return start;}};
  return {calls,get committed(){return committed;},run:(values={JEV_HOST:'0.0.0.0'})=>saveHostSettings({api,payload:{expected_revision:'old',values},confirm:async()=>{calls.push('confirm');return answer;},onSaved:()=>{committed=true;calls.push('committed');}})};
 }
 test('running LAN change requires confirmation and confirmed stop, saves then starts',async()=>{const f=fixture();assert.equal((await f.run()).saved,true);assert.deepEqual(f.calls,['refresh','status','confirm','stop','save','committed','start']);});
@@ -18,3 +18,15 @@ test('save failure preserves unsaved input and does not auto restart',async()=>{
 test('start failure acknowledges saved revision, not unsaved changes',async()=>{const f=fixture({fail:'start'});await assert.rejects(f.run(),/设置已保存，但服务未确认启动/);assert.equal(f.committed,true);});
 test('start still initializing is not a successful restart',async()=>{const f=fixture({start:{status:'starting',pid:43}});await assert.rejects(f.run(),/未确认启动/);assert.equal(f.committed,true);});
 test('Electron IPC prefix is removed from user-visible message',()=>{assert.equal(displayError(Error("Error invoking remote method 'jev:saveSettings': Error: 请先停止服务")),'请先停止服务');});
+for(const accepted of [true,false])test(`copied settings prompt before one atomic save, confirmed=${accepted}`,async()=>{
+ const calls=[];const settings={needs_review:true,config_file:'data/jev.env',items:[{key:'JEV_HOST',value:'0.0.0.0'},{key:'JEV_PORT',value:'8766'},{key:'JEV_DEPLOYMENT_PROFILE',value:'production'}]};
+ const payload={expected_revision:'copy',values:{JEV_PORT:'8888',JEV_STORAGE_PASSWORD:'never-display'}};
+ const api={saveSettings:async edit=>{calls.push('save');assert.deepEqual(edit,{...payload,accept_external:true});return {revision:'new'};}};
+ const result=await saveHostSettings({api,payload,settings,confirm:async(_,text)=>{calls.push('confirm');assert.match(text,/生产.*0\.0\.0\.0:8888/);assert.doesNotMatch(text,/never-display/);return accepted;}});
+ assert.deepEqual(calls,accepted?['confirm','save']:['confirm']);assert.ok(accepted?result.saved:result.cancelled);
+});
+test('blocked connection change does not commit or restart',async()=>{
+ const f=fixture({fail:'blocked'});
+ await assert.rejects(f.run({JEV_STORAGE_HOST:'other'}),/数据库身份不一致/);
+ assert.equal(f.committed,false);assert.deepEqual(f.calls,['save']);
+});

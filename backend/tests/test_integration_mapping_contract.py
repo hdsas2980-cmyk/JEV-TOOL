@@ -91,10 +91,28 @@ def test_group_operation_uses_vendor_rule_not_parent_form_default():
 
 @pytest.mark.parametrize('kind',list(FORM_IDS))
 def test_every_target_has_unique_paths_and_default_gates(kind):
-    fields=target_fields('kingdee',kind)
-    assert fields and len({f.path for f in fields})==len(fields)
-    for field in fields:
-        assert field.label
+    fields = target_fields('kingdee', kind)
+    keys = {'department': 'FDEPTID', 'customer': 'FCUSTID', 'purchase_requisition': 'FID'}
+    if kind in keys:
+        # This adapter deliberately has no static field list. Two different
+        # account observations must drive two different, unpolluted catalogs.
+        assert not fields
+        for extension in ('FAccountA', 'FAccountB'):
+            catalog = merge_target_metadata(kind, {
+                'Id': FORM_IDS[kind], 'PkFieldName': keys[kind],
+                'Operations': [{'OperationNumber': 'Save'}],
+                'Entrys': [{'Key': 'FBillHead', 'EntityType': 'HeadEntity', 'Fields': [
+                    {'Key': 'FName', 'Name': '名称'}, {'Key': extension, 'Name': '账套字段'}]}],
+            })
+            paths = [f['path'] for f in catalog['fields']]
+            assert len(paths) == len(set(paths)) == 3
+            assert set(paths) == {'Model.FName', 'Model.' + extension, 'Model.' + keys[kind]}
+            assert all(f['label'] for f in catalog['fields'])
+            assert target_constraint_errors({'mappings': [{'target': 'Model.' + extension,
+                'use_target_default': True}]}, catalog)
+    else:
+        assert fields and len({f.path for f in fields}) == len(fields)
+        assert all(field.label for field in fields)
     errors=target_constraint_errors({'mappings':[{'target':'not-in-catalog','use_target_default':True}]},{'fields':[]})
     assert errors
 

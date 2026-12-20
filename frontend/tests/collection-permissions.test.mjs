@@ -8,11 +8,15 @@ const access=(...grants)=>({role:'collection',owner:false,username:'collection:o
 const definition={source:{kind:'dingtalk.attendance',application_ref:'a'},sink:{connection_ref:'t'}};
 const base={tasks:{items:[{id:'job',draft:definition,releases:[{version:1,definition}]}]},resources:{applications:[{id:'a',name:'A'},{id:'b',name:'B'}],targets:[{id:'t',name:'T'}]},runs:{items:[{id:'run',task_id:'job'}]}};
 test('delegated routes never restore admin modules or account management',()=>{
- for(const module of Object.keys(modules))if(module!=='collection')assert.deepEqual(allowedRoute({role:'collection'},{module,context:'overview'}),{module:'collection',context:'tasks'});
- assert.equal(allowedRoute({role:'collection'},{module:'collection',context:'runs'}).context,'runs');
- assert.equal(allowedRoute({role:'collection'},{module:'collection',context:'principals'}).context,'tasks');
+ for(const current of ['sync','dingtalk']) {
+  const session={role:'collection',domains:[current]};
+  for(const module of Object.keys(modules))if(module!==current)assert.deepEqual(allowedRoute(session,{module,context:'overview'}),{module:current,context:'tasks'});
+  assert.equal(allowedRoute(session,{module:current,context:'runs'}).context,'runs');
+  assert.equal(allowedRoute(session,{module:current,context:'principals'}).context,'tasks');
+  assert.deepEqual(allowedModules(session,modules).map(([key])=>key),[current]);
+ }
  assert.equal(allowedRoute({role:'admin'},{module:'integration',context:'tasks'}).module,'integration');
- assert.deepEqual(allowedModules({role:'collection'},modules).map(([key])=>key),['collection']);
+ assert.deepEqual(allowedModules({role:'collection',domains:[]},modules),[]);
 });
 test('missing permission metadata does not expose controls',()=>{
  assert.equal(allows(null,'task.execute','tasks','job'),false);

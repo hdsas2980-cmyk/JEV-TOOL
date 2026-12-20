@@ -235,6 +235,10 @@ def normalize_business_info(metadata: dict) -> dict:
             record["issues"].append("ambiguous_entity_key")
         if kind not in _ENTITY_TYPES:
             record["issues"].append("unknown_entity_type")
+        # Never flatten an orphaned subentry into a separate root array. The
+        # same branch would have no parent to verify during View/update.
+        if kind == "subentryentity" and not parent:
+            record["issues"].append("missing_subentry_parent")
         base, collections = "Model", []
         if parent:
             parent_index = index.get(parent.casefold())
@@ -243,6 +247,8 @@ def normalize_business_info(metadata: dict) -> dict:
             else:
                 resolve(parent_index, visiting | {i})
                 parent_record = entities[parent_index]
+                if kind == "subentryentity" and parent_record["entity_type"].casefold() not in _REPEATED:
+                    record["issues"].append("invalid_subentry_parent")
                 if parent_record["path"] is None:
                     record["issues"].append("unresolved_parent_path")
                 else:

@@ -9,11 +9,12 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
+from .collection.domains import SOURCES, run_kind, task_kind
 from .security import require_admin
 from .version import __version__
 
-MODULES = ("system", "ocr", "collection", "integration", "gateway")
-NAMES = dict(zip(MODULES, ("主机服务", "OCR识别", "采集服务", "集成服务", "网关服务")))
+MODULES = ("system", "ocr", "sync", "dingtalk", "integration", "gateway")
+NAMES = dict(zip(MODULES, ("主机服务", "OCR识别", "数据同步", "钉钉集成", "集成服务", "网关服务")))
 router = APIRouter()
 
 
@@ -21,7 +22,7 @@ def iso(seconds):
     return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
 
 
-def business_module(path: str, method: str) -> str | None:
+def business_module(path: str, method: str, source_kind: str | None = None) -> str | None:
     # No URLs, credentials, payloads, identifiers or query strings are stored.
     if method in {"OPTIONS", "HEAD"}:
         return None
@@ -29,8 +30,13 @@ def business_module(path: str, method: str) -> str | None:
         return "ocr"
     if path == "/g/modules/integration/executions" and method == "POST":
         return "integration"
-    if path.startswith("/g/modules/collection/tasks/") and path.endswith("/runs") and method == "POST":
-        return "collection"
+    if path.startswith("/g/modules/dingtalk/"):
+        return "dingtalk"
+    if (method, path) in {("POST", "/g/modules/collection/run"), ("GET", "/g/modules/collection/status"),
+                          ("POST", "/v1/collection/tasks/run")}:
+        # Rejected calls often have no validated task; never guess a business domain.
+        return next((key for key, value in SOURCES.items() if value == source_kind),
+                    "gateway" if path.startswith("/g/") else "system")
     if path.startswith("/g/"):
         return "gateway"
     if method == "POST" and (path.startswith("/v1/nx/id-cards/") or path in {
@@ -38,10 +44,6 @@ def business_module(path: str, method: str) -> str | None:
         "/v1/workspace/ocr/recognitions", "/v1/workspace/ocr/images/normalize"
     }):
         return "ocr"
-    if (
-        method == "POST" and path.startswith("/v1/collection/tasks/") and path.endswith("/run")
-    ):
-        return "collection"
     if path == "/v1/nx/integration/external-executions" and method == "POST":
         return "integration"
     if method == "POST" and path.startswith("/v1/integration/tasks/") and path.rsplit("/", 1)[-1] in {
@@ -54,7 +56,7 @@ def business_module(path: str, method: str) -> str | None:
 
 
 class CallMetrics:
-    """At most 1440 minute buckets x five fixed modules; resets on restart."""
+    """At most 1440 minute buckets x six fixed modules; resets on restart."""
     def __init__(self, clock=time.time):
         self.clock = clock
         self.started = clock()
@@ -131,13 +133,17 @@ def core_tiles(app):
         tasks = [task for task in state["tasks"].values()
                  if not task.get("archived") and collection._supported_task(task)]
         runs = collection.runs()
-        active = sum(run.get("status") in {"queued", "running", "cancelling"} for run in runs)
-        rows.append(tile("collection", "ready" if active else "idle",
-                         "有采集任务执行中" if active else "配置可读取 · 来源和目标连接未检测",
-                         [("任务", len(tasks)), ("已启用计划", sum(bool(t.get("schedule_enabled")) for t in tasks)),
-                          ("执行中", active)]))
+        for domain, kind in SOURCES.items():
+            owned = [t for t in tasks if task_kind(t) == kind]
+            active = sum(run.get("status") in {"queued", "running", "cancelling"}
+                         and run_kind(run, state["tasks"]) == kind for run in runs)
+            rows.append(tile(domain, "ready" if active else "idle",
+                             "有任务执行中" if active else "配置可读取 · 外部连接未检测",
+                             [("任务", len(owned)), ("已启用计划", sum(bool(t.get("schedule_enabled")) for t in owned)),
+                              ("执行中", active)]))
     except Exception:
-        rows.append(tile("collection", "error", "采集配置或执行状态读取失败"))
+        rows = [row for row in rows if row["key"] not in SOURCES]
+        rows.extend(tile(key, "error", "配置或执行状态读取失败") for key in SOURCES)
     integration = app.state.kingdee_service
     resources = []
     detail = "配置可读取 · 外部连接未检测"

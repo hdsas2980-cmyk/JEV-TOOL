@@ -401,3 +401,65 @@ def test_electron_registration_refuses_incomplete_or_mutable_desktop(tmp_path, p
     with pytest.raises(ReleaseError, match="Electron"):
         ReleaseStore(tmp_path / "store").register(root, "electron")
     assert not (tmp_path / "store/releases/electron").exists()
+
+
+def test_installed_service_recovery_requires_all_tags_absent(catalog, tmp_path):
+    from jev_workspace.process_control import ControlError, _require_unmanaged_root
+    c = ReleaseController(catalog[0].root)
+    p = c.create_profile('candidate', 'r1', 18884)
+    state = dict(host=p['host'], port=p['port'])
+    assert not c.unbound_local(p, state)
+    c.store.installed = True
+    assert c.unbound_local(p, state)
+    for change in [dict(host='other'), dict(port=8888), dict(release_id='r2'),
+                   dict(frontend=''), dict(release_content_hash='different')]:
+        assert not c.unbound_local(p, dict(state, **change))
+    with pytest.raises(ReleaseError):
+        c.require_match(p, state)
+    _require_unmanaged_root(tmp_path / 'data')
+    (tmp_path / '.installation').mkdir()
+    (tmp_path / '.installation' / 'installation.json').touch()
+    with pytest.raises(ControlError, match='启动器'):
+        _require_unmanaged_root(tmp_path / 'data')
+
+
+def test_nx_writeback_installation_files_survive_release_registration(tmp_path):
+    from jev_workspace.releases.store import NX_WRITEBACK_FILES
+    source = bundle(tmp_path)
+    for rel in NX_WRITEBACK_FILES:
+        path = source / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("audited installer fixture", encoding="utf-8")
+    assert not immutable("maintenance/unknown.sql")
+    assert not immutable("maintenance/nx-writeback/secrets.env")
+    atomic_json(source / "SHA256SUMS.json", [
+        {"path": p.relative_to(source).as_posix(), "bytes": p.stat().st_size, "sha256": digest(p)}
+        for p in source.rglob("*") if p.is_file() and p.name != "SHA256SUMS.json"
+    ])
+    store = ReleaseStore(tmp_path / "registry")
+    store.register(source, "nx-installers")
+    for rel in NX_WRITEBACK_FILES:
+        assert (store.payload("nx-installers") / rel).read_bytes() == (source / rel).read_bytes()
+    store.verify("nx-installers")
+
+
+def test_retired_nx_attachment_only_verifies_original_manifest_not_new_bundles(tmp_path):
+    from jev_workspace.releases.store import identity
+
+    store = ReleaseStore(tmp_path / "store")
+    original = "1ff5987e13c5fc74cb414ecbafa9ddacba13df37f53d3913a3ade66e6f0634cd"
+    path = "maintenance/nx-writeback/nx_master_update_name.sql"
+    assert not immutable(path)
+    root = store.release_root / "rollback"
+    root.mkdir()
+    for checksum in (original, "0" * 64):
+        rows = [{"path": path, "bytes": 4067, "sha256": checksum}]
+        atomic_json(root / "manifest.json", {
+            "release_id": "rollback", "format": "jev-release-v1",
+            "files": rows, "content_hash": identity(rows),
+        })
+        if checksum == original:
+            assert store.manifest("rollback")["files"] == rows
+        else:
+            with pytest.raises(ReleaseError, match="白名单"):
+                store.manifest("rollback")

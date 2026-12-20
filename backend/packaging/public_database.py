@@ -26,7 +26,9 @@ HISTORY_TABLES = {
 }
 CONFIG_TABLES = {"kingdee_settings", "gateway_objects", "_jev_storage_layout", "_jev_sequence_counters", "sqlite_sequence"}
 HISTORY_NAMESPACES = {
-    "integration-command-target", "integration-command-release", "integration-maintenance",
+    "org-master", "org-target", "org-receipt", "org-delivery",
+    "integration-directory-admin",
+    "integration-organizations", "integration-command-target", "integration-command-release", "integration-maintenance",
     "integration-deleted-connection", "integration-deleted-config", "nx-token-sync-status",
 }
 NAMESPACES = {"source", "integration-target", "integration-config", "suspended-integration-config",
@@ -139,6 +141,12 @@ def export_public(source, destination):
                     continue
                 value = clean(value, secrets)
                 if name.startswith(("integration-config:", "suspended-integration-config:")):
+                    for part in (value, (value.get("_release") or {}).get("draft") or {}):
+                        options = part.get("target_options") or {}
+                        options.pop("organization_ids", None)
+                        options.pop("source_binding", None)
+                        if options.pop("org_routes", None):
+                            options.pop("confirmation_review_binding", None)
                     value["enabled"] = False
                     value["status"] = "saved"
                     release = value.setdefault("_release", {"schema": 1, "revision": value.get("version", 1)})

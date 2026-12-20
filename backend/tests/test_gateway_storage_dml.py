@@ -42,7 +42,7 @@ def test_gateway_plans_cover_objects_logs_and_retention(engine):
     assert inserted.params == ("sources", "s1", "{}", 1)
     assert updated.params == ('{"name":"x"}', "sources", "s1")
     assert deleted.params == ("sources", "s1")
-    assert "gateway_logs" in logged.sql and logged.params[0].startswith("2026-")
+    assert ("JEV_GatewayLogs" if engine == "mssql" else "gateway_logs") in logged.sql and logged.params[0].startswith("2026-")
     assert merged.params == (504, 100, 3)
     assert retention.params == (2000,)
     assert ("TOP (%s)" in retention.sql) is (engine == "mssql")

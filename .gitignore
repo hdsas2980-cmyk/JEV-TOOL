@@ -86,3 +86,5 @@ desktop.ini
 
 # Private data retained when historical program copies are removed
 /backend/retained-data/
+
+.integration.key*

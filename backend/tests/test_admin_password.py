@@ -71,3 +71,53 @@ def test_invalid_migration_does_not_hold_service_lock(tmp_path):
     with pytest.raises(ValueError):
         with TestClient(create_app(Settings(root=tmp_path))):pass
     guard=service_guard(tmp_path);assert guard.acquire();guard.release()
+
+
+def test_foreign_windows_key_requires_explicit_offline_recovery(tmp_path, monkeypatch):
+    from jev_workspace import security
+    from jev_workspace.desktop_errors import desktop_error
+    from jev_workspace.desktop_host import HostController
+    root = tmp_path / 'data'
+    root.mkdir()
+    db = root / 'sqlite.db'
+    db.write_bytes(b'unchanged business data')
+    (root / 'jev.env').write_text('JEV_PORT=8766\n')
+    monkeypatch.setenv('JEV_ADMIN_PASSWORD', FIRST)
+    store = IdentityStore(root)
+    auth = JwtAuth(store)
+    token, _ = auth.login('admin', FIRST, 'local')
+    old = store.read()['signing_key']
+    original = store.path.read_bytes()
+    protect = security._protect
+    def different_account(value, decrypt=False):
+        if decrypt and value == old:
+            raise ValueError('private driver message')
+        return protect(value, decrypt)
+    monkeypatch.setattr(security, '_protect', different_account)
+    host = HostController(root)
+    with pytest.raises(HTTPException) as ex:
+        host.dispatch('start')
+    assert desktop_error(ex.value)['error_code'] == 'identity_key_unavailable'
+    with pytest.raises(security.IdentityKeyError):
+        JwtAuth(store)
+    account = host.dispatch('settings')['account']
+    assert account['recovery_required'] and store.path.read_bytes() == original
+    host.dispatch('auth-reset', dict(username='admin', password=SECOND, confirmation=SECOND, revision=account['revision']))
+    assert not host.dispatch('settings')['account'].get('recovery_required')
+    new = JwtAuth(store)
+    assert not new.get(token) and new.login('admin', SECOND, 'local')[1]
+    assert db.read_bytes() == b'unchanged business data'
+
+
+@pytest.mark.parametrize('bad', [b'{', b'{}', b'{"schema":1,"version":1}', b'null'])
+def test_invalid_identity_never_rewritten_or_mistaken_for_foreign_key(tmp_path, bad):
+    from jev_workspace.security import IdentityFileError
+    store = IdentityStore(tmp_path)
+    store.path.parent.mkdir()
+    store.path.write_bytes(bad)
+    with pytest.raises(HTTPException) as ex:
+        store.check_start()
+    assert ex.value.detail == 'identity_file_invalid'
+    with pytest.raises(IdentityFileError):
+        store.initialize()
+    assert store.path.read_bytes() == bad

@@ -30,17 +30,17 @@ test('fixed compact chrome has one sidebar and a separate scrolling workspace', 
 
 test('role-filtered sidebar uses workspace landings without rewriting old explicit hashes', () => {
   const admin = shellMenu(allowedModules({role:'admin'}, modules));
-  const collection = shellMenu(allowedModules({role:'collection'}, modules));
+  const collection = shellMenu(allowedModules({role:'collection',domains:['sync']}, modules));
   assert.deepEqual(admin.map(({key,landing}) => [key,landing.context]), [
     ['home','overview'], ['integration','tasks'],
-    ['collection','tasks'], ['gateway','apis'], ['ocr','templates'],
+    ['sync','tasks'], ['dingtalk','tasks'], ['gateway','apis'], ['ocr','templates'],
   ]);
-  assert.deepEqual(collection.map(({key}) => key), ['collection']);
+  assert.deepEqual(collection.map(({key}) => key), ['sync']);
   assert.deepEqual(collection[0].children.map(([key])=>key), ['sources','targets','tasks','runs','apis']);
-  assert.deepEqual(admin.find(({key})=>key==='integration').children.map(([,label])=>label), ['来源链接','目标链接','任务列表','任务日志','接口说明']);
+  assert.deepEqual(admin.find(({key})=>key==='integration').children.map(([,label])=>label), ['组织管理','来源链接','目标链接','任务列表','任务日志','接口说明']);
   assert.deepEqual(admin.find(({key})=>key==='gateway').children.map(([,label])=>label), ['接口管理','应用授权','访问策略','调用日志','接口总览']);
   assert.deepEqual(parseRoute('#integration/overview'), {module:'integration', context:'overview'});
-  assert.deepEqual(parseRoute('#collection/apis'), {module:'collection', context:'apis'});
+  assert.deepEqual(parseRoute('#collection/apis'), {module:'sync', context:'apis'});
   assert.deepEqual(parseRoute('#ocr/overview'), {module:'ocr', context:'overview'});
 });
 

@@ -17,7 +17,7 @@ export function localAsset(url){
   [DESKTOP_ORIGIN+'/settings-save.js','settings-save.js'],
   [DESKTOP_ORIGIN+'/settings-ui.js','settings-ui.js'],
   [DESKTOP_ORIGIN+'/help-tip.js','help-tip.js'],[DESKTOP_ORIGIN+'/help-tip.css','help-tip.css'],
-  [DESKTOP_ORIGIN+'/styles.css','styles.css'],[DESKTOP_ORIGIN+'/jev.ico','jev.ico'],
+  [DESKTOP_ORIGIN+'/tokens.css','tokens.css'],[DESKTOP_ORIGIN+'/styles.css','styles.css'],[DESKTOP_ORIGIN+'/jev.ico','jev.ico'],
  ]);
  return assets.get(url)??null;
 }
@@ -33,7 +33,7 @@ export function desktopHandlers({reads,commands,contents}){
   'jev:status':read('status'),'jev:settings':read('settings'),'jev:dataStatus':read('data-status'),
   'jev:start':write('start'),'jev:stop':write('stop'),
   'jev:saveSettings':write('save-settings'),'jev:acceptSettings':write('accept-settings'),
-  'jev:resetPassword':write('auth-reset'),'jev:revealSecret':write('reveal-secret'),
+  'jev:resetPassword':write('auth-reset'),
   'jev:testDatabase':write('data-test'),'jev:backup':write('data-backup'),
   'jev:verifyBackup':write('data-verify'),'jev:storagePreflight':write('data-preflight'),
   'jev:migrateLocal':write('data-migrate'),

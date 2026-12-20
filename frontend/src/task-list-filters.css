@@ -12,3 +12,20 @@
 .task-filter-count { color: var(--color-text-muted); font-size: var(--font-size-sm); font-weight: normal; }
 @media (max-width: 520px) { .task-list-filters { grid-template-columns: minmax(0, 1fr); } .task-list-filters .task-filter-reset { justify-self: start; } }
 .task-list-filters .el-select__wrapper, .task-filter-heading .el-input__wrapper { min-height: var(--size-control); }
+
+.task-table-panel .table-wrap {border-radius:var(--radius-lg)}
+.task-table .task-identity > span,.task-table .task-reference-label,.task-table .task-version small {display:block;overflow-wrap:anywhere;white-space:normal}
+.task-table .task-reference-label,.task-table .task-version small {font:var(--font-size-xs)/1.5 var(--font-ui);color:var(--color-text-secondary);margin-top:var(--space-1)}
+.task-table .task-identity {padding-block:var(--space-2)}
+.task-table .task-object {font:inherit;color:var(--color-text);white-space:normal;overflow-wrap:anywhere}
+.task-table .task-operation-actions .task-more {letter-spacing:1px;font-size:var(--font-size-xs)}
+.task-more-panel {inset:auto;position:fixed;margin:0;padding:var(--space-1);border:1px solid var(--color-border-strong);background:var(--color-surface);border-radius:var(--radius-lg);min-width:132px}
+.task-table .task-operation-actions .task-more-panel .icon-action {display:flex;justify-content:flex-start;gap:var(--space-2);width:100%;height:var(--size-control);padding-inline:var(--space-3);font-size:var(--font-size-sm)}
+.task-more-panel .danger-action {border-top:1px solid var(--color-border);color:var(--color-danger-ink)}
+.task-more-panel button:focus-visible {outline:2px solid var(--color-focus);outline-offset:-2px}
+.task-table .task-operation-actions .task-more-panel:not(:popover-open){display:none}
+.integration-history-table td small,.integration-history-table td code {overflow-wrap:anywhere;white-space:normal}
+
+.task-table .task-api-id {display:flex;align-items:center;gap:var(--space-1);color:var(--color-text-secondary);font:var(--font-size-xs)/1.4 var(--font-ui);min-width:0}
+.task-table .task-identity .task-api-id code {min-width:0;margin:0;white-space:normal;overflow-wrap:anywhere;user-select:text;font:var(--font-size-xs)/1.4 var(--font-mono);color:inherit}
+.task-table .task-api-id .icon-action {flex:none;width:var(--space-6);height:var(--space-6);padding:0}

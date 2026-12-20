@@ -13,7 +13,6 @@ from copy import deepcopy
 from typing import Any, ClassVar
 
 from jev_workspace.core.deployment.environment import runtime_root
-from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.configuration import IntegrationConfigurations
 from jev_workspace.core.integrations.execution_scope import (
     ConfigurationGate,
@@ -26,13 +25,21 @@ from jev_workspace.core.integrations.kingdee.client import (
     KingdeeClient,
     KingdeeClientError,
 )
+from jev_workspace.core.integrations.kingdee.inspection import (
+    OBJECTS,
+    OBSERVED_TASK_FORMS,
+)
 from jev_workspace.core.integrations.preparation import IntegrationPreparations
 from jev_workspace.core.integrations.readonly_scheduler import ReadonlyScheduler
 from jev_workspace.core.integrations.readonly_tasks import ReadonlyTasks
 from jev_workspace.core.integrations.run_lifecycle import PreviewLease
 from jev_workspace.core.integrations.targets import TargetProfiles
 from jev_workspace.core.integrations.trigger_guard import (
-    IDENTITY_ONLY, LIFECYCLE, OPERATION_OPTIONS, TRIGGER_OPERATIONS, command_status,
+    IDENTITY_ONLY,
+    LIFECYCLE,
+    OPERATION_OPTIONS,
+    TRIGGER_OPERATIONS,
+    command_status,
 )
 from jev_workspace.core.kingdee.mapping import fingerprint
 from jev_workspace.core.kingdee.source_reader import SourceRecordLookupError
@@ -55,6 +62,19 @@ class KingdeeRequestError(ValueError):
         super().__init__(message)
         self.code = code
         self.details = details or {}
+
+
+def _finished_fields(item: dict) -> dict:
+    audited = item.get("kingdee_audit_status") == "success"
+    submitted = item.get("kingdee_submit_status") == "success"
+    manual = item["document_type"] == "purchase_in_stock" and not audited
+    return {
+        "status": "audited" if audited else "submitted" if submitted else "saved",
+        "kingdee_submit_status": "success" if submitted else "disabled",
+        "kingdee_audit_status": "success" if audited else "manual_kingdee" if manual else "disabled",
+        "kingdee_downstream_status": "finance_review_required" if manual else "not_queried",
+        "finished_at": utc_now(),
+    }
 
 
 def _source_trigger_error(error: Exception, *, stage: str) -> KingdeeRequestError:
@@ -238,6 +258,8 @@ class KingdeeService:
         "sales_out_stock": OBJECTS["sales_out_stock"][0],
     }
     _TASK_DOCUMENT_FORMS: ClassVar[dict[str, str]] = {
+        **OBSERVED_TASK_FORMS,
+        "department": OBJECTS["department"][0],
         "stock_gain": OBJECTS["stock_gain"][0],
         "stock_loss": OBJECTS["stock_loss"][0],
         "warehouse": "BD_STOCK",
@@ -263,7 +285,8 @@ class KingdeeService:
         self._record_locks = KeyedLocks()
         self._command_locks = KeyedLocks()
         self._submit_locks = KeyedLocks()
-        self._execution_slots = threading.BoundedSemaphore(4)
+        from jev_workspace.core.integrations.org_routing import MAX_BRANCHES
+        self._execution_slots = threading.BoundedSemaphore(MAX_BRANCHES)
         self._legacy_client_lock = threading.RLock()
         self.sources = SourceMappings(self)
         self.configurations = IntegrationConfigurations(self.store)
@@ -371,7 +394,9 @@ class KingdeeService:
         storage = runtime_storage_config()
         if storage["JEV_STORAGE_TARGET"] != "sqlite":
             store = KingdeeStore(
-                ":external:",
+                os.getenv("JEV_KINGDEE_DB_FILE", "").strip() or os.path.join(
+                    os.environ.get("JEV_WORKSPACE_ROOT") or os.path.dirname(_default_db_path()), "sqlite.db"
+                ),
                 engine=storage["JEV_STORAGE_TARGET"],
                 external_config=storage,
             )
@@ -429,6 +454,7 @@ class KingdeeService:
         *,
         client: KingdeeClient | None = None,
         task_bound: bool = False,
+        reserved_id: str | None = None,
     ) -> dict[str, Any]:
         policy = self.store.setting("integration-write-policy") or {}
         if policy.get("task_bound_only") and not task_bound:
@@ -443,7 +469,7 @@ class KingdeeService:
                 "物料组使用 GroupSave 保存分组目录，不适用物料单据的提交/审核接口。",
                 code="group_lifecycle_not_applicable",
             )
-        outbox_id = f"kdx-{uuid.uuid4().hex}"
+        outbox_id = reserved_id or f"kdx-{uuid.uuid4().hex}"
         # Every task call is a new command. The unique storage key is not a business lock.
         dedupe_key = "command:" + outbox_id if task_bound else _dedupe_key(normalized)
         existing = None if task_bound else self.store.get_by_dedupe_key(dedupe_key)
@@ -507,6 +533,10 @@ class KingdeeService:
             "updated_at": now,
             "finished_at": None,
         }
+        if task_bound and mutation and mutation.get("resume_after"):
+            values["kingdee_save_status"] = "success"
+            if mutation["resume_after"] == "submit":
+                values["kingdee_submit_status"] = "success"
         item = self.store.create(values)
         if task_bound and normalized.get("command_target_binding"):
             self.store.put_setting(
@@ -572,12 +602,9 @@ class KingdeeService:
             return item
         # Old unfinished tasks have no snapshot: stop conservatively at Save.
         target = item.get("workflow_target") or "save"
-        self.store.update(
-            outbox_id, workflow_target=target, kingdee_voucher_status="manual_kingdee"
-        )
         if not client.configured:
             self.store.update(
-                outbox_id,
+                outbox_id, workflow_target=target, kingdee_voucher_status="manual_kingdee",
                 status="queued",
                 error_code="kingdee_not_configured",
                 error_message="目标系统 WebAPI 尚未配置，未执行真实写入。",
@@ -588,12 +615,32 @@ class KingdeeService:
 
         attempt_count = int(item.get("attempt_count") or 0) + 1
         self.store.update(
-            outbox_id, status="sending", attempt_count=attempt_count, finished_at=None
+            outbox_id, workflow_target=target, kingdee_voucher_status="manual_kingdee",
+            status="sending", attempt_count=attempt_count, finished_at=None
         )
         current_operation = "save"
         responses = dict(item.get("response") or {})
         mutation = responses.get("mutation") or {}
+        from jev_workspace.core.integrations import org_storage
+        from jev_workspace.core.integrations.entry_receipts import (
+            positive,
+            verify_entries,
+        )
+        scope = mutation.get("org_scope") or {}
+        reserved = False
         try:
+            if scope.get("master") and mutation.get("resume_after"):
+                owner = self.store.setting(org_storage.master_key(scope)) or {}
+                if (owner.get("state") != "bound" or owner.get("scope") != scope
+                        or owner.get("fid") != mutation.get("fid")
+                        or not owner.get("business_hash") or owner["business_hash"] != mutation.get("business_hash")):
+                    raise KingdeeClientError("org_binding_conflict", "继续投递前资料发生变化，请重新提交。")
+            if scope and mutation.get("operation") not in LIFECYCLE and item.get("kingdee_save_status") != "success":
+                try:
+                    org_storage.reserve(self.store, scope, outbox_id, mutation.get("fid"))
+                    reserved = bool(scope.get("master"))
+                except org_storage.BindingConflict as error:
+                    raise KingdeeClientError("org_binding_conflict", str(error)) from error
             # Freeze the published Audit option with this command. Never infer it from an error.
             audit_options = {"ignore_negative_stock": True} if mutation.get("ignore_negative_stock") is True else {}
             if item.get("kingdee_source_fid") and item["document_type"] == "purchase_in_stock":
@@ -629,7 +676,16 @@ class KingdeeService:
                 removed = client.reverse_action(action="delete", form_id=item["form_id"], fid=mutation["fid"],
                                                 group_field=mutation.get("group_field"))
                 responses["delete"] = removed.response
-                self.store.update(outbox_id, status="completed", response_json=responses, finished_at=utc_now())
+                tombstone = None
+                if reserved:
+                    tombstone = {"command": outbox_id, "scope": scope, "state": "deleted", "fid": mutation["fid"]}
+                try:
+                    self.store.update(outbox_id, status="completed", response_json=responses,
+                                      org_record=tombstone, finished_at=utc_now())
+                except Exception as exc:
+                    if not tombstone:
+                        raise
+                    raise KingdeeClientError("org_delete_persist_failed", "删除结果记录异常，请核对原命令。", unknown=True) from exc
                 return self._with_message(outbox_id, "金蝶已删除原记录。")
             if item.get("kingdee_save_status") != "success":
                 current_operation = "save"
@@ -644,19 +700,46 @@ class KingdeeService:
                 if mutation.get("fid") and str(result.fid) != mutation["fid"]:
                     raise KingdeeClientError("kingdee_update_identity_mismatch",
                                              "保存返回的内码与原单不一致，未继续提交或审核。", unknown=True)
-                item = (
-                    self.store.update(
-                        outbox_id,
-                        status="sending",
-                        kingdee_fid=result.fid,
-                        kingdee_bill_no=result.bill_no or mutation.get("number"),
-                        kingdee_save_status="success",
-                        response_json=responses,
-                        error_code=None,
-                        error_message=None,
-                    )
-                    or item
-                )
+                org_record = None
+                if scope:
+                    try:
+                        fid = positive(result.fid)
+                        rows = [] if scope["master"] else verify_entries(mutation["entry_plan"], fid, result.response)
+                    except ValueError as error:
+                        responses["entry_receipt"] = {"state": "unverified"}
+                        self.store.update(outbox_id, status="unknown", kingdee_fid=result.fid,
+                                          kingdee_bill_no=result.bill_no, kingdee_save_status="success",
+                                          response_json=responses, error_code="receipt_unverified",
+                                          error_message=str(error), finished_at=utc_now())
+                        return self._with_message(outbox_id, "金蝶已保存，回执待核验，禁止重复投递。")
+                    if rows:
+                        responses["entry_receipt"] = {"state": "ready", "rows": rows}
+                    org_record = {"command": outbox_id, "scope": scope, "fid": fid, "recorded_at": utc_now(),
+                                  "record_id": item["source_record_id"], "version": item["source_version"],
+                                  "business_hash": mutation.get("business_hash"),
+                                  "number": result.bill_no or mutation.get("number"), "state": "bound" if scope["master"] else "ready",
+                                  "rows": rows}
+                # A Save-only receipt and its final status must commit together. Multi-step
+                # workflows still checkpoint Save before contacting the target again.
+                progress = _finished_fields(item) if target == "save" else {"status": "sending"}
+                try:
+                    item = self.store.update(
+                        outbox_id, **({"org_record": org_record} if org_record else {}), **progress,
+                        kingdee_fid=result.fid, kingdee_bill_no=result.bill_no or mutation.get("number"),
+                        kingdee_save_status="success", response_json=responses, error_code=None, error_message=None,
+                    ) or item
+                except Exception:
+                    if not org_record:
+                        raise
+                    responses["entry_receipt"] = {"state": "unverified"}
+                    self.store.update(outbox_id, status="unknown", kingdee_fid=result.fid,
+                                      kingdee_bill_no=result.bill_no, kingdee_save_status="success",
+                                      response_json=responses, error_code="receipt_persist_failed",
+                                      error_message="目标已保存，身份或回执未能确认落库。", finished_at=utc_now())
+                    return self._with_message(outbox_id, "原命令待核验，禁止自动重投。")
+
+                if target == "save":
+                    return dict(item, deduplicated=False, message="已完成本次指定的金蝶操作。")
 
             if target in {"submit", "audit"}:
                 if not item.get("kingdee_fid"):
@@ -703,39 +786,11 @@ class KingdeeService:
                         )
                         or item
                     )
-            self.store.update(
-                outbox_id,
-                status=(
-                    "audited"
-                    if item.get("kingdee_audit_status") == "success"
-                    else "submitted"
-                    if item.get("kingdee_submit_status") == "success"
-                    else "saved"
-                ),
-                kingdee_submit_status=(
-                    "success"
-                    if item.get("kingdee_submit_status") == "success"
-                    else "disabled"
-                ),
-                kingdee_audit_status=(
-                    "success"
-                    if item.get("kingdee_audit_status") == "success"
-                    else "manual_kingdee"
-                    if item["document_type"] == "purchase_in_stock"
-                    else "disabled"
-                ),
-                kingdee_downstream_status=(
-                    "finance_review_required"
-                    if item["document_type"] == "purchase_in_stock"
-                    and item.get("kingdee_audit_status") != "success"
-                    else "not_queried"
-                ),
-                response_json=responses,
-                error_code=None,
-                error_message=None,
-                finished_at=utc_now(),
-            )
+            self.store.update(outbox_id, response_json=responses, error_code=None,
+                              error_message=None, **_finished_fields(item))
         except KingdeeClientError as error:
+            if reserved and not error.unknown and current_operation not in ("submit", "audit"):
+                org_storage.release_rejected(self.store, scope, outbox_id)
             status = "unknown" if error.unknown else "failed"
             operation_field = {
                 "save": "kingdee_save_status",
@@ -774,6 +829,8 @@ class KingdeeService:
         request_id: str | None = None,
         expected_task_version: int | None = None,
         operation: str = "auto",
+        org_code: str | None = None,
+        _batch_snapshot: dict | None = None,
     ) -> dict[str, Any]:
         """Read one complete NX document and automatically deliver it to its task target.
 
@@ -846,9 +903,24 @@ class KingdeeService:
                 raise KingdeeRequestError(f"operation 仅支持 {OPERATION_OPTIONS}。", code="invalid_operation")
             if "Push" in config.target_actions or config.target_options.get("push"):
                 raise KingdeeRequestError("采购下推已移除，请在第一步选择直接保存动作链并发布。", code="push_retired")
+            from jev_workspace.core.integrations import org_routing
+            try:
+                config, org_route = org_routing.resolve_route(config, org_code, self.targets)
+            except ValueError as error:
+                raise KingdeeRequestError(str(error), code="org_route_invalid",
+                                          details={"stage": "target_binding", "field": "org_code"}) from error
             identity_only = operation in IDENTITY_ONLY
             try:
-                from jev_workspace.target_catalog import prepare_target_configuration
+                from jev_workspace.target_catalog import (
+                    prepare_target_configuration,
+                    target_catalog_identity,
+                )
+                if identity_only and config.target_type in OBSERVED_TASK_FORMS:
+                    # These operations skip Save preparation. They still need a registered,
+                    # matching task form; a directory pilot cannot authorize an action.
+                    _, form, _, _ = target_catalog_identity(config.to_dict())
+                    if form != OBSERVED_TASK_FORMS[config.target_type]:
+                        raise ValueError("任务目标表单与受控适配器不一致。")
                 if identity_only:
                     # No Save mappings, unit lookups or Save defaults for an identity-only action.
                     field_catalog = None
@@ -860,16 +932,26 @@ class KingdeeService:
             route = config.target_options.get("route_review")
 
             try:
-                resolved_id = self.sources.resolve_integration_record(
-                    config,
-                    record_id=record_id,
-                    business_no=business_no,
-                )
-                external_record_id = record_id or resolved_id
-                if business_no is not None and config.source_entities[0].key.casefold() != "recordid":
-                    external_record_id = self.sources.external_record_id_for_business(config, business_no, resolved_id)
+                if _batch_snapshot is not None and "resolved" in _batch_snapshot:
+                    resolved_id, external_record_id = _batch_snapshot["resolved"]
+                else:
+                    resolved_id = self.sources.resolve_integration_record(
+                        config,
+                        record_id=record_id,
+                        business_no=business_no,
+                    )
+                    external_record_id = record_id or resolved_id
+                    if business_no is not None and config.source_entities[0].key.casefold() != "recordid":
+                        external_record_id = self.sources.external_record_id_for_business(config, business_no, resolved_id)
+                    if _batch_snapshot is not None:
+                        _batch_snapshot["resolved"] = (resolved_id, external_record_id)
             except Exception as error:
                 raise _source_trigger_error(error, stage="source_lookup") from error
+            from jev_workspace.core.integrations import nx_writeback
+            try:
+                nx_writeback.retry_document_writeback(self, config, resolved_id)
+            except ValueError as error:
+                raise KingdeeRequestError(str(error), code="nx_writeback_failed") from error
             try:
                 result = self.sources.integration_preview(
                     config,
@@ -879,6 +961,7 @@ class KingdeeService:
                     canonical_record_key=True,
                     operation=operation,
                     evaluation_id="trigger-" + request_id[:32],
+                    **({"batch_snapshot": _batch_snapshot} if _batch_snapshot is not None else {}),
                     field_catalog=field_catalog,
                 )
             except Exception as error:
@@ -1020,19 +1103,78 @@ class KingdeeService:
             except ValueError as error:
                 raise KingdeeRequestError(str(error), details={"stage": "target_binding", "field": "target_profile_id",
                     "action": "请核对目标连接及任务绑定的账套。"}) from error
-            from jev_workspace.core.integrations.kingdee.mutations import prepare_operation
+            from jev_workspace.core.integrations.kingdee.mutations import (
+                prepare_operation,
+            )
             identity = document.get("identity") or {}
             expected_record = resolved_id if config.source_entities[0].key.casefold() == "recordid" else external_record_id
             if identity.get("record_id") is not None and str(identity["record_id"]) != str(expected_record):
                 raise KingdeeRequestError(
                     f"来源记录已变化：定位 RecordID={external_record_id}，读取到 {identity['record_id']}，请重新读取当前记录。",
                     code="source_identity_changed", details={"stage": "source_lookup", "field": "RecordID"})
-            request["mutation"] = prepare_operation(config, client, form_id, operation, identity, data)
+            if org_route:
+                try:
+                    from jev_workspace.core.integrations.org_storage import (
+                        require_projection,
+                    )
+                    require_projection(self.store)
+                    scope = org_routing.source_scope(config, org_route, form_id, resolved_id, identity)
+                    if scope["master"]:
+                        from jev_workspace.core.integrations.master_recovery import reconcile
+                        try:
+                            bound = reconcile(self, config, scope, client)
+                        except ValueError as exc:
+                            raise KingdeeRequestError(str(exc), code="org_reconcile", details={"stage":"reconcile"}) from exc
+                        business_hash = fingerprint(data) if not identity_only else None
+                        identity = org_routing.master_identity(self.store, scope, identity, operation=operation)
+                    elif operation not in IDENTITY_ONLY and not identity.get("entry_field"):
+                        raise ValueError("来源单据缺少可核验的 kdEntryID 明细列。")
+                except KingdeeRequestError:
+                    raise
+                except ValueError as error:
+                    raise KingdeeRequestError(str(error), code="org_identity_invalid",
+                                              details={"stage": "source_identity", "field": "orgID"}) from error
+            current_master = {}
+            master = bool(org_route and scope["master"])
+            request["mutation"] = prepare_operation(config, client, form_id, operation, identity, data,
+                **({"current_master": current_master} if master else {}))
+            if master and not identity_only:
+                mutation = request["mutation"]
+                mutation["business_hash"] = business_hash
+                # Compare mapped business data before injecting the target PK or Save options.
+                # This is only for a fresh organization delivery, not a forced update.
+                if (operation == "auto"
+                        and bound.get("business_hash") == business_hash and mutation.get("fid")
+                        and bound.get("fid") == mutation["fid"] and current_master.get("number") == bound.get("number")):
+                    state = current_master.get("status")
+                    if current_master.get("forbid") == "B":
+                        raise KingdeeRequestError("资料已禁用，请在金蝶核对启用状态后重新提交。")
+                    if workflow_target == "save" or state == "C" or (state == "B" and workflow_target == "submit"):
+                        mutation["already_complete"] = True
+                    elif state in ("A", "B", "D"):
+                        mutation["resume_after"] = "submit" if state == "B" else "save"
+                        mutation.pop("unaudit", None)
+                        mutation.pop("withdraw", None)
+                    else:
+                        raise KingdeeRequestError("无法确认金蝶当前审核状态，请核对查看权限后重新提交。")
+            if org_route:
+                request["mutation"]["org_scope"] = scope
+                if not scope["master"] and not identity_only:
+                    from jev_workspace.core.integrations.entry_receipts import (
+                        prepare_entries,
+                    )
+                    try:
+                        request["mutation"]["entry_plan"] = prepare_entries(form_id, identity, data)
+                    except ValueError as error:
+                        raise KingdeeRequestError(str(error), code="org_entries_invalid") from error
             if (config.target_options.get("action_options", {}).get("ignore_negative_stock") is True
                     and workflow_target == "audit" and operation != "delete"):
                 request["mutation"]["ignore_negative_stock"] = True
+            if config.target_options.get("nx_writeback"):
+                request["mutation"]["nx_writeback"] = dict(config.target_options["nx_writeback"])
             request["source_version"] = fingerprint({"task": config.to_dict(), "record_id": resolved_id,
-                                                     "operation": request["mutation"]["operation"], "data": data})
+                                                     "operation": request["mutation"]["operation"], "data": data,
+                                                     **({"identity": identity} if org_route else {})})
             self._assert_trigger_version(config.id, config.version)
             if self._command_binding(config) != command_binding:
                 raise KingdeeRequestError(
@@ -1042,6 +1184,21 @@ class KingdeeService:
             # No historical replay, per-record claim, or duplicate-code preflight.
             # This explicit call goes to Kingdee once and receives its result.
             request["command_target_binding"] = command_binding
+            if _batch_snapshot is None and request["mutation"].get("already_complete"):
+                unchanged_result = {"status": "completed" if operation == "delete" else {"save":"saved", "submit":"submitted", "audit":"audited"}[workflow_target],
+                          "trigger_task_id":config.id, "source_record_id":str(external_record_id),
+                          "document_type":config.target_type, "form_id":form_id,
+                          "kingdee_fid":bound["fid"], "kingdee_bill_no":bound.get("number"),
+                          "kingdee_document_exists":operation != "delete", "kingdee_status_verified":current_master.get("verified", False),
+                          "kingdee_document_status":current_master.get("status"),
+                          "kingdee_document_status_name":current_master.get("label"),
+                          "kingdee_forbid_status":current_master.get("forbid"),
+                          "response":{"mutation":request["mutation"]}, "unchanged":True}
+                return nx_writeback.apply(self, config, unchanged_result, verified=True, data=data)
+            if _batch_snapshot is not None:
+                # The coordinator validates all targets before allowing the first write.
+                return {"request": self._validate_request(request, allow_task=True),
+                        "client": client, "config": config, "current_master": current_master}
             result = self.submit(request, client=client, task_bound=True)
             result.update(
                 command_id=result["outbox_id"],
@@ -1050,6 +1207,7 @@ class KingdeeService:
                 source_record_id=str(external_record_id),
                 source_document_id=str(resolved_id),
             )
+            nx_writeback.apply(self, config, result, data=data)
             return command_status(result)
 
     def _command_binding(self, config) -> dict[str, Any]:
@@ -1100,6 +1258,8 @@ class KingdeeService:
                 raise KingdeeRequestError("任务不存在；目标查询需要当前保存的任务。",
                                           code="integration_task_not_found")
             config = IntegrationConfig.from_dict(saved)
+            if config.target_options.get("org_routes"):
+                raise KingdeeRequestError("组织任务必须按 command_id 查询原账套，不默认选择主目标。", code="org_route_required")
             default_form = self._DOCUMENT_FORMS.get(config.target_type) or self._TASK_DOCUMENT_FORMS.get(config.target_type)
             route = config.target_options.get("route_review") or {}
             form_id = str(route.get("form_id") or default_form or "").strip()

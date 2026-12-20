@@ -13,14 +13,14 @@ test('fixed dates and selected people round trip without implicit scheduling',()
  const draft=draftFromValues({name:'补采',application_ref:'office',people_scope:'selected',user_ids:'a,b\nc',window:'fixed',date_from:'2026-11-30',date_to:'2026-11-30',invocation:'manual',connection_ref:'target'});
  assert.deepEqual(draft.source.user_ids,['a','b','c']);assert.equal(draft.source.date_from,'2026-11-30');
 });
-test('source cards display capability gates and escape untrusted names',()=>{
- const html=renderCollection({adapters:{items:[{id:'database.reader',title:'数据库',description:'只读来源',can_create:false}]},tasks:{items:[{id:'1',draft:{name:'<img onerror=evil>',source:{kind:'database.reader'},execution:{invocation:'manual'}},draft_revision:20,releases:[]}]}});
- assert.match(html,/新建任务/);assert.match(html,/disabled/);assert.match(html,/未发布/);assert.match(html,/r20/);assert.ok(!html.includes('<img'));assert.ok(!html.includes('collection-new'));
+test('attendance actions respect capability gates and escape untrusted names',()=>{
+ const html=renderCollection({adapters:{items:[{id:'dingtalk.attendance',title:'钉钉',description:'只读来源',can_create:false}]},tasks:{items:[{id:'1',draft:{name:'<img onerror=evil>',source:{kind:'dingtalk.attendance'},execution:{invocation:'manual'}},draft_revision:20,releases:[]}]}});
+ assert.match(html,/新建考勤任务/);assert.match(html,/disabled/);assert.match(html,/未发布/);assert.match(html,/r20/);assert.ok(!html.includes('<img'));assert.ok(!html.includes('collection-database-new'));
 });
 test('collection routes return safely and legacy attendance redirects to collection',()=>{
- assert.deepEqual(parseRoute('#collection/sources'),{module:'collection',context:'sources'});
- assert.deepEqual(parentRoute({module:'collection',context:'sources'}),{module:'home',context:'overview'});
- assert.deepEqual(parseRoute('#attendance'),{module:'collection',context:'tasks'});
+ assert.deepEqual(parseRoute('#collection/sources'),{module:'sync',context:'sources'});
+ assert.deepEqual(parentRoute({module:'sync',context:'sources'}),{module:'home',context:'overview'});
+ assert.deepEqual(parseRoute('#attendance'),{module:'dingtalk',context:'tasks'});
 });
 
 test('publication and execution are separate and only published tasks can execute',()=>{
@@ -31,7 +31,7 @@ test('publication and execution are separate and only published tasks can execut
 });
 test('execution review exposes safe stop and escaped failure summaries',()=>{
  const html=renderCollection({runs:{items:[{id:'run',task_id:'t',version:1,status:'running',message:'<script>bad</script>'}]}},'runs');
- assert.match(html,/collection-cancel/);assert.match(html,/执行中/);assert.ok(!html.includes('<script>'));assert.equal(parentRoute({module:'collection',context:'runs'}).context,'tasks');
+ assert.match(html,/collection-cancel/);assert.match(html,/执行中/);assert.ok(!html.includes('<script>'));assert.equal(parentRoute({module:'sync',context:'runs'}).context,'tasks');
 });
 
 test('task action column reserves space for edit publish schedule and run',async()=>{
@@ -61,7 +61,7 @@ test('typed destination editor preserves field metadata without source database 
 test('DingTalk terminal failure shows actionable safe summary without stop action',()=>{
  const html=renderCollection({runs:{items:[{id:'failed',task_id:'t',version:1,status:'failed',error_code:'dingtalk_permission',message:'钉钉接口权限不足；请核对考勤读取权限。',provider_error:{code:88,subcode:60011}}]}},'runs');
  assert.match(html,/失败/);assert.match(html,/钉钉接口权限不足/);assert.doesNotMatch(html,/collection-cancel/);
- assert.equal(parentRoute({module:'collection',context:'runs'}).context,'tasks');
+ assert.equal(parentRoute({module:'sync',context:'runs'}).context,'tasks');
 });
 
 
@@ -102,13 +102,13 @@ test('task source label distinguishes actual SQL and table modes without a new a
 test('collection documentation route uses clear interface-description wording',()=>{
  const html=renderCollection({gatewayActions:{enabled:true,items:[]},tasks:{items:[]}},'apis');
  assert.match(html,/<h1>接口说明<\/h1>/);
- assert.match(html,/先在采集列表中保存并发布任务/);
+ assert.match(html,/请先保存并发布任务/);
 });
 
 
 test('collection task log is an in-context row link and respects read permissions',async()=>{
  const {actionAllowed}=await import('../src/collection/permissions.js');
- const data={permissions:{role:'collection',grants:[{permission:'read',kind:'tasks',ids:['task-1']}]},tasks:{items:[{id:'task-1',draft:{name:'采集任务',source:{kind:'database.reader'},execution:{invocation:'manual'}},draft_revision:1,releases:[]}]}};
+ const data={permissions:{role:'collection',grants:[{permission:'read',kind:'tasks',ids:['task-1']}]},tasks:{items:[{id:'task-1',draft:{name:'采集任务',source:{kind:'dingtalk.attendance'},execution:{invocation:'manual'}},draft_revision:1,releases:[]}]}};
  const html=renderCollection(data,'tasks');
  assert.match(html,/collection-row-log-action[^>]+data-action="collection-task-logs"/);
  assert.equal(actionAllowed(data,'collection-task-logs',{collectionId:'task-1'}),true);

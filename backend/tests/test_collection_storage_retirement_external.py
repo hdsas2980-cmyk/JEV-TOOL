@@ -135,23 +135,23 @@ def test_native_dependency_and_fingerprint_drift_never_start_deletion(external):
     root,engine,saved=external
     original=retirement.preview(root)
     with closing(connect_external(saved,autocommit=True)) as db:
-        native.execute(db,'CREATE INDEX unexpected_index ON attendance_people(name)')
+        native.execute(db,f'CREATE INDEX unexpected_index ON {native.q("attendance_people",engine)}(name)')
         with pytest.raises(ValueError,match='漂移'):retirement.preview(root)
-        native.execute(db,'DROP INDEX unexpected_index ON attendance_people')
-        native.execute(db,'CREATE VIEW unexpected_view AS SELECT ding_userid FROM attendance_people')
+        native.execute(db,f'DROP INDEX unexpected_index ON {native.q("attendance_people",engine)}')
+        native.execute(db,f'CREATE VIEW unexpected_view AS SELECT ding_userid FROM {native.q("attendance_people",engine)}')
         with pytest.raises(ValueError):retirement.preview(root)
         native.execute(db,'DROP VIEW unexpected_view')
         native.execute(db,'CREATE PROCEDURE unexpected_procedure AS SELECT 1' if engine=='mssql' else 'CREATE PROCEDURE unexpected_procedure() SELECT 1')
         with pytest.raises(ValueError):retirement.preview(root)
         native.execute(db,'DROP PROCEDURE unexpected_procedure')
         if engine=='mssql' and int(str(native.rows(db, "SELECT CONVERT(varchar(40),SERVERPROPERTY('ProductVersion'))")[0][0]).split('.')[0]) >= 13:
-            native.execute(db, "ALTER TABLE attendance_people ALTER COLUMN name ADD MASKED WITH (FUNCTION='default()')")
+            native.execute(db, f"ALTER TABLE {native.q('attendance_people',engine)} ALTER COLUMN name ADD MASKED WITH (FUNCTION='default()')")
             with pytest.raises(ValueError,match='掩码'):retirement.preview(root)
-            native.execute(db, 'ALTER TABLE attendance_people ALTER COLUMN name DROP MASKED')
+            native.execute(db, f'ALTER TABLE {native.q("attendance_people",engine)} ALTER COLUMN name DROP MASKED')
         native.execute(db,'CREATE TABLE unrelated_business(id int)')
         with pytest.raises(ValueError,match='未知业务表'):retirement.preview(root)
         native.execute(db,'DROP TABLE unrelated_business')
-        native.execute(db,"UPDATE attendance_people SET name='changed-by-other-session'")
+        native.execute(db,f"UPDATE {native.q('attendance_people',engine)} SET name='changed-by-other-session'")
     with pytest.raises(ValueError,match='变化'):retirement.apply(root,original['fingerprint'],confirm=True)
     assert len(current(saved,engine))==3
     assert not list((root/'backups').glob(retirement.PREFIX+'*'))
@@ -181,9 +181,9 @@ def test_native_backup_failure_cannot_create_pending_or_drop(external,monkeypatc
 def test_empty_identity_highwater_survives_restore_and_next_insert(external):
     root,engine,saved=external
     with closing(connect_external(saved,autocommit=True)) as db:
-        if engine=='mssql':native.execute(db,"DBCC CHECKIDENT ('attendance_records', RESEED, 500) WITH NO_INFOMSGS")
-        else:native.execute(db,'ALTER TABLE attendance_records AUTO_INCREMENT=501')
-        native.execute(db,'DELETE FROM attendance_records')
+        if engine=='mssql':native.execute(db,"DBCC CHECKIDENT ('JEV_AttendanceRecords', RESEED, 500) WITH NO_INFOMSGS")
+        else:native.execute(db,f'ALTER TABLE {native.q("attendance_records",engine)} AUTO_INCREMENT=501')
+        native.execute(db,f'DELETE FROM {native.q("attendance_records",engine)}')
     before=current(saved,engine)
     assert before['attendance_records']['highwater']==500
     result=retirement.apply(root,retirement.preview(root)['fingerprint'],confirm=True)
@@ -192,7 +192,7 @@ def test_empty_identity_highwater_survives_restore_and_next_insert(external):
     with closing(AttendanceStore(root/'cache.db',engine=engine,external_config=saved)) as old:
         old.upsert_records([{'ding_userid':'user','source_record_id':'after-restore'}])
     with closing(connect_external(saved,autocommit=True)) as db:
-        assert native.rows(db,'SELECT MAX(id) FROM attendance_records')[0][0]>500
+        assert native.rows(db,f'SELECT MAX(id) FROM {native.q("attendance_records",engine)}')[0][0]>500
 
 
 def test_database_write_locks_survive_first_drop(external,monkeypatch):
@@ -205,7 +205,7 @@ def test_database_write_locks_survive_first_drop(external,monkeypatch):
             native.execute(other,'SET LOCK_TIMEOUT 100' if engine=='mssql' else 'SET SESSION innodb_lock_wait_timeout=1')
             if engine=='mysql':native.execute(other,'SET SESSION lock_wait_timeout=1')
             with pytest.raises(SqlError if engine=='mssql' else MyError) as error:
-                native.execute(other,"UPDATE attendance_people SET name='must-not-write'")
+                native.execute(other,f"UPDATE {native.q('attendance_people',engine)} SET name='must-not-write'")
             assert error.value.args[0] == (1222 if engine=='mssql' else 1205)
             blocked.append(True)
     monkeypatch.setattr(retirement,'_hook',competing_writer)
@@ -213,7 +213,7 @@ def test_database_write_locks_survive_first_drop(external,monkeypatch):
     assert blocked==[True]
     retirement.restore(root,result['id'],confirm=True)
     with closing(connect_external(saved,autocommit=True)) as db:
-        assert native.rows(db,'SELECT name FROM attendance_people')[0][0]=='private-person'
+        assert native.rows(db,f'SELECT name FROM {native.q("attendance_people",engine)}')[0][0]=='private-person'
 
 
 def test_pending_state_blocks_real_runtime_and_rollback_but_desktop_can_recover(external,monkeypatch):
@@ -261,7 +261,7 @@ def test_maintenance_failure_messages_are_actionable_and_redacted(external):
     root,engine,saved=external
     state=dispatch(root,'data-legacy-preview')
     with closing(connect_external(saved,autocommit=True)) as db:
-        native.execute(db,"UPDATE attendance_people SET name='private-new-name'")
+        native.execute(db,f"UPDATE {native.q('attendance_people',engine)} SET name='private-new-name'")
     result=dispatch(root,'data-legacy-retire',{'fingerprint':state['fingerprint'],'confirm':True})
     assert result['blocked'] and '重新预览' in result['message']
     assert 'private-new-name' not in result['message']

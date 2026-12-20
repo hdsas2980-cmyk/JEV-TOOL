@@ -53,10 +53,30 @@ def page_query(source: DatabaseSource, engine: Literal["sqlite", "mssql", "mysql
     namespace = source.namespace or ("dbo" if engine == "mssql" else None)
     if namespace:
         table = quote_identifier(namespace, engine) + "." + table
+    order_by = ",".join(name + " ASC" for name in names)
     parameters = []
     conditions = []
+    # For a run of equal ticks, SQLite can otherwise walk the entire prefix
+    # again on every page (notably with an INTEGER PRIMARY KEY tie-breaker).
+    # Only use exact integer equality; string collation belongs to the database.
+    if engine == "sqlite" and lower and upper:
+        prefix = 0
+        while (prefix < len(names) - 1 and type(lower[prefix]) is int
+               and type(upper[prefix]) is int and lower[prefix] == upper[prefix]):
+            conditions.append(names[prefix] + "=?")
+            parameters.append(lower[prefix])
+            prefix += 1
+        names = names[prefix:]
+        lower, upper = lower[prefix:], upper[prefix:]
     for values, is_lower in ((lower, True), (upper, False)):
         if values is None:
+            continue
+        if engine == "sqlite" and len(names) > 1:
+            # Seek on a matching compound index. Cursor columns must be non-null.
+            comparison = ">" if is_lower else "<="
+            placeholders = ",".join([marker] * len(names))
+            conditions.append("(" + ",".join(names) + ")" + comparison + "(" + placeholders + ")")
+            parameters.extend(values)
             continue
         terms = []
         for index, name in enumerate(names):
@@ -71,7 +91,7 @@ def page_query(source: DatabaseSource, engine: Literal["sqlite", "mssql", "mysql
     sql = "SELECT " + top + projection + " FROM " + table
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
-    sql += " ORDER BY " + ",".join(name + " ASC" for name in names)
+    sql += " ORDER BY " + order_by
     if engine != "mssql":
         sql += " LIMIT " + marker
         parameters.append(limit)

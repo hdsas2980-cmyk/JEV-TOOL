@@ -63,15 +63,15 @@ export function openDingTalkPreview(revision,applicationRef) {
 export async function archiveCollectionDraft(data,id,onSaved) {
   const item=data.tasks.items.find(t=>t.id===id);if(!item)return;
   if(item.schedule_enabled)throw new Error('请先停用计划，再归档任务。');
-  if(!await confirmAction({title:'归档采集任务',message:'请确认任务已停止。归档后不能直接编辑或执行；历史发布、进度、采集数据和旧考勤接管状态均保留。',confirmText:'确认归档',tone:'warning'}))return;
+  if(!await confirmAction({title:'归档任务',message:'请确认任务已停止。归档后不能直接编辑或执行；历史发布、进度、采集数据和旧考勤接管状态均保留。',confirmText:'确认归档',tone:'warning'}))return;
   await request('/v1/collection/tasks/archive?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({expected_revision:data.tasks.revision,confirm:true})});onSaved();
 }
 
-export async function openCollectionArchives() {
+export async function openCollectionArchives(domain) {
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const {dialog}=dialogShell('已归档采集任务','<div class="collection-form"><p class="wide collection-hint">归档记录只读，不恢复旧计划或订阅。发布历史仍保护连接引用；采集数据和进度未删除。</p><div class="wide" data-archive-list>正在读取…</div></div>');
+  const {dialog}=dialogShell('已归档任务','<div class="collection-form"><p class="wide collection-hint">归档记录只读，不恢复旧计划或订阅。发布历史仍保护连接引用；采集数据和进度未删除。</p><div class="wide" data-archive-list>正在读取…</div></div>');
   try {
-    const data=await request('/v1/collection/tasks?archived=true');if(!dialog.isConnected)return;
+    const data=await request('/v1/collection/tasks?archived=true&domain='+encodeURIComponent(domain));if(!dialog.isConnected)return;
     const host=dialog.querySelector('[data-archive-list]');
     host.innerHTML=data.items.length?'<div class="table-wrap"><table class="data-table collection-archive-table"><thead><tr><th>任务</th><th>发布版本</th><th>归档时间（UTC+8）</th><th>操作</th></tr></thead><tbody>'+data.items.map(t=>'<tr><td>'+esc(t.draft.name)+'</td><td>'+esc(t.releases.length?'v'+t.releases.at(-1).version:'未发布')+'</td><td>'+esc(formatArchiveTime(t.archived_at))+'</td><td><button class="button text" data-archive-view="'+esc(t.id)+'">查看配置</button></td></tr>').join('')+'</tbody></table></div>':'尚无归档任务。';
     host.querySelectorAll('[data-archive-view]').forEach(button=>{button.onclick=()=>{const item=data.items.find(t=>t.id===button.dataset.archiveView);if(!item)return;const detail=dialogShell('归档任务配置','<div class="collection-form"><p class="wide">只读记录；关闭后返回归档列表。</p><pre class="wide" data-archive-json></pre></div>');detail.dialog.querySelector('[data-archive-json]').textContent=JSON.stringify(item,null,2);};});
@@ -115,7 +115,7 @@ export async function publishCollectionTask(data,id,onSaved) {
 }
 export async function runCollectionTask(data,id,onSaved) {
  const task=data.tasks.items.find(t=>t.id===id),release=task?.releases.at(-1);if(!release)return;
- if(!await confirmAction({title:'开始采集',message:collectionRunMessage(release,data.resources),confirmText:'执行已发布版本'}))return;
+ if(!await confirmAction({title:data.domain==='sync'?'开始同步':'开始考勤采集',message:collectionRunMessage(release,data.resources),confirmText:'执行已发布版本'}))return;
  await request('/v1/collection/tasks/run?identifier='+encodeURIComponent(id),{method:'POST',body:JSON.stringify({version:release.version})});onSaved();
 }
 export async function cancelCollectionRun(id,onSaved) {
@@ -169,13 +169,13 @@ export async function previewCollectionSchema(data,item) {
 
 
 export async function openLegacyCollectionHandover(onSaved) {
- const {dialog,setBusy}=dialogShell('旧考勤 → 采集服务','<div class="collection-form"><p class="wide" data-summary>正在核对配置与目标…</p><ul class="wide collection-hint" data-notes></ul><output class="wide" role="status"></output><footer class="wide"><button class="button primary" data-transfer disabled>备份并切换</button></footer></div>');
+ const {dialog,setBusy}=dialogShell('旧考勤 → 钉钉集成','<div class="collection-form"><p class="wide" data-summary>正在核对配置与目标…</p><ul class="wide collection-hint" data-notes></ul><output class="wide" role="status"></output><footer class="wide"><button class="button primary" data-transfer disabled>备份并切换</button></footer></div>');
  const output=dialog.querySelector('output'),button=dialog.querySelector('[data-transfer]');
  try {
   const preview=await request('/v1/collection/legacy/handover');
   if(!dialog.isConnected)return;
   dialog.querySelector('[data-summary]').textContent=preview.ownership_transferred
-   ?'已由采集服务接管。旧入口仅供查询历史；新计划需要单独启用。'
+   ?'已由钉钉集成接管。旧入口仅供查询历史；新计划需要单独启用。'
    :preview.can_transfer?'接管任务：'+preview.task_name+' · v'+preview.version+'。历史计划状态：'+(preview.legacy_schedule_running?'运行中，须先停止':'未运行')+'。'
    :'暂不能切换：'+preview.blockers.join('；');
   for(const text of preview.notes){const li=document.createElement('li');li.textContent=text;dialog.querySelector('[data-notes]').append(li);}

@@ -293,6 +293,11 @@ def test_candidate_delivery_checks_task_contract_exactly_and_reports_paths_witho
     assert "integration-config:t1" in rejected.stdout
     assert "$.mappings[0].expression.value" in rejected.stdout
     assert "CHANGED-PRIVATE-VALUE" not in rejected.stdout
+    with sqlite3.connect(candidate) as db:
+        value["_release"] = {"draft": {"target_options": {"org_routes": [{"epoch": "2026-12"}]}}}
+        db.execute("UPDATE kingdee_settings SET value_json=? WHERE name='integration-config:t1'", (json.dumps(value),))
+    invalid = subprocess.run(command, check=False, capture_output=True, text=True, env=env)
+    assert invalid.returncode != 0 and "Invalid data center binding" in invalid.stderr
 
 
 

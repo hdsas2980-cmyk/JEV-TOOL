@@ -41,10 +41,14 @@ def no_links(path):
     """Reject junctions/reparse points too; resolve() alone would hide them."""
     path = Path(os.path.abspath(path))
     for item in (path, *path.parents):
-        if item.exists() or item.is_symlink():
+        # A single non-following stat also detects dangling links. Never cache
+        # ancestor checks across files or suppress access/IO errors.
+        try:
             st = item.lstat()
-            if item.is_symlink() or getattr(st, "st_file_attributes", 0) & 0x400:
-                raise ReleaseError("路径包含符号链接或重解析点，拒绝越界操作。")
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+            raise ReleaseError("路径包含符号链接或重解析点，拒绝越界操作。")
     return path
 
 
@@ -80,6 +84,13 @@ PREPARED_METADATA = frozenset({
 })
 
 
+NX_WRITEBACK_FILES = frozenset({
+    "maintenance/nx-writeback/nx_master_writeback.sql",
+    "maintenance/nx-writeback/nx_document_writeback.sql",
+    "maintenance/nx-writeback/NX-WRITEBACK.txt",
+})
+
+
 def immutable(relative):
     p = safe_relative(relative)
     if relative in {"initial-data/sqlite.db", "initial-data/manifest.json"}:
@@ -87,7 +98,7 @@ def immutable(relative):
     # Do not ever extend this to whole bundles: env/DB/locks are writable state.
     if p.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".env", ".log", ".pid", ".lock"} or p.name.startswith(".jev-"):
         return False
-    return (electron_file(relative) or str(p) in {"jev-workspace.exe", "Jev.Launcher.exe", "JEV.vbs", "JEV-GUI.txt"}
+    return (relative in NX_WRITEBACK_FILES or electron_file(relative) or str(p) in {"jev-workspace.exe", "Jev.Launcher.exe", "JEV.vbs", "JEV-GUI.txt"}
             or (len(p.parts) > 1 and p.parts[0] in {"_internal", "frontend", "GUI", "Runtime"}))
 
 
@@ -218,7 +229,16 @@ class ReleaseStore:
         seen = set()
         for row in rows:
             rel = row.get("path", "")
-            allowed = immutable(rel) or (value.get("prepared_installation") is True and rel in PREPARED_METADATA)
+            # Verify the original rollback payload, but never select this retired
+            # SQL attachment for a new package or execute it during recovery.
+            archived_attachment = (
+                rel == "maintenance/nx-writeback/nx_master_update_name.sql"
+                and row.get("sha256") == "1ff5987e13c5fc74cb414ecbafa9ddacba13df37f53d3913a3ade66e6f0634cd"
+                and row.get("bytes") == 4067
+            )
+            allowed = immutable(rel) or archived_attachment or (
+                value.get("prepared_installation") is True and rel in PREPARED_METADATA
+            )
             if not allowed or rel.casefold() in seen or not re.fullmatch("[0-9a-f]{64}", row.get("sha256", "")):
                 raise ReleaseError("版本清单存在非白名单、重复或非法文件。")
             if type(row.get("bytes")) is not int or row["bytes"] < 0:

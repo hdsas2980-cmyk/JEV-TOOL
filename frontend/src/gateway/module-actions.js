@@ -1,6 +1,6 @@
 import {searchField} from '../ui.js';
 import {escapeHtml as e} from './model.js';
-const modules={collection:'采集',integration:'集成',ocr:'OCR'};
+const modules={collection:'同步与考勤',dingtalk:'钉钉集成',integration:'集成',ocr:'OCR'};
 export function moduleConflictNotice(conflicts=[]) {
  return conflicts.length?`<div class="notice amber" role="alert"><p>发现 ${conflicts.length} 个 SQL 接口占用模块保留路径。冲突请求不会执行，请在 SQL API 列表核对后改名或删除：${conflicts.map(item=>e('/g/'+item.path)).join('、')}</p></div>`:'';
 }

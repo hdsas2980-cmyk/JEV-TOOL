@@ -24,7 +24,7 @@ def observed_default_mapping(kind, metadata, bill_types=(), *, catalog_kind=None
     heads = [e for e in metadata.get("Entrys", []) if e.get("EntityType") == "HeadEntity"]
     if len(heads) != 1:
         raise ValueError("目标表头不唯一，不能选择默认值。")
-    if kind in {"material", "supplier", "warehouse", "unit_group", "unit"}:
+    if kind in {"customer", "department", "material", "supplier", "warehouse", "unit_group", "unit"}:
         return None
     if kind == "material_group":
         fields = [f for f in heads[0].get("Fields", []) if f.get("GroupFieldTableName")

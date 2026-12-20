@@ -34,7 +34,7 @@ export function targetPickerItems(fields=[]) {
 export function targetRequiredActive(field,rows=[]) {
   if(!targetRequirement(field).required||!targetCanMap(field))return false;
   const collections=field.collection_paths||(field.path.includes('[].')?[field.path.split('[].')[0]+'[]']:[]);
-  return collections.every(collection=>rows.some(row=>String(row.target||'').toLowerCase().startsWith(collection.toLowerCase()+'.')));
+  return collections.every(collection=>rows.some(row=>!row.use_target_default&&String(row.target||'').toLowerCase().startsWith(collection.toLowerCase()+'.')));
 }
 
 export function targetFieldPriority(field,rows=[]) {

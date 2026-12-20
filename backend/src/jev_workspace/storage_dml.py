@@ -7,6 +7,8 @@ module until the external migration gate is explicitly replaced.
 """
 from __future__ import annotations
 
+from .storage_names import physical
+
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
@@ -78,7 +80,7 @@ class StorageDmlDialect:
         if not IDENTIFIER_RE.fullmatch(name):
             raise StorageDmlError("invalid storage identifier")
         if self.engine == "mssql":
-            return f"[{name}]"
+            return f"[{physical(name)}]"
         if self.engine == "mysql":
             return f"`{name}`"
         return f'"{name}"'

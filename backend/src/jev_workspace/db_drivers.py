@@ -9,6 +9,8 @@ import sqlite3
 import ssl
 from pathlib import Path
 
+from . import mssql_tls
+
 
 class DriverError(ValueError):
     """Sanitized connection-test error safe to show in the local GUI."""
@@ -21,11 +23,17 @@ def sqlite_connect(path, **kwargs):
 _TLS_UNSET = object()
 
 
-def mssql_connect(*, tls_ca=_TLS_UNSET, tls_mode="verify", tls_server_name="", **kwargs):
+def mssql_connect(*, local_compat=False, tls_ca=_TLS_UNSET, tls_mode="verify", tls_server_name="", **kwargs):
     from .mssql_tls import CONNECT_LOCK, connection_options
     # All modules share this lock; legacy callers keep their current policy.
     with CONNECT_LOCK:
         connect = importlib.import_module("pymssql").connect
+        if local_compat:
+            if kwargs.get('server') != '127.0.0.1' or tls_ca is not _TLS_UNSET:
+                raise DriverError('本机兼容仅允许 127.0.0.1 核心库。')
+            with mssql_tls.isolated_environment():
+                from .mssql_legacy import CoreConnection
+                return CoreConnection(connect(**kwargs))
         if tls_ca is _TLS_UNSET:
             return connect(**kwargs)
         with connection_options(kwargs, ca_file=tls_ca, mode=tls_mode, server_name=tls_server_name) as options:
@@ -68,6 +76,9 @@ def runtime_storage_config() -> dict[str, str]:
         "JEV_STORAGE_PASSWORD": os.getenv("JEV_STORAGE_PASSWORD", ""),
         "JEV_STORAGE_TLS_CA": os.getenv("JEV_STORAGE_TLS_CA", "").strip(),
     }
+    if engine == "mssql":
+        saved[mssql_tls.CORE_KEY] = os.getenv(mssql_tls.CORE_KEY, mssql_tls.STRICT)
+        mssql_tls.core_options(saved)
     if engine not in {"sqlite", "mssql", "mysql"}:
         raise DriverError("运行数据库类型无效。")
     if engine != "sqlite" and not all(
@@ -113,7 +124,7 @@ def test_target(saved):
         if engine == "mssql":
             kw["server"] = kw.pop("host")
             db = mssql_connect(**kw, port=port or 1433, login_timeout=5, timeout=10,
-                               tds_version="7.4", encryption="require", charset="UTF-8",
+                               **mssql_tls.core_options(saved), charset="UTF-8",
                                read_only=True, appname="JEV storage test")
         else:
             db = mysql_connect(**kw, port=port or 3306, connect_timeout=5, read_timeout=10,
@@ -127,7 +138,8 @@ def test_target(saved):
         finally:
             cursor.close()
         return {"engine": engine, "connected": True,
-                "message": "连接成功；仅测试SELECT 1，未迁移数据或切换业务存储。"}
+                "message": "连接成功；仅测试SELECT 1，未迁移数据或切换业务存储。"
+                           + (mssql_tls.profile_note(saved) if engine == "mssql" else "")}
     except Exception:  # noqa: BLE001 - driver errors may contain credentials
         raise DriverError("连接失败。请检查驱动、网络、账号、数据库及TLS配置；未修改运行存储。") from None
     finally:

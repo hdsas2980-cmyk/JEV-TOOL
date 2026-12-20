@@ -37,7 +37,7 @@ test('current technical-only label uses descriptive catalog label without losing
 
 test('editor save never runs publish validation or requires filter parsing',async()=>{
  const {readFile}=await import('node:fs/promises');const source=await readFile(new URL('../src/task-editor.js',import.meta.url),'utf8');
- const action=source.slice(source.indexOf("if(action==='save'||action==='save-close')"),source.indexOf("if(action==='publish'||action==='discard-draft')"));
+ const action=source.slice(source.indexOf("if(action==='save'||action==='save-close')"),source.indexOf("if(action==='publish'){"));
  assert.ok(action.includes('draftSavePayload'));assert.ok(action.includes("if(saved&&action==='save-close')closeEditor()"));
  assert.ok(!action.includes('parseFilters('));assert.ok(!action.includes('showIssues('));
  assert.ok(source.includes("draft.editor_state?.step||startStep"));

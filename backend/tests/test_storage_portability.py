@@ -248,7 +248,11 @@ def test_incomplete_target_config_is_reported_without_values(tmp_path):
     assert report["migration_plan"]["external_write_performed"] is False
 
 
-def test_desktop_preflight_returns_machine_readable_open_migration_gate(tmp_path):
+def test_desktop_preflight_returns_machine_readable_open_migration_gate(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from jev_workspace import storage_external
+    monkeypatch.setattr(storage_external, "connect_external", lambda saved: Mock())
+    monkeypatch.setattr(storage_external, "target_tables", lambda db, engine: set())
     unified_fixture(tmp_path)
     (tmp_path / "jev.env").write_text(
         "JEV_STORAGE_TARGET=mysql\n"

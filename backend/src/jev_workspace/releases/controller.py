@@ -23,6 +23,10 @@ from .store import (
 )
 
 
+class ConfigChanged(ReleaseError):
+    """The local env no longer matches the installation record."""
+
+
 def clean_environment():
     return {k: v for k, v in os.environ.items() if not k.startswith(("JEV_", "DINGTALK_", "NX_", "PYTHONPATH", "PYTHONHOME"))} | {
         "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
@@ -157,7 +161,7 @@ class ReleaseController:
     def validate_config(self, profile, *, hash_check=True) -> str:
         path = no_links(self.data(profile) / "jev.env")
         if hash_check and digest(path) != profile["config_hash"]:
-            raise ReleaseError("运行配置hash漂移；请核对并显式接纳变更，未启动或切换。")
+            raise ConfigChanged("运行配置hash漂移；请核对并显式接纳变更，未启动或切换。")
         values = env_values(path)
         required = {"JEV_HOST": profile["host"], "JEV_PORT": str(profile["port"])}
         if profile["test_only"]:
@@ -195,6 +199,13 @@ class ReleaseController:
                       state.get("frontend") != str(self.store.payload(profile["release_id"]) / "frontend")):
             raise ReleaseError("实际进程的版本/前端/端口与配置不一致；拒绝操作其他实例。")
 
+    def unbound_local(self, profile, state):
+        # Only call with self.state(): it checks live PID, creation time, binary,
+        # data root and boot id. Missing ALL launch tags is not a mismatching tag.
+        return bool(self.store.installed and state and state['host'] == profile['host']
+                    and state['port'] == profile['port']
+                    and not {'release_id', 'release_content_hash', 'frontend'}.intersection(state))
+
     def require_stopped(self, profile):
         from ..runtime import service_guard
         if self.state(profile):
@@ -211,10 +222,13 @@ class ReleaseController:
         drift = None
         saved_mode = None
         try:
-            self.require_match(profile, state)
+            if not self.unbound_local(profile, state):
+                self.require_match(profile, state)
             saved_mode = self.validate_config(profile)
         except ReleaseError as exc:
             drift = str(exc)
+            if isinstance(exc, ConfigChanged):
+                drift = "本机配置已更换。请核对后沿用，或在系统设置中修改并保存。"
         if state:
             status = state["status"] if state["status"] == "stopping" else ("running" if _ready(state) else "starting")
         else:
@@ -226,10 +240,14 @@ class ReleaseController:
         # Runtime state is authoritative while running. Never persist this view into profile.json.
         mode = saved_mode if status == "stopped" else (state or {}).get("deployment_profile")
         display_profile = profile | {"deployment_profile": mode, "saved_deployment_profile": saved_mode}
+        if self.unbound_local(profile, state):
+            status = 'unbound'
+            drift = None
         return {"profile": display_profile, "status": "drifted" if drift else status,
                 "stopped_confirmed": status == "stopped" and not state,
                 "can_accept_configuration": bool(drift and not state and digest(self.data(profile) / "jev.env") != profile["config_hash"]),
-                "pid": state["pid"] if state else None, "message": drift or "身份核对完成。",
+                "pid": state["pid"] if state else None, "message": ("当前安装的服务由旧命令启动，缺少版本信息。请点击重启，或停止后退出。"
+                    if status == 'unbound' else drift or "身份核对完成。"),
                 "url": _url(profile["host"], profile["port"]), "data_root": str(self.data(profile)),
                 "executable": str(self.expected(profile))}
 
@@ -310,7 +328,7 @@ class ReleaseController:
         finally:
             guard.release()
 
-    def stop(self, name, revision):
+    def stop(self, name, revision, *, unbound_state=None):
         from ..process_control import StopEvent, _event_name, _process_identity
         profile = self.profile(name)
         self.cas(profile, revision)
@@ -318,7 +336,10 @@ class ReleaseController:
         if not state:
             self.require_stopped(profile)
             return self.status(name)
-        self.require_match(profile, state)
+        if unbound_state is not None and (state != unbound_state or not self.unbound_local(profile, state)):
+            raise ReleaseError('停止前进程身份变化，请刷新；没有结束其他实例。')
+        if not self.unbound_local(profile, state):
+            self.require_match(profile, state)
         guard = self._port_guard(profile)
         try:
             again = self.state(profile)
@@ -404,6 +425,17 @@ class ReleaseController:
         self.save(profile)
         return profile
 
+    def copied_profile(self, profile):
+        # Only explicit, stopped, installed recovery may adopt a different endpoint.
+        if not self.store.installed or profile["test_only"]:
+            raise ReleaseError("当前安装不允许更换监听配置。")
+        values = env_values(no_links(self.data(profile) / "jev.env"))
+        host, port = values.get("JEV_HOST"), values.get("JEV_PORT", "")
+        if not host or not port.isascii() or not port.isdecimal() or len(port) > 5:
+            raise ReleaseError("监听地址或端口无效。")
+        self.validate_address(host, int(port))
+        return profile | {"host": host, "port": int(port)}
+
     def acknowledge(self, name, revision, expected_config_hash=None):
         profile = self.profile(name)
         self.cas(profile, revision)
@@ -411,11 +443,14 @@ class ReleaseController:
         before = digest(self.data(profile) / "jev.env")
         if expected_config_hash is not None and expected_config_hash != before:
             raise ReleaseError("配置在核对后已变化，请重新读取并确认。")
-        self.validate_config(profile, hash_check=False)
+        proposed = profile
+        if self.store.installed and not profile["test_only"] and expected_config_hash is not None:
+            proposed = self.copied_profile(profile)
+        self.validate_config(proposed, hash_check=False)
         self.snapshot(profile)
         if digest(self.data(profile) / "jev.env") != before:
             raise ReleaseError("配置在核对期间已变化，未接纳。")
-        profile.update(config_hash=digest(self.data(profile) / "jev.env"), revision=profile["revision"] + 1)
+        profile = proposed | {"config_hash": before, "revision": profile["revision"] + 1}
         self.save(profile)
         self.store.journal("config_acknowledged", profile=name, revision=profile["revision"])
         return profile
@@ -429,7 +464,13 @@ class ReleaseController:
         if action == "status":
             return self.status(request["profile"])
         if action == "verify":
-            return self.store.verify(request["release_id"])
+            verified = self.store.verify(request["release_id"])
+            if request.get("with_status") is True:
+                status = self.status(request["profile"])
+                if any(status["profile"][k] != verified[k] for k in ("release_id", "content_hash")):
+                    raise ReleaseError("已校验程序与当前安装绑定不一致。")
+                verified["installation"] = status
+            return verified
         # Moving the metadata directory cannot hold its Windows lock file open.
         # Bootstrap serializes this recovery; both installations must be stopped.
         if action == "abandon-installation":

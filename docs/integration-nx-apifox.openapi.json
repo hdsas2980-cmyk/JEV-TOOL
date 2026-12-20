@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "JEV NX 集成外部接口",
-    "version": "2026-12-14",
+    "version": "2026-12-19",
     "description": "JEV 当前集成外部契约。外部执行经统一网关；先用用户名密码登录获取 access_token，再使用 Authorization: Bearer。csrf_token 不代替 access_token。旧 API-Key/token exchange、URL token 与旧中段拼接路径均已停用。新增用独立测试样本；更新、删除仅使用本轮已核实原内码的样本。"
   },
   "servers": [
@@ -98,20 +98,93 @@
           "record_id"
         ],
         "properties": {
-          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit","withdraw"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、withdraw 仅撤销提交、audit 仅审核、unaudit 仅反审核，后四者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ],
+            "default": "auto",
+            "description": "NX 显式传 operation。auto 按任务动作链及各账套绑定新增或更新，忽略主数据旧主表 kdCode；业务单据使用本单内码。save 仅保存；submit、audit、withdraw、unaudit 执行指定动作；delete 删除绑定目标。单/多组织使用同一组操作，一次请求对所选账套执行同一个 operation。金蝶负责业务校验。"
+          },
           "task_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "必须是当前已发布的集成任务ID。"
+            "description": "集成服务 → 任务列表 → 任务名称下方复制任务 ID。使用已发布且启用的任务，不传任务名称。"
           },
           "record_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "description": "来源主表 RecordID，按字符串传递。更新或删除时保留可定位的 NX 原记录。"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "单组织：填写 JEV 组织管理中的组织编码，按配置对应 NX ORGT.orgID。字符串保留前导零；不是 JEV 内部 ID，也不自动等于金蝶数据中心号或金蝶组织编码。与 org_codes 互斥。",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "org_codes": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "example": [
+              "01",
+              "02"
+            ],
+            "description": "主数据（含仓库）按所选账套并发投递，2–5 个任务已绑定的 JEV 组织编码（忽略大小写去重，禁止 ALL），与 org_code 互斥；九种 operation 均适用。HTTP 必须为数组。NX 7.0 安装库实测：外部接口参数类型选“表”(Tables=100)，公式值可为 JSON 数组文本；字符类型会发出字符串。不要求创建 NX 明细表。"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "org_codes"
+              ]
+            }
+          },
+          {
+            "required": [
+              "org_codes"
+            ],
+            "not": {
+              "required": [
+                "org_code"
+              ]
+            },
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "insert",
+                  "update",
+                  "delete",
+                  "save",
+                  "submit",
+                  "audit",
+                  "unaudit",
+                  "withdraw"
+                ]
+              }
+            }
+          }
+        ]
       },
       "ExecuteByBusinessNo": {
         "type": "object",
@@ -121,23 +194,97 @@
           "business_no"
         ],
         "properties": {
-          "operation": {"type":"string", "enum":["auto","insert","update","delete","save","submit","audit","unaudit","withdraw"], "default":"auto", "description":"省略或 auto 按主表 kdCode 新增或更新并执行任务默认链。save 仅保存；submit 仅提交、withdraw 仅撤销提交、audit 仅审核、unaudit 仅反审核，后四者使用已回填的主表 kdCode，不重做保存。存货组无审核流程。仅显式 delete 删除。"},
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ],
+            "default": "auto",
+            "description": "NX 显式传 operation。auto 按任务动作链及各账套绑定新增或更新，忽略主数据旧主表 kdCode；业务单据使用本单内码。save 仅保存；submit、audit、withdraw、unaudit 执行指定动作；delete 删除绑定目标。单/多组织使用同一组操作，一次请求对所选账套执行同一个 operation。金蝶负责业务校验。"
+          },
           "task_id": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "集成服务 → 任务列表 → 任务名称下方复制任务 ID。使用已发布且启用的任务，不传任务名称。"
           },
           "business_no": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "description": "仅当该任务明确配置并支持按业务单号定位时使用。"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "单组织：填写 JEV 组织管理中的组织编码，按配置对应 NX ORGT.orgID。字符串保留前导零；不是 JEV 内部 ID，也不自动等于金蝶数据中心号或金蝶组织编码。与 org_codes 互斥。",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "org_codes": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "example": [
+              "01",
+              "02"
+            ],
+            "description": "主数据（含仓库）按所选账套并发投递，2–5 个任务已绑定的 JEV 组织编码（忽略大小写去重，禁止 ALL），与 org_code 互斥；九种 operation 均适用。HTTP 必须为数组。NX 7.0 安装库实测：外部接口参数类型选“表”(Tables=100)，公式值可为 JSON 数组文本；字符类型会发出字符串。不要求创建 NX 明细表。"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "org_codes"
+              ]
+            }
+          },
+          {
+            "required": [
+              "org_codes"
+            ],
+            "not": {
+              "required": [
+                "org_code"
+              ]
+            },
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "insert",
+                  "update",
+                  "delete",
+                  "save",
+                  "submit",
+                  "audit",
+                  "unaudit",
+                  "withdraw"
+                ]
+              }
+            }
+          }
+        ]
       },
       "IntegrationExecutionResult": {
         "type": "object",
-        "description": "contract_version=2。NX回填以kingdee_fid为目标内码、kingdee_document_status为目标状态码；只有kingdee_status_verified=true时状态可信。响应不重复嵌套responseJson，非适用字段省略。",
+        "description": "执行和历史共用的回执字段。POST 固定返回 success、delivery_status、message；GET 不按 POST 的成功规则判断。",
         "properties": {
           "contract_version": {
             "type": "integer",
@@ -157,15 +304,27 @@
           },
           "lookup_mode": {
             "type": "string",
-            "enum": ["command_id", "target_id", "target_number"],
+            "enum": [
+              "command_id",
+              "target_id",
+              "target_number",
+              "batch_id",
+              "branch"
+            ],
             "description": "只读查询使用的定位方式，投递时省略。"
           },
           "message": {
             "type": "string",
-            "description": "任务投递结果或独立查询提示。重复编码以 error_code=duplicate_number 判断，不回填目标内码。"
+            "description": "直接展示组织管理名称和金蝶业务原文，无可用原文才用 JEV 描述。不得用文案判断是否继续。"
           },
-          "target_id": {"type": "string", "description": "独立按金蝶内码查询时回显。"},
-          "target_number": {"type": "string", "description": "独立按金蝶编号查询时回显。"},
+          "target_id": {
+            "type": "string",
+            "description": "独立按金蝶内码查询时回显。"
+          },
+          "target_number": {
+            "type": "string",
+            "description": "独立按金蝶编号查询时回显。"
+          },
           "delivery_status": {
             "type": "string",
             "enum": [
@@ -181,7 +340,10 @@
               "rejected",
               "deleted",
               "failed",
-              "unknown"
+              "unknown",
+              "success",
+              "partial_success",
+              "pending_verification"
             ]
           },
           "target_system": {
@@ -198,7 +360,7 @@
           },
           "kingdee_fid": {
             "type": "string",
-            "description": "金蝶目标主表内码；新增成功可回填主表 kdCode。删除返回原内码用于核对，不得作为新绑定。"
+            "description": "单组织金蝶目标内码。主档仅供核对，不回填旧主表 kdCode；业务单据按本单规则处理。删除返回原内码仅供核对。"
           },
           "kingdee_bill_no": {
             "type": "string"
@@ -227,9 +389,62 @@
             "type": "string",
             "format": "date-time"
           },
+          "kingdee_subentry_ids": {
+            "type": "array",
+            "description": "仅含有可追溯父行的子分录。parents 从根明细到直接父行排列，index 是同级 View 序号，不是 NX 行号。",
+            "items": {
+              "type": "object",
+              "required": [
+                "entity",
+                "entry_id",
+                "index",
+                "parents"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entry_id": {
+                  "type": "string",
+                  "description": "金蝶目标分录内码。"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "parents": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "entity",
+                      "entry_id",
+                      "index"
+                    ],
+                    "properties": {
+                      "entity": {
+                        "type": "string"
+                      },
+                      "entry_id": {
+                        "type": "string",
+                        "description": "金蝶目标分录内码。"
+                      },
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
           "kingdee_entry_ids": {
             "type": "array",
-            "description": "目标实体元数据声明的分录主键；按实体及View返回顺序列出，不承诺可单独推导NX来源行映射。",
+            "description": "组织单据仅在 entry_receipt_status=ready 时按 source_entry_key 核验；独立 View 的行号不代表 NX 来源行。",
             "items": {
               "type": "object",
               "required": [
@@ -247,6 +462,10 @@
                 "index": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "source_entry_key": {
+                  "type": "string",
+                  "description": "仅 ready：按来源 POID / IOID 匹配，不按数组顺序。"
                 }
               },
               "additionalProperties": false
@@ -261,15 +480,102 @@
           "error_message": {
             "type": "string"
           },
-          "operation": {"type":"string", "enum":["insert","update","delete","save","submit","audit","unaudit","withdraw"]},
-          "action": {"type":"string"},
-          "completed_operations": {"type":"array", "items":{"type":"string"}},
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ]
+          },
+          "action": {
+            "type": "string"
+          },
+          "completed_operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "target_data": {
             "type": "object",
             "description": "仅目标查询命中时携带的金蝶 View 模型或分组记录。"
           },
           "target_data_format": {
             "type": "string"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "原命令组织编码，对应 NX ORGT.orgID。"
+          },
+          "entry_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "entry_receipt_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "unverified",
+              "ready"
+            ]
+          },
+          "source_version": {
+            "type": "string",
+            "description": "本次出站来源快照指纹，不代替 NX 保存版本。"
+          },
+          "batch_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{8,64}$",
+            "description": "JEV 内部追溯标识，仅限历史查询。"
+          },
+          "all_succeeded": {
+            "type": "boolean"
+          },
+          "success_count": {
+            "type": "integer"
+          },
+          "failed_count": {
+            "type": "integer"
+          },
+          "pending_count": {
+            "type": "integer"
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "succeeded_org_codes": {
+            "type": "string"
+          },
+          "failed_org_codes": {
+            "type": "string"
+          },
+          "pending_org_codes": {
+            "type": "string"
+          },
+          "branch_status": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean",
+            "description": "本次指定操作全部完成才为 true，部分成功、拒绝、结果未知均为 false。"
+          },
+          "error": {
+            "type": "string",
+            "description": "执行前业务拒绝时的原因码。"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "内部定位用，NX 不需要解析。"
           }
         },
         "additionalProperties": false
@@ -351,7 +657,7 @@
           "集成服务"
         ],
         "summary": "执行一个已发布的集成任务",
-        "description": "真实业务写入入口。Body 传 task_id 与 record_id/business_no 二选一，可选 operation。分步操作使用 save、submit、withdraw、audit、unaudit，每次只执行所选动作；在 NX 删除前传 delete：审核中先撤销提交、已审核先反审核，再删除；确认 delivery_status=deleted 且 kingdee_document_exists=false 后再删除来源；禁止把任务ID拼入URL或附加忽略锁定参数。结果未知或超时应先核对原命令和目标，不能自动重投。金蝶明确拒绝时按业务原因处理。",
+        "description": "真实投递。先在组织管理核对来源和目标。任务可以勾选多个组织；同步绑定只更新草稿，发布并启用后生效。本次只投递请求指定且已发布绑定的组织。示例 01、02 是 JEV 组织编码，请替换成现场值，保留前导零。\n\nNX 通过 JSON 显式传 task_id、operation，按任务定位在 record_id 与 business_no 中二选一，不混用 Query。单组织用 org_code；业务单据只选一个组织。主数据（含仓库）可用 org_codes 数组投递 2–5 个不同组织，同批只指定一种操作，不能同时传 org_code。NX 外部接口的 org_codes 类型选“表”，不要把数组作为字符串发到 HTTP。\n\nauto：修正后可重新提交相同请求，读取 NX 当前值；未变化且目标已完成的组织不重复写；修改后按任务动作链更新。save 只保存；submit、withdraw、audit、unaudit 仅执行对应单步。NX 仅提示时直接显示 message，无需增加 success 字段。后续动作依赖成功时，先清空上次结果，仅本次 success=true 才继续。单据已保存而后续失败时保留原内码；仅 entry_receipt_status=ready 取分录；结果不明先核对单据，禁止自动重放。单组织删除核对 delivery_status=deleted 与 kingdee_document_exists=false；多组织删除使用整体 success 判断，回执仍为 success、delivery_status、message。\n\nNX 自动回填按任务第二步显式启用，填写 NX TemplateID；来源库安装 SP_KD_MDB_WriteBack / SP_KD_MM_WriteBack。主数据写 KDShareMapping/D，不写旧主档 kdCode。已验证采购订单/采购入库写本单主从。启用后金蝶已成功但本地回填失败，success=false，message 保留金蝶结果并拼接 NX 回填问题；不冻结任务。主数据 auto 重提补本地回填，单据先补上次核验回执再处理当前来源。未启用任务保持原行为。无需新增 NX 请求参数或强制添加 success 字段。",
         "operationId": "executePublishedIntegrationTask",
         "security": [
           {
@@ -373,25 +679,211 @@
                 ]
               },
               "examples": {
-                "save": {"summary":"仅保存","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"save"}},
-                "submit": {"summary":"仅提交","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"submit"}},
-                "withdraw": {"summary":"仅撤销提交","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"withdraw"}},
-                "audit": {"summary":"仅审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"audit"}},
-                "unaudit": {"summary":"仅反审核","value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"unaudit"}},
-                "update": {"summary":"按任务默认动作链修改原单", "value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"update"}},
-                "delete": {"summary":"仅删除已绑定的原单", "value":{"task_id":"{{task_id}}","record_id":"{{record_id}}","operation":"delete"}},
                 "byRecordId": {
-                  "summary": "按来源RecordID定位",
+                  "summary": "单组织 · 自动投递 (auto)",
                   "value": {
                     "task_id": "{{task_id}}",
-                    "record_id": "{{record_id}}"
+                    "record_id": "{{record_id}}",
+                    "operation": "auto",
+                    "org_code": "01"
+                  }
+                },
+                "insert": {
+                  "summary": "单组织 · 新增 (insert)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "insert",
+                    "org_code": "01"
+                  }
+                },
+                "update": {
+                  "summary": "单组织 · 修改 (update)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "update",
+                    "org_code": "01"
+                  }
+                },
+                "save": {
+                  "summary": "单组织 · 仅保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_code": "01"
+                  }
+                },
+                "submit": {
+                  "summary": "单组织 · 提交 (submit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "submit",
+                    "org_code": "01"
+                  }
+                },
+                "audit": {
+                  "summary": "单组织 · 审核 (audit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "audit",
+                    "org_code": "01"
+                  }
+                },
+                "withdraw": {
+                  "summary": "单组织 · 撤回 (withdraw)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "withdraw",
+                    "org_code": "01"
+                  }
+                },
+                "unaudit": {
+                  "summary": "单组织 · 反审核 (unaudit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "unaudit",
+                    "org_code": "01"
+                  }
+                },
+                "delete": {
+                  "summary": "单组织 · 删除 (delete)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "delete",
+                    "org_code": "01"
                   }
                 },
                 "byBusinessNo": {
-                  "summary": "仅供已配置业务单号定位的任务使用",
+                  "summary": "单组织 · 按业务单号定位 (auto)",
                   "value": {
                     "task_id": "{{task_id}}",
-                    "business_no": "{{business_no}}"
+                    "business_no": "{{business_no}}",
+                    "operation": "auto",
+                    "org_code": "01"
+                  }
+                },
+                "orgSave": {
+                  "summary": "单组织 · 另一组织按 RecordID 保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_code": "02"
+                  }
+                },
+                "master_batch": {
+                  "summary": "主数据多组织 · 自动投递 (auto)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "auto",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-insert": {
+                  "summary": "主数据多组织 · 新增 (insert)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "insert",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-update": {
+                  "summary": "主数据多组织 · 修改 (update)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "update",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-save": {
+                  "summary": "主数据多组织 · 仅保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-submit": {
+                  "summary": "主数据多组织 · 提交 (submit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "submit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-audit": {
+                  "summary": "主数据多组织 · 审核 (audit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "audit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-withdraw": {
+                  "summary": "主数据多组织 · 撤回 (withdraw)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "withdraw",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-unaudit": {
+                  "summary": "主数据多组织 · 反审核 (unaudit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "unaudit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multiDelete": {
+                  "summary": "主数据多组织 · 删除 (delete)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "delete",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
                   }
                 }
               }
@@ -400,21 +892,128 @@
         },
         "responses": {
           "200": {
-            "description": "同步完成。仍需验证金蝶实际目标状态。",
+            "description": "业务结果含拒绝和未确认。HTTP 200 不代表投递成功。多组织只返回 success、delivery_status、message。单组织主档返回已知身份和核验状态，无分录；跳过不生成 command_id。组织单据只有 entry_receipt_status=ready 才返回可回填分录。",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IntegrationExecutionResult"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "已受理或仍在处理中；按返回的 command_id 查询。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IntegrationExecutionResult"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/IntegrationExecutionResult"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "success",
+                        "message",
+                        "delivery_status"
+                      ],
+                      "properties": {
+                        "success": {
+                          "type": "boolean",
+                          "description": "本次指定操作全部完成才为 true，部分成功、拒绝、结果未知均为 false。"
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "直接展示组织管理名称和金蝶业务原文，无可用原文才用 JEV 描述。不得用文案判断是否继续。"
+                        },
+                        "delivery_status": {
+                          "type": "string",
+                          "enum": [
+                            "received",
+                            "sending",
+                            "saved",
+                            "submitted",
+                            "audited",
+                            "unaudited",
+                            "withdrawn",
+                            "completed",
+                            "queued",
+                            "rejected",
+                            "deleted",
+                            "failed",
+                            "unknown",
+                            "success",
+                            "partial_success",
+                            "pending_verification"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "single_master_unchanged": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "audited",
+                      "message": "优品：已完成，资料未变化。",
+                      "contract_version": 2,
+                      "task_id": "master-demo",
+                      "record_id": "7",
+                      "org_code": "01",
+                      "kingdee_fid": "10001",
+                      "kingdee_document_status": "C",
+                      "kingdee_document_status_name": "已审核",
+                      "kingdee_status_verified": true
+                    }
+                  },
+                  "document_ready": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "saved",
+                      "message": "优品：保存成功。",
+                      "contract_version": 2,
+                      "task_id": "po-demo",
+                      "record_id": "8",
+                      "org_code": "01",
+                      "operation": "save",
+                      "command_id": "kdx-demo-receipt",
+                      "kingdee_fid": "800",
+                      "kingdee_status_verified": true,
+                      "kingdee_document_status": "A",
+                      "kingdee_document_status_name": "创建",
+                      "entry_receipt_status": "ready",
+                      "entry_count": 1,
+                      "kingdee_entry_ids": [
+                        {
+                          "entity": "FPOOrderEntry",
+                          "index": 0,
+                          "source_entry_key": "PO_DEMO_1",
+                          "entry_id": "101"
+                        }
+                      ]
+                    }
+                  },
+                  "partial": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "partial_success",
+                      "message": "优品：投递成功；智能：供应商所属分组不存在。"
+                    }
+                  },
+                  "resubmitted": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "success",
+                      "message": "优品：已完成，资料未变化；智能：投递成功。"
+                    }
+                  },
+                  "audit_rejected": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "failed",
+                      "message": "优品：已完成保存、提交；第3行物料M3未审核。",
+                      "kingdee_fid": "800",
+                      "failed_operation": "audit"
+                    }
+                  },
+                  "uncertain": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "pending_verification",
+                      "message": "优品：投递成功；智能：金蝶保存结果未确认，请先核对单据。"
+                    }
+                  }
                 }
               }
             }
@@ -425,29 +1024,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "执行前错误返回 error；已执行命令返回 delivery_status 与 error_code。编码或单号重复为 duplicate_number；结果未知不可自动重投。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {"type": "string"},
-                    "message": {"type": "string"},
-                    "command_id": {"type": "string"},
-                    "delivery_status": {"type": "string"},
-                    "error_code": {"type": "string", "example": "duplicate_number"},
-                    "failed_operation": {"type": "string"},
-                    "operation": {"type":"string"},
-                    "action": {"type":"string"},
-                    "completed_operations": {"type":"array", "items":{"type":"string"}},
-                    "error_message": {"type": "string"}
-                  },
-                  "additionalProperties": true
                 }
               }
             }
@@ -481,7 +1057,7 @@
           "集成服务"
         ],
         "summary": "查询原命令或金蝶目标状态",
-        "description": "contract_version=2。只读查询，不触发投递。仅支持三种方式：command_id 单独查询 JEV 投递历史；task_id+target_id 按金蝶内码读取目标；task_id+target_number 按金蝶编码/单号读取目标。RecordID 不用于查询。返回精简字段和结构化target_data，不再重复嵌套responseJson。NX新增记录不需先查询，提交结果直接回填；必要时再读目标核对。",
+        "description": "只读核对，不重新投递。仅启用一组参数：① command_id 查历史，不另加 org_code；② task_id + target_id 按金蝶内码查目标；③ task_id + target_number 按金蝶编码或单号查目标；④ batch_id 查批次汇总；⑤ batch_id + org_code 查指定分支。②③ 仅适用于固定目标任务。多组织 POST 不返回 batch_id，④⑤ 仅在已有内部批次号时使用。RecordID 不能用于此查询。",
         "operationId": "queryIntegrationCommandOrTarget",
         "security": [
           {
@@ -497,7 +1073,7 @@
               "type": "string"
             },
             "example": "执行接口返回的 command_id",
-            "description": "方式1：仅填写执行接口返回的 command_id。不要同时填写其他参数。"
+            "description": "单独查询 JEV 命令历史，不附加组织编码。"
           },
           {
             "name": "task_id",
@@ -507,7 +1083,7 @@
               "type": "string"
             },
             "example": "yp-review-20261031-supplier",
-            "description": "读取金蝶目标时必填；与 target_id、target_number 中且仅一个组合。"
+            "description": "仅固定目标任务：与 target_id 或 target_number 二选一组合。"
           },
           {
             "name": "target_id",
@@ -517,7 +1093,7 @@
               "type": "string"
             },
             "example": "金蝶返回的内码",
-            "description": "方式2：与 task_id 组合，按金蝶内码读取目标。不要同时填写 target_number。"
+            "description": "与 task_id 组合，传金蝶内码，不是 NX RecordID。"
           },
           {
             "name": "target_number",
@@ -527,12 +1103,34 @@
               "type": "string"
             },
             "example": "VEN00419",
-            "description": "方式3：与 task_id 组合，按金蝶编码/单号读取目标；结果有歧义时返回409。不要同时填写 target_id。"
+            "description": "与 task_id 组合，传金蝶编码或单号。"
+          },
+          {
+            "name": "batch_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+            },
+            "description": "已有的内部批次号，单独查汇总或与 org_code 组合查分支。",
+            "example": "batch_demo_001"
+          },
+          {
+            "name": "org_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "description": "仅与 batch_id 一起使用，传 JEV 组织编码字符串。",
+            "example": "01"
           }
         ],
         "responses": {
           "200": {
-            "description": "命令追溯返回历史执行结果；独立读取不返回投递与回填状态。所有对象 found / not_found，命中时返回结构化 target_data，不返回审核状态。",
+            "description": "命令历史、固定目标核对或批次追溯。lookup_mode 对应 command_id、target_id、target_number、batch_id 或 branch；不要套用 POST 的成功判断。",
             "content": {
               "application/json": {
                 "schema": {
@@ -552,7 +1150,7 @@
             }
           },
           "404": {
-            "description": "command_id 无对应 JEV 命令，或 task_id 不存在。命令历史不存在不能证明金蝶目标不存在。",
+            "description": "历史命令、任务、批次或分支未找到。查不到历史不等于金蝶不存在该单据。",
             "content": {
               "application/json": {
                 "schema": {
@@ -572,7 +1170,17 @@
             }
           },
           "422": {
-            "description": "仅接受三种参数组合：command_id；task_id+target_id；task_id+target_number。RecordID 不可用于此查询。",
+            "description": "参数缺失、重复、格式错误或混用查询组合。仅支持说明列出的五种组合。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "无法核实金蝶目标状态，不能判定为目标不存在。本次没有发起投递。",
             "content": {
               "application/json": {
                 "schema": {
@@ -590,7 +1198,7 @@
           "集成服务"
         ],
         "summary": "读取已保存的集成运行摘要",
-        "description": "只读；不会重新采集或投递。",
+        "description": "只读查询已保存的运行摘要。run_id 是运行记录 ID，不是 task_id、RecordID、command_id 或 batch_id。不会重新采集或投递，记录不存在返回 404。",
         "operationId": "getIntegrationRun",
         "security": [
           {
@@ -604,7 +1212,8 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "已保存的集成运行记录 ID。"
           }
         ],
         "responses": {

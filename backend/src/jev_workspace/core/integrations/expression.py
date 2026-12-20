@@ -250,7 +250,7 @@ def infer_type(node: ExpressionNode, variable_types=None) -> str:
     if node.kind != "function":
         return "unknown"
     name = str(node.value)
-    if name in {"并且", "或者", "非"}:
+    if name in {"并且", "或者", "非", "组织包含"}:
         return "boolean"
     if name == "日期加减" and node.args:
         return infer_type(node.args[0], variable_types)
@@ -291,6 +291,9 @@ def validate_expression(node: ExpressionNode, variable_types=None) -> str:
         if name in {"add", "sub", "mul", "div", "取负", "四舍五入", "取整", "绝对值"}:
             if any(infer_type(item, variable_types) not in {"number", "unknown"} for item in node.args):
                 raise ExpressionTypeError(f"函数 {name} 只接受数字参数。")
+        elif name == "组织包含":
+            if any(infer_type(item, variable_types) not in {"text", "null", "unknown"} for item in node.args):
+                raise ExpressionTypeError("组织包含只接受文本或空值参数。")
         elif name == "条件取值":
             if len(node.args) != 3:
                 raise ExpressionTypeError("条件取值需要条件、真值和假值三个参数。")
@@ -395,6 +398,9 @@ def resolve_type(node: ExpressionNode, fields: dict[str, str], variable_types=No
         return "boolean"
     if node.kind == "logical" or name in {"并且", "或者", "非"}:
         require(types, {"boolean"})
+        return "boolean"
+    if name == "组织包含":
+        require(types, {"text", "null"})
         return "boolean"
     if name == "条件取值":
         require(types[:1], {"boolean"})

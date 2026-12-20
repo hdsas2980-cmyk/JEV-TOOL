@@ -28,6 +28,7 @@ from .credentials import Kind, Rotation, audit_page
 from .database_preview import DatabasePreviewRequest
 from .database_preview import preview as preview_database
 from .database_source import DatabaseConnection
+from .domains import RESOURCE, SOURCES, Domain, available_domains, run_kind, task_kind
 from .dingtalk_people import PeopleRequest, discover
 from .dingtalk_preview import PreviewRequest
 from .dingtalk_preview import preview as preview_dingtalk
@@ -66,21 +67,22 @@ def operation(call):
 
 
 @router.get("/adapters")
-def adapters():
-    return {"items": catalog(), "schema_version": 1}
+def adapters(domain: Domain | None = None):
+    return {"items": [a for a in catalog() if not domain or a["id"] == SOURCES[domain]], "schema_version": 1}
 
 
 @router.get("/tasks")
-def tasks(request: Request, archived: bool = False):
+def tasks(request: Request, archived: bool = False, domain: Domain | None = None):
     state = repo(request).read()
     items = [v for v in state["tasks"].values() if task_supported(v)
+             and (not domain or task_kind(v) == SOURCES[domain])
              and bool(v.get("archived")) == archived and visible(request, "tasks", v["id"])]
     allowed = {v["id"] for v in items}
     schedule = request.app.state.collection_service.schedule_status()
     return {"revision": state["revision"], "items": items,
             "retirement_pending": retired_metadata_pending(request),
             "schedule": {key: {k: v for k, v in values.items() if k in allowed or (k == "_service" and identity(request).role == "admin")} for key, values in schedule.items()},
-            "checkpoints": [] if archived else [v for v in state.get("checkpoints", {}).values() if capability(v.get("editor", {}).get("kind")) and checkpoint_visible(request, v)]}
+            "checkpoints": [] if archived else [v for v in state.get("checkpoints", {}).values() if capability(v.get("editor", {}).get("kind")) and (not domain or v["editor"]["kind"] == SOURCES[domain]) and checkpoint_visible(request, v)]}
 
 
 def retired_metadata_pending(request):
@@ -205,9 +207,10 @@ def resource_repo(request):
 
 
 @router.get("/resources")
-def list_resources(request: Request):
+def list_resources(request: Request, domain: Domain | None = None):
     result = resource_repo(request).list()
-    return {key: value if key == "revision" else [v for v in value if visible(request, key, v["id"])]
+    return {key: value if key == "revision" else [v for v in value
+            if (not domain or key in {RESOURCE[domain], "targets"}) and visible(request, key, v["id"])]
             for key, value in result.items()}
 
 
@@ -272,12 +275,17 @@ class RunTask(Contract):
 
 @router.post("/tasks/run", status_code=202)
 def run_task(request: Request, identifier: str, body: RunTask):
-    return operation(lambda: request.app.state.collection_service.start(identifier, body.version, actor=identity(request)))
+    run = operation(lambda: request.app.state.collection_service.start(identifier, body.version, actor=identity(request)))
+    request.state.business_source_kind = run.get("adapter", {}).get("id")
+    return run
 
 
 @router.get("/runs")
-def list_runs(request: Request):
-    return {"items": [r for r in request.app.state.collection_service.runs() if visible(request, "tasks", r["task_id"])]}
+def list_runs(request: Request, domain: Domain | None = None):
+    items = request.app.state.collection_service.runs()
+    tasks = repo(request).read()["tasks"] if domain and any(not r.get("adapter") for r in items) else {}
+    return {"items": [r for r in items if (not domain or run_kind(r, tasks) == SOURCES[domain])
+                      and visible(request, "tasks", r["task_id"])]}
 
 
 @router.post("/runs/cancel")
@@ -476,6 +484,8 @@ def collection_permissions(request: Request):
     actor = identity(request)
     item = policy(request).read()["accounts"].get(actor.principal_id, {}) if actor.role == "collection" else {}
     return {"username": actor.username, "role": actor.role, "owner": actor.role == "admin",
+            "domains": list(SOURCES) if actor.role == "admin" else available_domains(
+                item.get("grants", []), repo(request).read(), actor.username),
             "grants": item.get("grants", [])}
 
 
@@ -583,10 +593,11 @@ class ArchivePublicReceipt(Contract):
 
 @router.get("/public-receipts")
 def list_public_receipts(request: Request, actor: Annotated[Session, Depends(require_admin)],
+                         domain: Domain | None = None,
                          after: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$"),
                          run_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{32}$")):
     from .receipt_management import page
-    return operation(lambda: page(request.app.state.collection_service, actor, after=after, run_id=run_id))
+    return operation(lambda: page(request.app.state.collection_service, actor, after=after, run_id=run_id, domain=domain))
 
 
 @router.get("/public-receipts/item")

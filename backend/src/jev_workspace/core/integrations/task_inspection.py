@@ -37,8 +37,11 @@ def scan_target(api, kind, *, group_field_key=None):
             return api.rows("BD_SUPPLIER", fields, identity="FSupplierId")
         identity, code, name = "FSupplierId", "FNumber", "FName"
         excluded = ["供应商银行、联系人、地点和未列出的子实体；写入规则未经验证"]
-    elif kind in {"warehouse", "unit_group", "unit"}:
-        if kind == "warehouse":
+    elif kind in {"warehouse", "unit_group", "unit", "department", "customer"}:
+        if kind in {"department", "customer"}:
+            meta = api.business_info(OBJECTS[kind][0])
+            identity = meta["PkFieldName"]
+        elif kind == "warehouse":
             identity = "FStockId"
         elif kind == "unit_group":
             identity = "FUNITGROUPID"
@@ -46,7 +49,9 @@ def scan_target(api, kind, *, group_field_key=None):
             identity = "FUnitId"
         code, name = "FNumber", "FName"
         fields = [identity, code, name, "FDocumentStatus", "FForbidStatus"]
-        if kind == "warehouse":
+        if kind in {"department", "customer"}:
+            fields += ["FCreateOrgId.FNumber", "FUseOrgId.FNumber"]
+        elif kind == "warehouse":
             fields += ["FCreateOrgId.FNumber", "FUseOrgId.FNumber", "FStockProperty"]
         elif kind == "unit_group":
             fields += ["FBaseUnitNumber", "FBaseUnitName", "FRoundType", "FPrecision", "FIsConvertEnable"]
@@ -55,6 +60,14 @@ def scan_target(api, kind, *, group_field_key=None):
         def read():
             return api.rows(OBJECTS[kind][0], fields, identity=identity)
         excluded = ["仓位/单位换算子实体、未列出字段及真实写入规则；此结果不代表业务对账完成"]
+        if kind == "customer":
+            heads = [e for e in meta["Entrys"] if e.get("EntityType") == "HeadEntity"]
+            if len(heads) != 1 or str(meta.get("Id")).casefold() != OBJECTS[kind][0].casefold():
+                raise ValueError("客户对象或主实体与目标不一致。")
+            observed = Counter(str(f.get("Key")).casefold() for f in heads[0]["Fields"])
+            if any(observed[field.partition(".")[0].casefold()] != 1 for field in fields[1:]):
+                raise ValueError("客户主档核查字段缺失或不唯一，请重新核对目标。")
+            excluded = ["仅核对客户主档；不含银行、联系人、订货组织、子账户、扩展信息和实际写入规则"]
     elif kind == "material":
         def read():
             return api.rows("BD_MATERIAL", MATERIAL_FIELDS, identity="FMATERIALID")

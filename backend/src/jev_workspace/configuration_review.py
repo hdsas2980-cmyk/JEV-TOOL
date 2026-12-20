@@ -312,6 +312,11 @@ def source_catalog_review(config: dict, source_service) -> list[str]:
         column_names = {str(column.get("name") or "").casefold() for column in columns}
         alias = str(entity.get("alias") or entity.get("name") or "").casefold()
         entity_by_alias[alias] = (entity, column_names)
+        if options.get("org_routes") and config.get("target_type") in {"purchase_order", "purchase_in_stock"}:
+            if entity_index == 0 and not {"orgid", "kdcode"} <= column_names:
+                errors.append(f"按组织投递主表 {label} 必须同时具备 orgID、kdCode。")
+            if alias == (config.get("detail_entity") or "").casefold() and "kdentryid" not in column_names:
+                errors.append(f"按组织投递明细 {label} 缺少 kdEntryID。")
         configured_key = str(entity.get("key") or "").strip()
         if not configured_key:
             errors.append(
@@ -395,6 +400,8 @@ def confirmation_binding(value: dict) -> dict:
         "source_entities": value.get("source_entities"),
         "joins": value.get("joins"),
         "detail_entity": value.get("detail_entity"),
+        **({"org_routes": options["org_routes"]} if options.get("org_routes") else {}),
+        **({"collection_sources": options["collection_sources"].copy()} if isinstance(options.get("collection_sources"), dict) and options["collection_sources"] else {}),
         "filters": value.get("filters"),
         "mappings": [
             {

@@ -337,6 +337,7 @@ class KingdeeClient:
                 "lcid": self.lcid,
             },
             None,
+            no_redirects=True,
         )
         result_type = response.get("LoginResultType")
         if result_type not in (None, 1, "1", True):
@@ -506,15 +507,13 @@ def _extract_operation_result(operation: str, response: dict[str, Any]) -> Kingd
 
 
 def _error_message(response: dict[str, Any], *, operation: str = "save") -> str:
-    status = response.get("Result", {}).get("ResponseStatus") if isinstance(response.get("Result"), dict) else None
-    errors = status.get("Errors") if isinstance(status, dict) else None
-    if isinstance(errors, list):
-        messages = [item.get("Message") for item in errors if isinstance(item, dict) and item.get("Message")]
-        if messages:
-            return "；".join(str(item) for item in messages)[:500]
+    from ..delivery_receipt import operation_text
+    message = operation_text(response, failed=True)
+    if message:
+        return message
     labels = {"save": "保存", "group_save": "分组保存", "submit": "提交", "audit": "审核", "push": "下推", "view": "查看",
               "unaudit": "反审核", "withdraw": "撤销提交", "delete": "删除"}
-    return str(response.get("Message") or f"目标系统{labels.get(operation, operation)}失败。")[:500]
+    return f"目标系统{labels.get(operation, operation)}失败。"
 
 
 def _login_error_message(response: dict[str, Any]) -> str:

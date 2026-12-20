@@ -144,9 +144,11 @@ def test_reverse_rejects_local_profile_drift_before_backup_or_switch(tmp_path, m
     (tmp_path / 'jev.env').write_text('JEV_STORAGE_ENGINE="mssql"\nJEV_STORAGE_TARGET="mssql"\nJEV_STORAGE_DATABASE="isolated"\n', encoding='utf-8')
     (tmp_path / '.jev-external-migration.json').write_text(json.dumps({
         'format': 'jev-external-migration-v1', 'engine': 'mssql', 'database': 'isolated',
-        'tables': {table: {'rows': 0, 'digest': 'remote'} for table in other}}), encoding='utf-8')
+        'database_identity': ['fixture','isolated',7,'created',42],
+        'tables': {table: {'rows': 0, 'digest': 'a'*64, 'matches': True} for table in other}}), encoding='utf-8')
     class Connection:
         def close(self): pass
+    monkeypatch.setattr(storage_external, 'core_identity', lambda *args: ['fixture','isolated',7,'created',42])
     monkeypatch.setattr(storage_external, 'connect_external', lambda saved: Connection())
     monkeypatch.setattr(dm, '_external_table_snapshot', lambda *args: external)
     def forbidden(*args, **kwargs): raise AssertionError('Must not backup or replace mismatched profiles')

@@ -198,3 +198,83 @@ def test_local_desktop_status_uses_saved_mode_when_stopped(tmp_path):
     assert result["status"] == "stopped"
     assert result["profile"]["deployment_profile"] == "development"
     assert not result["profile"]["test_only"]
+
+
+@pytest.fixture
+def copied_install(tmp_path):
+    from test_installation_layout import modern
+    from jev_workspace.desktop_host import HostController
+    c = modern(tmp_path)
+    c.store.register(bundle(tmp_path), 'r1')
+    profile = c.create_profile('production', 'r1', 18765)
+    root = c.data(profile)
+    path = root / 'jev.env'
+    path.write_text('JEV_HOST="0.0.0.0"\nJEV_PORT="18886"\nJEV_DEPLOYMENT_PROFILE=production\n'
+                    'JEV_STORAGE_PASSWORD="synthetic"\n', encoding='utf-8')
+    return c, path, HostController(root).dispatch
+
+
+@pytest.mark.parametrize('inline', [False, True])
+def test_copied_data_adopts_endpoint_only_on_explicit_confirmation(copied_install, inline):
+    c, path, call = copied_install
+    original = c.profile('production')
+    settings = call('settings')
+    assert settings['needs_review'] and call('status')['stopped_confirmed']
+    assert 'synthetic' not in str(settings)
+    before = path.read_bytes()
+    payload = {'expected_revision': settings['revision'], 'values': {'JEV_JWT_TTL_SECONDS': '600'}}
+    with pytest.raises(HTTPException, match='hash漂移'):
+        call('save-settings', payload)
+    assert c.profile('production') == original and path.read_bytes() == before
+    if inline:
+        saved = call('save-settings', payload | {'accept_external': True})
+        assert not saved['needs_review'] and read_config(path)[1]['JEV_JWT_TTL_SECONDS'] == '600'
+    else:
+        call('accept-settings', {'expected_revision': settings['revision']})
+        assert path.read_bytes() == before
+    assert not call('settings')['needs_review'] and call('status')['status'] == 'stopped'
+    p = c.profile('production')
+    assert (p['host'], p['port']) == ('0.0.0.0', 18886)
+    assert p == original | {'host': '0.0.0.0', 'port': 18886, 'config_hash': digest(path),
+                            'revision': original['revision'] + 1}
+    assert read_config(path)[1]['JEV_STORAGE_PASSWORD'] == 'synthetic'
+    assert next((c.store.root / 'backups/production').glob('*/jev.env')).read_bytes() == before
+    call('save-settings', payload | {'expected_revision': digest(path)})
+    assert call('status')['status'] == 'stopped'
+
+
+@pytest.mark.parametrize('edit', ['JEV_WORKSPACE_ROOT=X:/other', 'JEV_HOST=localhost', 'JEV_FRONTEND_DIR=C:/other'])
+def test_copied_data_cannot_override_identity_or_duplicate_keys(copied_install, edit):
+    c, path, call = copied_install
+    path.write_text(path.read_text() + edit + '\n')
+    before, original = path.read_bytes(), c.profile('production')
+    with pytest.raises(ReleaseError):
+        call('accept-settings', {'expected_revision': digest(path)})
+    with pytest.raises(HTTPException):
+        call('save-settings', {'expected_revision': digest(path), 'accept_external': True,
+                               'values': {'JEV_JWT_TTL_SECONDS': '600'}})
+    assert path.read_bytes() == before and c.profile('production') == original
+
+
+def test_copied_data_stale_and_invalid_edits_are_not_accepted(copied_install, monkeypatch):
+    c, path, call = copied_install
+    before, original = path.read_bytes(), c.profile('production')
+    edit = {'expected_revision': digest(path), 'accept_external': True, 'values': {'JEV_PORT': '80'}}
+    with pytest.raises(HTTPException, match='1024'):
+        call('save-settings', edit)
+    with pytest.raises(HTTPException, match='改变'):
+        call('save-settings', edit | {'expected_revision': '0' * 64})
+    monkeypatch.setattr(ReleaseController, 'state', lambda *args: {'pid': 42})
+    with pytest.raises(HTTPException, match='停止'):
+        call('save-settings', edit)
+    assert path.read_bytes() == before and c.profile('production') == original
+
+
+def test_copied_invalid_network_can_be_corrected_before_adoption(copied_install):
+    c, path, call = copied_install
+    path.write_text(path.read_text().replace('production', 'development'))
+    with pytest.raises(ReleaseError):
+        call('accept-settings', {'expected_revision': digest(path)})
+    call('save-settings', {'expected_revision': digest(path), 'accept_external': True,
+                           'values': {'JEV_HOST': '127.0.0.1'}})
+    assert c.profile('production')['host'] == '127.0.0.1' and call('status')['status'] == 'stopped'

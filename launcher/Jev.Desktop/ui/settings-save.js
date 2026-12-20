@@ -1,9 +1,18 @@
 // UI orchestration only. Python remains authoritative for ownership, validation and CAS.
 export function displayError(error){return String(error?.message||'操作失败，请核对服务状态。').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');}
-export async function saveHostSettings({api,payload,confirm,onSaved=()=>{}}){
+export function reviewSettings(settings,values={}){
+ const value=key=>values[key]??settings.items.find(item=>item.key===key)?.value??'未设置';
+ const mode=({production:'生产',development:'开发'})[value('JEV_DEPLOYMENT_PROFILE')]||'未知';
+ return `配置文件：${settings.config_file}\n部署模式：${mode}　监听：${value('JEV_HOST')}:${value('JEV_PORT')}\n确认来自原安装后继续。不会启动服务、迁移数据库或重置密码。`;
+}
+export async function saveHostSettings({api,payload,settings,confirm,onSaved=()=>{}}){
+ if(settings?.needs_review){
+  if(!await confirm('沿用原配置并保存修改？',reviewSettings(settings,payload.values),'核对并保存'))return {cancelled:true};
+  payload={...payload,accept_external:true};
+ }
  const needsRestart=Object.hasOwn(payload.values,'JEV_HOST')||Object.hasOwn(payload.values,'JEV_PORT')||Object.hasOwn(payload.values,'JEV_DEPLOYMENT_PROFILE');
  let restart=false;
- if(needsRestart){
+ if(needsRestart&&!settings?.needs_review){
   await api.refresh();
   const status=await api.status();
   if(status.status==='running'){
@@ -16,7 +25,7 @@ export async function saveHostSettings({api,payload,confirm,onSaved=()=>{}}){
   }
  }
  let saved;
- try{saved=await api.saveSettings(payload);}catch(error){throw Error((restart?'服务已停止，但设置未保存；请修正后重试，或按原配置启动服务。\n':'')+displayError(error));}
+ try{saved=await api.saveSettings(payload);if(saved?.blocked)throw Error(saved.message||'设置未保存。');}catch(error){throw Error((restart?'服务已停止，但设置未保存；请修正后重试，或按原配置启动服务。\n':'')+displayError(error));}
  onSaved(saved);
  if(restart){
   try{const started=await api.start();if(started?.status!=='running'||started?.ready===false)throw Error('启动结果未确认，请到服务状态核对。');}

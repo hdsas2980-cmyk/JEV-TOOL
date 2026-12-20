@@ -260,22 +260,34 @@ def portability_summary() -> dict:
 
 
 def migration_preflight(root: Path, saved: dict[str, str], layout: str) -> dict:
-    source = inspect_source(root, layout)
     target = saved.get("JEV_STORAGE_TARGET", "sqlite")
+    engine = saved.get("JEV_STORAGE_ENGINE", "sqlite")
+    if engine != "sqlite":
+        label = {"mssql": "SQL Server", "mysql": "MySQL"}.get(engine)
+        message = (f"当前已使用 {label}，无需从 SQLite 迁移。请使用「测试连接」核对当前库。"
+                   if label and target == engine else "当前运行库与目标类型不一致或无效，请核对已保存的连接配置。")
+        return {"target": target, "ready_for_external_migration": False,
+                "external_switch_available": False, "message": message,
+                "blockers": [{"code": "source-engine", "message": message}]}
+    source = inspect_source(root, layout)
     drivers = {row["id"]: row for row in driver_status()}
     required = ("HOST", "DATABASE", "USERNAME")
     missing_config = ["JEV_STORAGE_" + key for key in required if not saved.get("JEV_STORAGE_" + key)]
     blockers: list[dict] = []
     if layout != "unified":
-        blockers.append({"code": "source-layout", "message": "请先整理为sqlite.db和cache.db双库布局。"})
-    if not source["contract_ok"]:
+        reason = ("无法读取本地 SQLite，请核对文件完整性和读取权限。" if layout == "unreadable"
+                  else "请先完成本地 SQLite 存储初始化或整理。")
+        blockers.append({"code": "source-layout", "message": reason})
+    elif not source["contract_ok"]:
         blockers.append({"code": "source-contract", "message": "源库表结构或完整性未通过存储合同核对。"})
     if target not in {"mssql", "mysql"}:
         blockers.append({"code": "target-engine", "message": "请选择MSSQL或MySQL迁移目标。"})
     elif not drivers.get("pymssql" if target == "mssql" else "pymysql", {}).get("available"):
         blockers.append({"code": "target-driver", "message": "目标数据库驱动不可用。"})
     if target in {"mssql", "mysql"} and missing_config:
-        blockers.append({"code": "target-config", "message": "目标连接参数不完整。", "missing": missing_config})
+        labels = {"JEV_STORAGE_HOST": "主机", "JEV_STORAGE_DATABASE": "库名", "JEV_STORAGE_USERNAME": "账号"}
+        fields = "、".join(labels[key] for key in missing_config)
+        blockers.append({"code": "target-config", "message": f"请填写数据库{fields}。", "missing": missing_config})
     if ORDER_BLOCKERS:
         blockers.append({
             "code": "explicit-order-keys",
@@ -335,7 +347,7 @@ def migration_preflight(root: Path, saved: dict[str, str], layout: str) -> dict:
         "contract_version": CONTRACT_VERSION,
         "source": source,
         "target": target,
-        "runtime_route": runtime_route_plan(target, external_switch_enabled=True),
+        "runtime_route": runtime_route_plan(target, external_switch_enabled=True) if target in {"sqlite", "mssql", "mysql"} else None,
         "missing_target_config": missing_config,
         "ready_for_contract_export": source["contract_ok"],
         "ready_for_external_migration": not blockers,

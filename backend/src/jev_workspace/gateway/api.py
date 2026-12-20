@@ -101,8 +101,9 @@ class IsolatedRoute(APIRoute):
                     # Show the invalid parameter, never the caller's raw body or validation input.
                     from jev_workspace.core.integrations.trigger_guard import OPERATION_OPTIONS
                     action = ("请使用 task_id + record_id 或 task_id + business_no，定位值使用非空字符串；"
+                              "组织任务在 JSON 传 org_code 或主数据 org_codes（2–5 个不同组织），不能混用；"
                               f"operation 只能是 {OPERATION_OPTIONS}。" if business["method"] == "POST" else
-                              "请仅传 command_id，或 task_id 配合 target_id、target_number 中的一个。")
+                              "请传 batch_id（可加 org_code）、command_id，或 task_id 配合 target_id、target_number 中的一个。")
                     message = f"集成接口请求参数不正确：{'、'.join(fields)}。{action}"
                     response = JSONResponse({"error": "invalid_parameters", "message": message, "detail": message,
                                              "fields": fields, "action": action,
@@ -167,7 +168,7 @@ def install(app, settings):
         from .actions import CATALOG
         current = require_management_session(request, roles=("admin", "collection"))
         return {"enabled": host.settings.gateway_enabled,
-                "items": [item for item in CATALOG if current.role == "admin" or item["module"] == "collection"],
+                "items": [item for item in CATALOG if current.role == "admin" or item["module"] in {"collection", "dingtalk"}],
                 "rate_limit_per_minute": 60, "rate_limit_burst": 10}
 
     @router.get("/workspace")
@@ -308,7 +309,7 @@ def install(app, settings):
     async def invoke(request: Request, path: str):
         from jev_workspace.security import assert_same_origin, request_session
         assert_same_origin(request)
-        current, _ = request_session(request)
+        current, token = request_session(request)
         if current is None:
             raise GatewayError("请携带有效Bearer JWT。", 401, "unauthorized")
         if len(path) > 150:
@@ -359,9 +360,19 @@ def install(app, settings):
         from .actions import PREFIX
         from .actions import invoke as invoke_action
         if path.startswith(PREFIX):
-            return await host.run(lambda service: invoke_action(request.app, service, current, path,
+            result = await host.run(lambda service: invoke_action(request.app, service, current, path,
                 request.method, values, request_format if request.method == "POST" else "query",
-                getattr(request.state, "gateway_audit", None)))
+                getattr(request.state, "gateway_audit", None),
+                session_valid=lambda: request.app.state.auth.get(token) == current),
+                # A verified full-membership preview can span several department chains.
+                # Let the bounded provider budget finish before the only token response expires.
+                timeout=70 if path == "modules/dingtalk/batch/preview" else 12)
+            run = result.get("run") if isinstance(result, dict) else None
+            adapter = run.get("adapter") if isinstance(run, dict) else None
+            kind = adapter.get("id") if isinstance(adapter, dict) else None
+            if isinstance(kind, str) and kind:
+                request.state.business_source_kind = kind
+            return result
         return await host.run(lambda service: service.invoke(path, request.method, values, request.headers.get("authorization", ""),
             request_format=request_format if request.method == "POST" else "query", audit=getattr(request.state, "gateway_audit", None)))
 

@@ -89,7 +89,7 @@ def _editor_access(policy, actor, editor):
 
 
 async def require_collection(request: Request):
-    for key in ("identifier", "kind", "run_id"):
+    for key in ("identifier", "kind", "run_id", "domain"):
         if len(request.query_params.getlist(key)) > 1:
             raise HTTPException(422, "资源选择参数不能重复。")
     actor = require_management_session(request, roles=("admin", "collection"))

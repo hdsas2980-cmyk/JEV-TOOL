@@ -8,6 +8,8 @@ and an explicit switch approval remain mandatory before execution.
 """
 from __future__ import annotations
 
+from .storage_names import physical
+
 import hashlib
 import json
 import re
@@ -19,6 +21,7 @@ from .storage_portability import LEGACY_ATTENDANCE_TABLES, TABLES
 SCHEMA_CONTRACT_VERSION = 4
 LEGACY_SCHEMA_CONTRACT_VERSION = 3
 SUPPORTED_TARGETS = ("mssql", "mysql")
+MSSQL_CORE_COLLATION = "Chinese_PRC_BIN2"
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -393,7 +396,7 @@ class StorageDialect:
     def quote(self, name: str) -> str:
         if not IDENTIFIER_RE.fullmatch(name):
             raise ValueError("invalid storage identifier")
-        return f"[{name}]" if self.engine == "mssql" else f"`{name}`"
+        return f"[{physical(name)}]" if self.engine == "mssql" else f"`{name}`"
 
     def placeholder(self) -> str:
         return "%s"
@@ -436,6 +439,10 @@ class StorageDialect:
 
     def render_column(self, column: ColumnSchema) -> str:
         parts = [self.quote(column.name), self.column_type(column)]
+        # Existing empty databases may have a case-insensitive default. Do not
+        # ALTER DATABASE or let that default silently merge distinct SQLite keys.
+        if self.engine == "mssql" and parts[1].startswith("NVARCHAR"):
+            parts.append(f"COLLATE {MSSQL_CORE_COLLATION}")
         if column.generated == "identity" and self.engine == "mssql":
             parts.append("IDENTITY(1,1)")
         parts.append("NULL" if column.nullable else "NOT NULL")

@@ -98,7 +98,7 @@ def test_writer_updates_only_the_selected_row_and_commits_once(monkeypatch):
     import jev_workspace.nx_token_sync as module
 
     db = FakeDb([(1,)])
-    monkeypatch.setattr(module, "protect_secret", lambda value, decrypt=False: "secret")
+    monkeypatch.setattr(module, "credential", lambda store, kind, value, decrypt=False: "secret")
     sync = NxTokenSynchronizer(
         None, None, connection_factory=lambda db=db, **kwargs: db
     )
@@ -139,7 +139,7 @@ def test_writer_updates_only_the_selected_row_and_commits_once(monkeypatch):
 def test_writer_refuses_zero_or_multiple_matches_without_update(monkeypatch):
     import jev_workspace.nx_token_sync as module
 
-    monkeypatch.setattr(module, "protect_secret", lambda value, decrypt=False: "secret")
+    monkeypatch.setattr(module, "credential", lambda store, kind, value, decrypt=False: "secret")
     config = validate_config({"enabled": True, "key_field": "FId", "key_value": "1"})
     source = {
         "server": "nx",
@@ -162,7 +162,7 @@ def test_writer_refuses_zero_or_multiple_matches_without_update(monkeypatch):
 def test_writer_rejects_date_only_expiry_field_before_token_write(monkeypatch):
     import jev_workspace.nx_token_sync as module
 
-    monkeypatch.setattr(module, "protect_secret", lambda value, decrypt=False: "secret")
+    monkeypatch.setattr(module, "credential", lambda store, kind, value, decrypt=False: "secret")
     db = FakeDb([(1,)], expiry_type="date")
     sync = NxTokenSynchronizer(None, None, connection_factory=lambda **kwargs: db)
     config = validate_config({"enabled": True, "key_field": "FId", "key_value": "1"})

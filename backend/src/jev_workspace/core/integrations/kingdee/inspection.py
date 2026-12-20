@@ -2,11 +2,24 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 
 from jev_workspace.core.integrations.kingdee.client import KingdeeClientError
 
+# Task-only adapters backed by the 2026-12-15 form snapshots and Save examples.
+# A directory pilot alone cannot register an editor type or a raw write.
+OBSERVED_TASK_OBJECTS = {
+    "customer": ("BD_Customer", "客户"),
+    "purchase_requisition": ("PUR_Requisition", "采购申请单"),
+}
+OBSERVED_TASK_FORMS = {code: item[0] for code, item in OBSERVED_TASK_OBJECTS.items()}
+
 # Confirmed by QueryBusinessInfo on the deployed account; groups belong to material.
 OBJECTS = {
+    **OBSERVED_TASK_OBJECTS,
+    "department": ("BD_Department", "部门"),
     "warehouse": ("BD_STOCK", "仓库"),
     "unit_group": ("BD_UNITGROUP", "计量组"),
     "unit": ("BD_UNIT", "计量单位"),
@@ -33,6 +46,19 @@ def _identifier(value):
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ValueError("目标系统对象/字段必须是独立标识符，不能包含SQL或表达式。")
     return value
+
+
+_delivery_forms = ContextVar("kingdee_delivery_forms", default=None)
+
+
+@contextmanager
+def delivery_form_scope():
+    """Reuse validated form definitions only during one POST and its immediate readback."""
+    token = _delivery_forms.set({})
+    try:
+        yield
+    finally:
+        _delivery_forms.reset(token)
 
 
 class KingdeeInspection:
@@ -75,6 +101,12 @@ class KingdeeInspection:
 
     def business_info(self, form_id):
         form_id = _identifier(form_id)
+        forms = _delivery_forms.get()
+        key = (id(self.client), form_id)
+        if forms is not None and key in forms:
+            client, session, snapshot = forms[key]
+            if client is self.client and session == client._session_id:
+                return deepcopy(snapshot)
         data = self._data(self._request("QueryBusinessInfo", {"FormId": form_id}))
         if (not isinstance(data, dict) or str(data.get("Id", "")).casefold() != form_id.casefold()
                 or not isinstance(data.get("Entrys"), list) or not data["Entrys"]):
@@ -82,6 +114,8 @@ class KingdeeInspection:
         for entity in data["Entrys"]:
             if not isinstance(entity, dict) or not isinstance(entity.get("Fields"), list):
                 raise KingdeeClientError("kingdee_invalid_response", "目标系统实体缺少字段目录。")
+        if forms is not None:
+            forms[key] = (self.client, self.client._session_id, deepcopy(data))
         return data
 
     def material_groups(self):

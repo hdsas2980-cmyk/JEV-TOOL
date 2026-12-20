@@ -263,6 +263,8 @@ class KingdeeDmlPlan:
     def readonly_active(self, config_id: str) -> SqlStatement:
         q = self.dialect.quote
         mark = self.dialect.placeholder
+        if self.engine == "mssql":
+            return self._ordered_mssql_summaries(config_id, locking=True)
         status = self._json_status("r")
         sql = (
             f"SELECT r.{q('summary_json')} FROM {q('integration_readonly_tasks')} t "
@@ -299,6 +301,8 @@ class KingdeeDmlPlan:
     def list_readonly_tasks(self, config_id: str, limit: int) -> SqlStatement:
         q = self.dialect.quote
         mark = self.dialect.placeholder
+        if self.engine == "mssql":
+            return self._ordered_mssql_summaries(config_id, locking=False)
         status = self._json_status("r")
         sql = (
             f"SELECT r.{q('summary_json')} FROM {q('integration_runs')} r "
@@ -323,12 +327,23 @@ class KingdeeDmlPlan:
             (run_id, config_id),
         )
 
+    def _ordered_mssql_summaries(self, config_id: str, *, locking: bool) -> SqlStatement:
+        # SQL Server 2012 has no JSON functions. Filter before taking the limit
+        # in the repository, so an older active run cannot disappear off-page.
+        lock = " WITH (UPDLOCK, HOLDLOCK)" if locking else ""
+        return SqlStatement(
+            "SELECT r.[summary_json] FROM [integration_readonly_tasks] t" + lock
+            + " JOIN [integration_runs] r ON r.[run_id]=t.[run_id]"
+            " WHERE t.[config_id]=%s ORDER BY r.[started_at] DESC, r.[sequence] DESC",
+            (config_id,),
+        )
+
     def _json_status(self, alias: str) -> str:
         column = f"{alias}.{self.dialect.quote('summary_json')}"
         if self.engine == "sqlite":
             return f"json_extract({column},'$.status')"
         if self.engine == "mssql":
-            return f"JSON_VALUE({column},'$.status')"
+            raise ValueError("MSSQL summaries must be classified before pagination")
         return f"JSON_UNQUOTE(JSON_EXTRACT({column},'$.status'))"
 
     def begin_preview_transaction(

@@ -32,3 +32,8 @@ test('multiple exit gestures share one confirmation and one stop',async()=>{
 test('state is reread after confirmation rather than trusting cached stopped state',async()=>{
  const f=fixture([stopped,running,stopped]);assert.equal(await f.lifecycle.prepare(),true);assert.deepEqual(f.actions,['stop']);
 });
+test('only verified untagged installs can exit via graceful stop; drift is still refused',async()=>{
+ const local={...running,status:'unbound'};
+ const f=fixture([local,local,stopped]);assert.equal(await f.lifecycle.prepare(),true);assert.deepEqual(f.actions,['stop']);
+ const other=fixture([{...running,status:'drifted'}]);await assert.rejects(other.lifecycle.prepare());assert.deepEqual(other.actions,[]);
+});

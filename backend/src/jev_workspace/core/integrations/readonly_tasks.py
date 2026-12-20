@@ -23,6 +23,17 @@ from jev_workspace.core.kingdee.mapping import fingerprint
 from jev_workspace.core.persistence import json_dumps, json_loads, utc_now
 
 
+def _prioritize_summaries(rows, limit, *, active_only=False):
+    """Consume the full DB cursor, keeping only two bounded result buffers."""
+    active, history = [], []
+    for row in rows:
+        summary = json_loads(row[0], {})
+        bucket = active if summary.get("status") in ("pending", "running") else history
+        if len(bucket) < limit:
+            bucket.append(summary)
+    return active if active_only else (active + history)[:limit]
+
+
 class SQLiteReadonlyTasks:
     def __init__(self, store):
         self.store = store
@@ -61,7 +72,9 @@ class SQLiteReadonlyTasks:
             if not self._settings_match(payload["expected_settings"]):
                 raise ValueError("配置或连接已改变，未创建只读任务。")
             statement = self.store.dml.readonly_active(receipt["config_id"])
-            active = db.execute(statement.sql, statement.params).fetchone()
+            cursor = db.execute(statement.sql, statement.params)
+            active = (_prioritize_summaries(cursor, 1, active_only=True)
+                      if self.store.dml.engine == "mssql" else cursor.fetchone())
             if active:
                 raise ValueError("该配置已有未结束的只读任务，请先完成或取消。")
             if plan_change is not None:
@@ -131,9 +144,10 @@ class SQLiteReadonlyTasks:
         self.store.recover_integration_previews()
         with self.store._lock:
             statement = self.store.dml.list_readonly_tasks(config_id, limit)
-            rows = self.store._connection.execute(
-                statement.sql, statement.params
-            ).fetchall()
+            cursor = self.store._connection.execute(statement.sql, statement.params)
+            if self.store.dml.engine == "mssql":
+                return _prioritize_summaries(cursor, limit)
+            rows = cursor.fetchall()
         return [json_loads(row[0], {}) for row in rows]
 
     def belongs_to(self, run_id: str, config_id: str) -> bool:
@@ -157,6 +171,8 @@ class ReadonlyTasks:
         if saved is None:
             raise ValueError("请先发布配置。")
         config = IntegrationConfig.from_dict(saved)
+        from jev_workspace.organizations import verify
+        verify(self.store, config)
         if fingerprint(config.to_dict()) != expected_hash:
             raise ValueError("配置版本已改变，请重新载入后再创建只读任务。")
         if config.status in {"draft", "disabled"}:
@@ -276,6 +292,8 @@ class ReadonlyTasks:
             with PreviewLease(self.store, receipt, claimed_owner=owner) as lease:
                 try:
                     config = IntegrationConfig.from_dict(payload["config"])
+                    from jev_workspace.organizations import verify
+                    verify(self.store, config)
                     result = self.service._preview_configuration_result(
                         config, record_key=payload["record_key"], document_limit=payload["document_limit"],
                         row_limit=payload["row_limit"], now=datetime.now().astimezone(), evaluation_id=run_id,

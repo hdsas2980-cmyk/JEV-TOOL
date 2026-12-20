@@ -1,62 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterTasks,taskFilterOptions,taskSourceKey,taskTargetKey} from '../src/task-list-model.js';
-const tasks=[
- {id:'b',name:'存货组同步',source_id:'nx',source_database:'DB1',target_type:'material_group',target_profile_id:'kd-a',target_account:'account1',source_entities:[{name:'WMMG'}]},
- {id:'a',name:'物料同步',source_id:'nx',source_database:'DB2',target_type:'material',target_profile_id:'kd-a',source_entities:[{name:'WMM',alias:'materials',schema:'dbo'}]},
- {id:'other',name:'备用存货组',source_id:'other-nx',source_database:'DB1',target_type:'material_group',target_profile_id:'kd-b',target_account:'account1'},
- {id:'draft',name:'未完成任务',source_id:'',target_type:'material',source_entities:[],target_options:{password:'not-searchable'}},
-];
-const labels={material_group:'存货组',material:'存货档案'};
-const connections={sources:[{id:'nx',name:'NX 主连接'},{id:'other-nx',name:'备用来源'}],targets:[{id:'kd-a',name:'金蝶主链接'},{id:'kd-b',name:'金蝶备用链接'}]};
-const ids=(filters)=>filterTasks(tasks,filters,labels,connections).map(task=>task.id);
-
-test('filters preserve server creation order and never mutate tasks',()=>{
- const snapshot=structuredClone(tasks);
- assert.deepEqual(filterTasks(tasks),tasks);assert.notEqual(filterTasks(tasks),tasks);assert.deepEqual(tasks,snapshot);
+import {filterTasks,taskFilterOptions} from '../src/task-list-model.js';
+const catalog={organizations:[{id:'p',name:'优品',code:'01'},{id:'s',name:'智能',code:'02'}]};
+const task=(id,...organization_ids)=>({id,target_type:'material',source_entities:[{name:'WMM',alias:'item'}],target_options:{organization_ids,password:'never-search'}});
+const tasks=[task('both','p','s'),task('one','s'),task('empty')];
+const select=(organization='',query='')=>filterTasks(tasks,{organization,query},{material:'物料'},catalog).map(t=>t.id);
+test('multi-org tasks match either selection without duplication',()=>{
+ assert.deepEqual(select('s'),['both','one']);assert.deepEqual(select('p'),['both']);
 });
-test('source groups by source link ID across databases, not by database name',()=>{
- assert.equal(taskSourceKey(tasks[0]),taskSourceKey(tasks[1]));
- assert.notEqual(taskSourceKey(tasks[0]),taskSourceKey(tasks[2]));
- assert.deepEqual(ids({source:taskSourceKey(tasks[0])}),['b','a']);
+test('unbound is distinct from all or removed org',()=>{
+ assert.deepEqual(select('unbound'),['empty']);assert.deepEqual(select('gone'),[]);assert.deepEqual(select(),['both','one','empty']);
 });
-test('target groups by target link ID across objects, not by object or account',()=>{
- assert.equal(taskTargetKey(tasks[0]),taskTargetKey(tasks[1]));
- assert.notEqual(taskTargetKey(tasks[0]),taskTargetKey(tasks[2]));
- assert.deepEqual(ids({target:taskTargetKey(tasks[0])}),['b','a']);
- assert.deepEqual(ids({target:taskTargetKey(tasks[2])}),['other']);
+test('search organization name, literal code and source descriptions',()=>{
+ assert.deepEqual(select('s','优品 01 物料 wmm'),['both']);assert.deepEqual(select('','02 ITEM'),['both','one']);
 });
-test('source, target and query combine, clearing restores all tasks',()=>{
- assert.deepEqual(ids({source:taskSourceKey(tasks[0]),target:taskTargetKey(tasks[0]),query:'存货 WMMG'}),['b']);
- assert.deepEqual(ids({source:taskSourceKey(tasks[0]),target:taskTargetKey(tasks[2])}),[]);
- assert.deepEqual(ids({source:'',target:'',query:''}),['b','a','other','draft']);
+test('password and arbitrary user regex are never searched',()=>{
+ for(const q of ['never-search','[','<script>'])assert.deepEqual(select('',q),[]);
 });
-test('search includes explicit link and object names, aliases and account IDs and ignores case',()=>{
- for(const query of ['wmmg','NX 主连接 存货组','ACCOUNT1 WMMG'])assert.deepEqual(ids({query}),['b']);
- for(const query of ['db2 Materials','金蝶主链接 dbo','存货档案 dbo','kd-a dbo'])assert.deepEqual(ids({query}),['a']);
+test('options deduplicate and include code',()=>{
+ assert.deepEqual(taskFilterOptions(tasks,catalog).organizations.map(r=>r.label),['优品 · 01','智能 · 02','未选择组织']);
 });
-test('drafts without links remain filterable even if they have a target object',()=>{
- const options=taskFilterOptions(tasks,connections);
- assert.ok(options.sources.some(o=>o.label==='未绑定来源链接'));assert.ok(options.targets.some(o=>o.label==='未绑定目标链接'));
- assert.deepEqual(ids({source:taskSourceKey(tasks[3]),target:taskTargetKey(tasks[3])}),['draft']);
+test('filter preserves server order, never mutates drafts',()=>{
+ const old=structuredClone(tasks);select('s');assert.deepEqual(old,tasks);assert.notEqual(filterTasks(tasks),tasks);
 });
-test('options deduplicate links by ID, display names and disambiguate name collisions',()=>{
- const options=taskFilterOptions([...tasks,tasks[0]],connections);
- assert.equal(options.sources.length,3);assert.equal(options.targets.length,3);
- assert.equal(options.sources.find(o=>o.value===taskSourceKey(tasks[0])).label,'NX 主连接');
- assert.equal(options.targets.find(o=>o.value===taskTargetKey(tasks[0])).label,'金蝶主链接');
- const duplicates=taskFilterOptions(tasks,{targets:connections.targets.map(t=>({...t,name:'金蝶'}))});
- assert.ok(duplicates.targets.some(o=>o.label==='金蝶 · kd-b'));
- assert.ok(taskFilterOptions(tasks).targets.some(o=>o.label==='kd-a'));
-});
-test('search excludes configuration and treats special characters literally',()=>{
- for(const query of ['not-searchable','[','<script>'])assert.equal(ids({query}).length,0);
-});
-test('stale selections do not silently broaden the result',()=>{
- assert.deepEqual(ids({source:'deleted'}),[]);assert.deepEqual(ids({target:'deleted'}),[]);
- assert.deepEqual(taskFilterOptions([]),{sources:[],targets:[]});
-});
-
 test('legacy form bridge does not restyle Element Plus inner inputs',async()=>{
  const {readFile}=await import('node:fs/promises');
  const css=await readFile(new URL('../src/shared/form-controls.css',import.meta.url),'utf8');
@@ -64,4 +30,11 @@ test('legacy form bridge does not restyle Element Plus inner inputs',async()=>{
  for(const selector of css.split('{').map(part=>part.slice(part.lastIndexOf('}')+1))){
    if(selector.includes(':not(.el-input__inner)'))assert.ok(selector.includes(':not(.el-select__input)'));
  }
+});
+
+
+test('未发布、已启用和已停用不混淆，启用任务仍可有新草稿',()=>{
+ const input=[{id:'A',published_version:1,enabled:true,has_unpublished_changes:true},{id:'B',published_version:1,enabled:false},{id:'C',published_version:null}];
+ const ids=status=>filterTasks(input,{status}).map(t=>t.id);
+ assert.deepEqual(ids('draft'),['A','C']);assert.deepEqual(ids('disabled'),['B']);assert.deepEqual(ids('enabled'),['A']);
 });

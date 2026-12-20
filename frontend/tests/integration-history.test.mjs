@@ -5,7 +5,7 @@ import {integrationLogTaskId,renderIntegrationRecords} from '../src/integration-
 test('execution record keeps real command and both target identities, with readable errors', () => {
   const html=renderIntegrationRecords({items:[{command_id:'cmd-1', kingdee_bill_no:'KD-02', kingdee_fid:'202',
     kingdee_audit_status:'failed', error_code:'REJECT', error_message:'<目标错误>', dedupe_retired:true}]});
-  for(const text of ['data-command-review="cmd-1"','编号：KD-02','内码：202','审核：failed','REJECT','&lt;目标错误&gt;']) assert.ok(html.includes(text),text);
+  for(const text of ['data-command-review="cmd-1"','编号：KD-02','内码：202','审核：失败','REJECT','&lt;目标错误&gt;']) assert.ok(html.includes(text),text);
   assert.doesNotMatch(html,/<目标错误>|限制已解除/);
   assert.doesNotMatch(renderIntegrationRecords({items:[{}]}),/data-command-review/);
 });

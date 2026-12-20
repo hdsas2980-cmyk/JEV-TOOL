@@ -7,8 +7,8 @@ test('integration connection pages expose create actions and generated immutable
   const editor=await readFile(new URL('../src/connection-editor.js',import.meta.url),'utf8');
   assert.match(main,/data-action="new-source-connection"/);
   assert.match(main,/data-action="new-target-connection"/);
-  assert.match(main,/openConnectionEditor\('source', null, reloadCurrentPage\(\)\)/);
-  assert.match(main,/openConnectionEditor\('target', null, reloadCurrentPage\(\)\)/);
+  assert.match(main,/openConnectionEditor\(action==='new-source-connection'\?'source':'target'/);
+  assert.match(main,/organizations:state.data.organizations/);
   assert.match(editor,/createUuid\(\)/);
   assert.match(editor,/field\('连接 ID','id',draft\.id,'readonly'\)/);
   assert.match(editor,/saved\?'':'required'/);

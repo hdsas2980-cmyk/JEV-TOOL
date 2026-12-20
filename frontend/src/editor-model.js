@@ -23,6 +23,9 @@ export function renameSourceAlias(config,index,requestedAlias){
   const replacePath=value=>typeof value==='string'?value.replace(new RegExp(`(^|[^A-Za-z0-9_])${oldAlias.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\.`, 'g'),`$1${alias}.`):value;
   entity.alias=alias===entity.name?'':alias;
   if(config.detail_entity===oldAlias)config.detail_entity=alias;
+  for(const [path,source] of Object.entries(config.target_options?.collection_sources||{})){
+    if(source===oldAlias)config.target_options.collection_sources[path]=alias;
+  }
   for(const join of config.joins||[]){if(join.left_entity===oldAlias)join.left_entity=alias;if(join.right_entity===oldAlias)join.right_entity=alias;}
   const rewrite=(value)=>{
     if(Array.isArray(value)){for(let i=0;i<value.length;i++)value[i]=rewrite(value[i]);return value;}
@@ -41,6 +44,27 @@ export function renameSourceAlias(config,index,requestedAlias){
   }
   return true;
 }
+export function rootOrganizationField(root, fields) {
+  const alias=root?.alias||root?.name;
+  if(!alias)return '';
+  const path=`${alias}.org`.toLowerCase();
+  return fields.find(item=>item.value.toLowerCase()===path)?.value||'';
+}
+
+// Preserve the user's spelling, including the grouping of a top-level OR.
+export function appendOrganizationFilter(text, node, field, name) {
+  const unit=name.trim();
+  if(!field)throw new Error('请在第二步选择含 org 字段的来源主表。');
+  if(!unit||/[,，]/.test(unit))throw new Error('请输入一个组织名称。匹配多个组织请用“或者”连接条件。');
+  const usesOrg=n=>n?.kind==='field'&&[field.toLowerCase(),'org'].includes(String(n.value).toLowerCase())||n?.args?.some(usesOrg);
+  if(usesOrg(node))throw new Error(`已有 ${field} 条件，请在表达式中直接修改；匹配多个组织可用“或者”连接。`);
+  const condition=`组织包含(${field}, ${expressionText({kind:'constant',value:unit})})`;
+  const left=text.trim();
+  if(!left)return condition;
+  const isOr=node?.kind==='logical'&&node.value==='or'||node?.kind==='function'&&node.value==='或者';
+  return `${isOr?`(${left})`:left} 并且 ${condition}`;
+}
+
 // Precedence matches the server parser: OR < AND < comparison < +/- < */ < unary.
 // Keep equal-precedence right branches grouped: arithmetic is not freely associative.
 export function expressionText(node) {
@@ -127,6 +151,13 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
   if(config.execution_mode === 'schedule' && !config.schedule) add('basic','schedule','定时执行需要填写调度规则。');
   if(!config.target_actions?.length) add('basic','target_actions','请选择目标动作链。');
   const entities=config.source_entities || [];
+  const writeback=config.target_options?.nx_writeback;
+  if(writeback){
+    if(!['department','customer','supplier','material_group','material','unit_group','unit','warehouse','purchase_order','purchase_in_stock'].includes(config.target_type))add('basic','target_options/nx_writeback/template_id','该业务单据尚未验证分录来源对应，不能启用 NX 自动回填。');
+    if(!Number.isInteger(writeback.template_id)||writeback.template_id<=0)add('basic','target_options/nx_writeback/template_id','请填写 NX 来源模板的正整数 ID，不是来源表 ID。');
+    if(entities.length&&(entities[0].kind!=='table'||entities[0].schema!=='dbo'||String(entities[0].key||'').toLowerCase()!=='recordid'))add('source','entity-0','NX 回填要求 dbo 实体主表及 RecordID 唯一键。');
+    if(!config.target_options?.org_routes?.length)add('basic','target_options/nx_writeback/template_id','NX 回填要求已配置的组织路由。');
+  }
   if(!entities.length) add('source','source_entities','至少选择一个来源表或视图。');
   if(!['record_id','business_no'].includes(config.target_options?.trigger_selector))add('basic','target_options/trigger_selector','请选择触发参数类型：RecordID 或业务编号。');
   const aliases=entities.map(e=>e.alias || e.name);
@@ -173,6 +204,11 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
     if(!r.target || (!r.use_target_default && !hasExpression(r.expression))) add('mapping',`map-${i}`,`第 ${i+1} 行缺少目标字段或填充表达式；若使用目标默认值请勾选“目标默认值”。`);
     if((config.mappings || []).filter(x=>sameTargetPath(x.target,r.target) && x.scope === r.scope).length > 1) add('mapping',`map-${i}`,`第 ${i+1} 行目标字段重复。`);
   });
+  const branches=collectionRows(config);
+  for(const {path,source} of branches){
+    if(!source||!entities.some(e=>(e.alias||e.name)===source&&e.key))add('mapping','collection',`请为 ${path} 选择带唯一键的明细来源。`);
+  }
+  if(branches.length>1&&config.target_options?.action_options?.delete_missing_entries)add('basic','action_options','多组明细请取消“删除未传入的分录”，保留未传行。');
   if (availableFields) {
     const known=new Set(availableFields.map(value=>String(value).toLowerCase()));
     const invalid=node=>referencedFields(node,sharedVariableNodes).filter(value=>value && !known.has(value.toLowerCase()));
@@ -192,9 +228,28 @@ export function localIssues(config, {type, filterError='', filterPending=false, 
   if(!config.mappings?.length) add('mapping','mappings','至少配置一个字段映射。');
   return issues;
 }
+export function collectionRows(config) {
+  const paths=new Set(),bindings=config.target_options?.collection_sources||{};
+  for(const row of config.mappings||[]){
+    if(row.use_target_default)continue;
+    const target=String(row.target||'');
+    for(const match of target.matchAll(/\[\]\./g)){
+      const path=target.slice(0,match.index+2);
+      if(!['Model.FInStockEntry[].FInStockEntry_Link[]','Model.FPURMRBENTRY[].FPURMRBENTRY_Link[]'].includes(path))paths.add(path);
+    }
+  }
+  const top=[...paths].filter(p=>!p.includes('[].'));
+  if(paths.size===1&&!Object.hasOwn(bindings,top[0]))return [];
+  return [...paths].map(path=>({path,source:bindings[path]??(top.length===1&&path===top[0]?config.detail_entity:'')}));
+}
 export function cleanConfig(config) {
   const cleaned=Object.fromEntries(Object.entries(clone(config)).filter(([key])=>!key.startsWith('__')));
   const options=cleaned.target_options||{};
+  if(options.collection_sources){
+    const active=new Set(collectionRows(cleaned).map(row=>row.path));
+    for(const path of Object.keys(options.collection_sources))if(!active.has(path))delete options.collection_sources[path];
+    if(!Object.keys(options.collection_sources).length)delete options.collection_sources;
+  }
   // RTID is a source filter expression, never a business parameter. Remove legacy
   // storage paths from requests while retaining the expression in filters.
   if(options.business_parameters?.source) delete options.business_parameters.source.rtid;
@@ -259,6 +314,9 @@ export function detachSourceReferences(config, entity, sharedNodes={}) {
   };
   for (const node of config.filters || []) clearFields(node);
   if (tokens.has(config.detail_entity)) {config.detail_entity = ''; counts.detail = true;}
+  for(const [path,source] of Object.entries(config.target_options?.collection_sources||{})){
+    if(tokens.has(source)){delete config.target_options.collection_sources[path];counts.detail=true;}
+  }
   counts.shared=Object.values(sharedNodes).filter(node=>referencedFields(node,sharedNodes).some(uses)).length;
   const clearOptions=(value,path=[])=>{
     if(Array.isArray(value)){value.forEach((item,index)=>clearOptions(item,[...path,String(index)]));return;}
@@ -303,7 +361,7 @@ function billTypeField(type) {
 }
 function billTypeRow(config,type) {
   const field=billTypeField(type);
-  if(type&&!field)return undefined;
+  if(type?.fields?.length&&!field)return undefined;
   return (config.mappings||[]).find(row=>field?sameTargetPath(row.target,field.path):isBillTypePath(row.target));
 }
 export function mappedBillTypeExpression(config,type) {
@@ -312,6 +370,7 @@ export function mappedBillTypeExpression(config,type) {
 }
 export function targetBillType(config,type) {
   const options=config.target_options||{};
+  if(mappedBillTypeExpression(config,type))return '';
   const configured=options.business_parameters?.target?.bill_type || options.route_review?.bill_type;
   if(configured!=null)return configured;
   const row=billTypeRow(config,type);
@@ -351,16 +410,32 @@ export function syncOrganizationMappings(config,{onlyEmpty=false}={}){
     if(onlyEmpty&&hasExpression(row.expression))continue;
     const target=String(row.target||'').toLowerCase();
     if(!ORGANIZATION_TARGET_SUFFIXES.some(suffix=>target.endsWith(suffix)))continue;
-    const expression=code?{kind:'constant',value:code}:source?{kind:'field',value:source}:null;
+    if(row.expression?.kind==='target_parameter'&&row.expression.value==='target.organization:default')continue;
+    const expression=code?{kind:'target_parameter',value:'target.organization:selected'}:source?{kind:'field',value:source}:null;
     if(expression&&(row.use_target_default||JSON.stringify(row.expression)!==JSON.stringify(expression))){row.expression=expression;row.use_target_default=false;updated++;}
   }
   return updated;
+}
+// Called only after explicit confirmation; never during metadata refresh or draft loading.
+export function resetTargetForSwitch(config) {
+  config.mappings=[];
+  config.target_actions=['Save'];
+  const opts=config.target_options??={};
+  for(const key of ['collection_sources','route_review','target_metadata_review','reference_binding',
+    'reference_resolution','target_default_evidence','confirmation_review_binding','confirmation_records',
+    'pending_confirmations'])delete opts[key];
+  opts.action_options={verify_base_data:true};
+  if(opts.business_parameters){
+    delete opts.business_parameters.target;
+    delete opts.business_parameters.mapping;
+  }
 }
 export function setConfigPath(config,path,value,type) {
   const selectingBillType=path==='target_options/route_review/bill_type';
   if(selectingBillType&&mappedBillTypeExpression(config,type))return;
   const assign=(key,val)=>{const parts=key.split('/');let obj=config;for(const part of parts.slice(0,-1))obj=obj[part]??={};obj[parts.at(-1)]=val;};
   if(path==='target_type' && config.target_type && value!==config.target_type){
+    delete config.target_options?.collection_sources;
     // An account's bill-type choices belong to one physical form only.
     // Keep existing mapping expressions visible for explicit review.
     assign('target_options/route_review/bill_type','');
@@ -377,6 +452,11 @@ export function setConfigPath(config,path,value,type) {
     const row=billTypeRow(config,type),field=billTypeField(type);
     if(row)row.expression=value?{kind:'constant',value}:{kind:'field',value:''};
     else if(value&&field)addTargetMappings(config,[field]);
+    const options=type?.bill_types||[], matches=options.filter(item=>String(item.value)===String(value));
+    const mapped=billTypeRow(config,type),label=matches[0]?.label;
+    if(mapped&&value&&type?.form_id&&matches.length===1&&label&&options.filter(item=>item.label===label).length===1){
+      setMappingExpression(config,mapped,{kind:'target_parameter',value:'target.bill_type:'+JSON.stringify([type.form_id,label])});
+    }
   }
   if(path==='target_options/business_parameters/target/organization_code'||path==='target_options/business_parameters/mapping/organization_source_field')syncOrganizationMappings(config);
   const mappedParameterPaths={
@@ -402,6 +482,8 @@ export function confirmationBinding(config){
   return stableValue({
     source_id:config.source_id,source_database:config.source_database,source_entities:config.source_entities,
     joins:config.joins,detail_entity:config.detail_entity,filters:config.filters,
+    ...(options.org_routes?.length?{org_routes:options.org_routes}:{}),
+    ...(Object.keys(options.collection_sources||{}).length?{collection_sources:options.collection_sources}:{}),
     mappings:(config.mappings||[]).map(row=>({target:row.target,scope:row.scope,expression:row.expression,use_target_default:Boolean(row.use_target_default)})),
     target_profile_id:config.target_profile_id,target_account:config.target_account,target_system:config.target_system,
     target_type:config.target_type,target_actions:config.target_actions,

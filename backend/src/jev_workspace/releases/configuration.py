@@ -52,17 +52,17 @@ def replace_bytes(path, raw):
 
 
 @contextmanager
-def managed_edit(path: Path):
+def managed_edit(path: Path, *, accept_revision=None):
     from fastapi import HTTPException
     try:
-        with _managed_edit(path):
+        with _managed_edit(path, accept_revision=accept_revision):
             yield
     except ReleaseError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @contextmanager
-def _managed_edit(path: Path):
+def _managed_edit(path: Path, *, accept_revision=None):
     managed = binding(path)
     if managed is None:
         yield
@@ -70,10 +70,24 @@ def _managed_edit(path: Path):
     controller, initial = managed
     with controller.store.lock():
         profile = controller.profile(initial["name"])
-        original_mode = controller.validate_config(profile)
+        recovering = accept_revision is not None
+        if recovering:
+            if not controller.store.installed or profile["test_only"] or digest(path) != accept_revision:
+                raise ReleaseError("配置文件已改变，请重新读取后保存。")
+            controller.require_stopped(profile)
+            controller.snapshot(profile)
+            if digest(path) != accept_revision:
+                raise ReleaseError("配置文件已改变，请重新读取后保存。")
+        else:
+            original_mode = controller.validate_config(profile)
         before = path.read_bytes()
         try:
             yield
+            if recovering:
+                proposed = controller.copied_profile(profile)
+                controller.validate_config(proposed, hash_check=False)
+                controller.save(proposed | {"config_hash": digest(path), "revision": profile["revision"] + 1})
+                return
             from .controller import env_values
             values = env_values(path)
             proposed = profile | {"host": values.get("JEV_HOST"), "port": int(values.get("JEV_PORT", "0"))}

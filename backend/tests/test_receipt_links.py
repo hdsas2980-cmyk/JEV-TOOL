@@ -84,3 +84,26 @@ def test_update_keeps_existing_link_and_never_appends_duplicate():
         lk.keep_existing_link(row, {lk.ENTITY: [existing, existing]}, 1)
     lk.keep_existing_link(row, current, 1)
     assert row == {"FRealQty": 35}
+
+
+def test_return_link_metadata_and_reverse_binding():
+    meta = {'Id': 'PUR_MRB', 'LinkSet': {'IsNeedLinkTable': True, 'LinkEntitys': [
+        {'ParentEntityKey': 'FPURMRBENTRY', 'Key': lk.RETURN_ENTITY}]}}
+    fields = list(lk.link_fields(meta, [{'path': lk.RETURN_PARENT}]))
+    assert {f['path'] for f in fields} == lk.RETURN_PATHS
+    assert not list(lk.link_fields(meta, [{'path': lk.PARENT}]))
+    original = {'RuleId': 'STK_InStock-PUR_MRB', 'STableName': 'T_STK_INSTOCKENTRY', 'SBillId': 10, 'SId': 20}
+    line = {}
+    for field, value in original.items():
+        lk.put_link(line, lk.RETURN_PREFIX + lk.RETURN_ENTITY + '_F' + field, value, 1)
+    assert list(line) == [lk.RETURN_ENTITY]
+    with pytest.raises(ValueError, match='来源分录内码'):
+        lk.keep_existing_link(line, {lk.RETURN_ENTITY: [dict(original, SId=21)]}, 2, lk.RETURN_ENTITY)
+    lk.keep_existing_link(line, {lk.RETURN_ENTITY: [original]}, 2, lk.RETURN_ENTITY)
+    assert line == {}
+    with pytest.raises(ValueError, match='SourceID'):
+        lk.put_link(line, lk.RETURN_PREFIX + lk.RETURN_ENTITY + '_FSId', 0, 3)
+    cfg = linked()
+    cfg.target_type = 'purchase_return'
+    with pytest.raises(ValueError, match='上游关联'):
+        validate_target(cfg)

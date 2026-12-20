@@ -84,5 +84,5 @@ def test_attendance_log_query_uses_shared_dialect(engine):
     from jev_workspace.core.attendance.storage_dml import AttendanceDmlPlan
     query=AttendanceDmlPlan(engine).recent_jobs(17)
     assert query.params==(17,)
-    assert 'ORDER BY' in query.sql and 'attendance_sync_jobs' in query.sql
+    assert 'ORDER BY' in query.sql and ('JEV_AttendanceSyncJobs' if engine=='mssql' else 'attendance_sync_jobs') in query.sql
     assert ('FETCH NEXT' if engine=='mssql' else 'LIMIT') in query.sql

@@ -18,6 +18,59 @@ ENV_KEYS = ('FREETDSCONF', 'FREETDS', 'TDSHOST', 'TDSPORT', 'TDSVER', 'TDSQUERY'
 MODES = ('verify', 'local-encrypted')
 
 
+# Shared protocol profiles. Business sources keep their configured TDS version;
+# core storage may opt in only on the numeric IPv4 loopback endpoint.
+CORE_KEY = 'JEV_STORAGE_MSSQL_PROFILE'
+STRICT = 'encrypted'
+LOCAL_2012 = 'local-2012'
+SOURCE_TDS = '7.0'
+TDS_VERSIONS = ('7.0', '7.1', '7.2', '7.3', '7.4')
+
+
+def source_options(version=None):
+    version = version or SOURCE_TDS
+    if version not in TDS_VERSIONS:
+        raise ValueError('TDS 版本不受支持。')
+    return {'tds_version': version, 'encryption': 'request'}
+
+
+def encrypted_options():
+    return {'tds_version': '7.4', 'encryption': 'require'}
+
+
+def core_options(saved):
+    profile = saved.get(CORE_KEY, STRICT)
+    if profile == STRICT:
+        return encrypted_options()
+    if profile != LOCAL_2012:
+        raise ValueError('SQL Server 核心库连接策略无效。')
+    if saved.get('JEV_STORAGE_HOST') != '127.0.0.1' or 'JEV_STORAGE_TLS_MODE' in saved:
+        raise ValueError('SQL Server 2012 本机兼容仅允许核心库主机 127.0.0.1，不支持远程或采集连接。')
+    return dict(source_options(), local_compat=True)
+
+
+def profile_note(saved):
+    if saved.get(CORE_KEY) == LOCAL_2012:
+        return '本机兼容 TDS 7.0（不保证加密）。'
+    return '强制加密 TDS 7.4。'
+
+
+@contextmanager
+def isolated_environment():
+    """Only under CONNECT_LOCK: prevent native host/port/protocol overrides."""
+    before = {key: os.environ.get(key) for key in ENV_KEYS}
+    try:
+        for key in ENV_KEYS:
+            os.environ.pop(key, None)
+        yield
+    finally:
+        for key, value in before.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def validate_policy(host, mode, ca_file='', server_name=''):
     if mode not in MODES:
         raise ValueError('SQL Server TLS策略无效。')
@@ -44,8 +97,7 @@ def connection_options(kwargs, *, ca_file, mode='verify', server_name=''):
     validate_policy(host, mode, ca_file, server_name)
     if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,253}', host):
         raise ValueError('SQL Server主机无效。')
-    options['encryption'] = 'require'
-    options['tds_version'] = '7.4'  # Certificate checking must not require SQL Server 2022/TDS8.
+    options.update(encrypted_options())
     port = int(options.get('port', 1433))
     if not 1 <= port <= 65535:
         raise ValueError('SQL Server端口无效。')
@@ -59,20 +111,12 @@ def connection_options(kwargs, *, ca_file, mode='verify', server_name=''):
         ssl.create_default_context(cafile=str(ca))
     with tempfile.TemporaryDirectory(prefix='jev-mssql-tls-') as folder:
         config = Path(folder)/'freetds.conf'
-        text = '[jev_verified]\nhost = '+host+'\nport = '+str(port)+'\ntds version = 7.4\nencryption = require\n'
+        text = (f"[jev_verified]\nhost = {host}\nport = {port}\n"
+                f"tds version = {options['tds_version']}\nencryption = {options['encryption']}\n")
         if mode == 'verify':
             text += 'ca file = '+str(ca).replace('\\','/')+'\ncheck certificate hostname = yes\ncertificate hostname = '+(server_name or host)+'\n'
         config.write_text(text, encoding='utf-8')
-        before = {key:os.environ.get(key) for key in ENV_KEYS}
-        try:
-            for key in ENV_KEYS:
-                os.environ.pop(key, None)
+        with isolated_environment():
             os.environ['FREETDSCONF'] = str(config)
             options['server'] = 'jev_verified'
             yield options
-        finally:
-            for key,value in before.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value

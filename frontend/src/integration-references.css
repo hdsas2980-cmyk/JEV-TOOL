@@ -1,0 +1,62 @@
+/* Integration directory: few connections with long, selectable endpoint values. */
+.page.directory-page {height:100%;min-height:0;overflow:hidden}
+.directory-page > .page-heading {flex-wrap:wrap;flex:none}
+.directory-page .page-actions {flex-wrap:wrap}
+.connection-cards {min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,368px),1fr));gap:var(--space-4);align-content:start;min-width:0}
+.connection-card {min-width:0;display:flex;flex-direction:column;background:var(--color-surface);border:1px solid var(--color-border-strong);border-radius:var(--radius-lg);overflow-wrap:anywhere}
+.connection-card:focus-within,.connection-card:hover {border-color:var(--color-primary-border)}
+.connection-card header,.connection-card footer,.connection-card footer div,.connection-card button {display:flex;align-items:center}
+.connection-card header {padding:var(--space-4);gap:var(--space-3)}
+.connection-card h2 {margin:0;font-size:var(--font-size-lg);font-weight:var(--font-semibold);line-height:var(--font-line-tight);min-width:0;flex:1}
+.connection-symbol {width:var(--size-control);height:var(--size-control);display:grid;place-items:center;background:var(--color-primary-soft);color:var(--color-primary);border-radius:var(--radius-md);flex:none}
+.connection-system,.credential-state,.connection-card dt {color:var(--color-text-secondary);font-size:var(--font-size-sm)}
+.connection-system {max-width:42%}
+.connection-card dl {display:grid;align-content:start;grid-template-columns:max-content minmax(0,1fr);gap:var(--space-2) var(--space-5);margin:0;padding:0 var(--space-4) var(--space-4);flex:1;line-height:var(--font-line)}
+.connection-card dd {margin:0;font-size:var(--font-size-md);min-width:0;user-select:text;white-space:normal;overflow-wrap:anywhere}
+.connection-card dd.connection-address,.connection-card code {font-family:var(--font-mono);font-size:var(--font-size-code);line-height:1.6}
+.connection-card details summary {width:fit-content;color:var(--color-primary-hover);cursor:pointer;font-size:var(--font-size-sm)}
+.connection-card footer {border-top:1px solid var(--color-border);padding:var(--space-2) var(--space-3) var(--space-2) var(--space-4);justify-content:space-between;gap:var(--space-1);flex-wrap:wrap}
+.credential-state {display:inline-flex;align-items:center;gap:var(--space-2)}
+.credential-state::before {content:'';width:var(--size-dot);height:var(--size-dot);border-radius:50%;background:var(--color-text-muted)}
+.credential-state.saved::before {background:var(--color-primary)}
+.connection-card footer div {flex-wrap:wrap;margin-left:auto}
+.connection-card button,.ref-count {gap:var(--space-1);padding:0 var(--space-2);min-height:var(--size-control);color:var(--color-primary-hover);background:none;border:0;border-radius:var(--radius-sm);font-size:var(--font-size-sm);cursor:pointer}
+.connection-card button:is(:hover,:focus-visible),.ref-count:is(:hover,:focus-visible) {background:var(--color-primary-soft)}
+.connection-card [data-connection-action=delete] {color:var(--color-danger-ink);margin-left:var(--space-1)}
+.connection-card [data-connection-action=delete]:is(:hover,:focus-visible) {background:var(--color-danger-soft)}
+.connection-card button:disabled {opacity:.6;cursor:wait}
+.org-card {position:relative}
+.org-card .org-code {font:var(--font-medium) var(--font-size-sm) var(--font-mono);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);color:var(--color-primary-hover);background:var(--color-primary-soft);max-width:45%}
+.org-card .org-open {margin-left:calc(-1 * var(--space-2))}
+.org-card .org-open::after {content:'';position:absolute;inset:0;border-radius:var(--radius-lg)}
+.org-card .org-open:focus-visible::after {outline:2px solid var(--color-focus);outline-offset:-2px}
+.org-card footer div button {position:relative}
+.org-card [data-action=org-delete] {color:var(--color-danger-ink)}
+.org-card [data-action=org-delete]:hover {background:var(--color-danger-soft)}
+/* Only the results scroll. Search, headings, paging and the parent organization stay put. */
+dialog.jev-dialog.org-references[open]:not([data-minimized]) {--dialog-width:510px;inset:0 0 0 auto;margin:0;width:min(510px,100vw);max-width:100vw;min-width:0;height:100dvh;max-height:100dvh;border:0;border-radius:0;display:flex;flex-direction:column;overflow:hidden}
+.org-references .editor-head h2 {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.org-references .refs-filters,.org-references .refs-pagination {display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-4);flex:none}
+.org-references .refs-filters .jev-search {min-width:0;flex:1}
+.org-references [data-sync-all] {flex:none;white-space:nowrap}
+.org-references .refs-filters[hidden] {display:none}
+.org-references .refs-scroll {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;border-block:1px solid var(--color-border);scrollbar-gutter:stable}
+.org-references table {width:100%;table-layout:fixed;border-spacing:0;font-size:var(--font-size-sm)}
+.org-references :is(th,td) {padding:var(--space-1) var(--space-4);text-align:left;height:var(--size-table-row);overflow-wrap:anywhere}
+.org-references th {position:sticky;top:0;background:var(--color-surface-subtle);color:var(--color-text-secondary);font-weight:var(--font-medium);height:var(--size-table-header)}
+.org-references th:last-child {width:160px}
+.org-references td:last-child {white-space:nowrap}
+.org-references [data-sync-ref] {margin-left:var(--space-2)}
+.org-references tr+tr td {border-top:1px solid var(--color-border)}
+.org-references tbody tr:hover {background:var(--color-hover)}
+.org-references td span {display:inline-block;background:var(--color-canvas);color:var(--color-text-secondary);padding:2px 6px;margin-left:var(--space-2);border-radius:var(--radius-sm)}
+.org-references .refs-pagination {flex-wrap:wrap;justify-content:flex-end}
+.org-references .refs-pagination span {margin-right:auto;color:var(--color-text-secondary);font-size:var(--font-size-sm)}
+@media(max-width:640px){
+  .directory-page.page {padding:var(--space-3)}
+  .org-references :is(th,td) {padding-inline:var(--space-2)}
+  .org-references th:last-child {width:132px}
+  .org-references .refs-filters,.org-references .refs-pagination {padding:var(--space-2)}
+  .org-editor .editor-grid.two {grid-template-columns:minmax(0,1fr)}
+}
+dialog.org-references > .editor-head {height:auto;flex:0 0 52px;cursor:default;border-bottom:1px solid var(--color-border)}

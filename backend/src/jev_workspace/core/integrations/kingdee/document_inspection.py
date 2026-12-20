@@ -13,6 +13,7 @@ DOCUMENT_ENTITIES = {
     "stock_gain": "FBillEntry",
     "stock_loss": "FBillEntry",
     'production_return': 'FEntity',
+    "purchase_requisition": "FEntity",
     "purchase_order": "FPOOrderEntry",
     "purchase_in_stock": "FInStockEntry",
     "other_out_stock": "FEntity",
@@ -58,11 +59,12 @@ def document_read_spec(kind, metadata):
     line_fields = {f["Key"].casefold(): f for f in entry["Fields"]}
     if len(head_fields) != len(head["Fields"]) or len(line_fields) != len(entry["Fields"]):
         raise ValueError("元数据存在大小写冲突的字段标识，禁止选择最后一项。")
-    quantity = {"purchase_return": "FRMREALQTY", "stock_count": "FCountQty",
+    quantity = {"purchase_requisition": "FReqQty", "purchase_return": "FRMREALQTY", "stock_count": "FCountQty",
                 "stock_gain": "FGainQty", "stock_loss": "FLossQty"}.get(
         kind, "FQty" if kind in {"purchase_order", "sales_order", "other_out_stock",
                                "transfer", "production_return"} else "FRealQty")
-    for key in ("FBillNo", "FDate", "FDocumentStatus", "FModifyDate"):
+    date_key = "FApplicationDate" if kind == "purchase_requisition" else "FDate"
+    for key in ("FBillNo", date_key, "FDocumentStatus", "FModifyDate"):
         if key.casefold() not in head_fields:
             raise ValueError("单据头关键字段/修改日期缺失，不能降低扫描范围。")
     for key in ("FMaterialId", "FUnitId", quantity):
@@ -70,8 +72,11 @@ def document_read_spec(kind, metadata):
             raise ValueError("分录物料、单位或数量字段缺失，不能降低扫描范围。")
     pk = metadata["PkFieldName"]
     entry_pk = entry["Key"] + "_" + entry["EntryPkFieldName"]
-    header_keys = [pk] + [_query_field(head_fields[k.casefold()]) for k in HEADER_KEYS if k.casefold() in head_fields]
-    detail_keys = DETAIL_KEYS
+    header_fields, detail_keys = HEADER_KEYS, DETAIL_KEYS
+    if kind == "purchase_requisition":
+        header_fields = tuple(k for k in HEADER_KEYS if k != "FDate") + (date_key, "FApplicationOrgId", "FRequestType")
+        detail_keys += (quantity, "FRequireOrgId", "FPurchaseOrgId", "FREQSTOCKUNITID", "FREQSTOCKQTY")
+    header_keys = [pk] + [_query_field(head_fields[k.casefold()]) for k in header_fields if k.casefold() in head_fields]
     if kind == "production_in_stock":
         detail_keys += ("FWorkShopId1", "FInStockType", "FProductNo")
     line_keys = [pk, entry_pk] + [_query_field(line_fields[k.casefold()]) for k in detail_keys if k.casefold() in line_fields]
@@ -83,7 +88,7 @@ def document_read_spec(kind, metadata):
             "required_header_fields": list(dict.fromkeys(required_header)),
             "required_detail_fields": required_detail,
             "entity_key": entry["Key"], "header_fields": header_keys, "detail_fields": line_keys,
-            "missing_optional_header_fields": [k for k in HEADER_KEYS if k.casefold() not in head_fields],
+            "missing_optional_header_fields": [k for k in header_fields if k.casefold() not in head_fields],
             "missing_optional_detail_fields": [k for k in detail_keys if k.casefold() not in line_fields],
             "unscanned_entities": [e["Key"] for e in entities if e not in (head, entry)],
             "scope": "all_headers_and_primary_entries_for_listed_fields_not_all_object_fields"}

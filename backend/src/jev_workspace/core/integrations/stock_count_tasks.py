@@ -34,7 +34,7 @@ def _draft(kind, source_id, database, profile, account, organization, template):
         pair = json.dumps([key, value], ensure_ascii=False, separators=(",", ":"))
         add(path, ExpressionNode("target_parameter", f"target.{category}:{pair}"))
 
-    org = ExpressionNode("target_parameter", f"target.organization:number:{organization}")
+    org = ExpressionNode("target_parameter", "target.organization:default")
     add("Model.FBillNo", parse_expression(f'拼接([IO.toNo], "-{code}")'))
     reference("Model.FBillTypeID.FNumber", "标准" + label, "bill_type")
     add("Model.FStockOrgId.FNumber", org)
@@ -67,6 +67,6 @@ def _draft(kind, source_id, database, profile, account, organization, template):
             f'AND [IOD.{high}] > [IOD.{low}]')], mappings=rows, target_actions=["Save"],
         target_options={"trigger_selector": "record_id", "route_review": {"form_id": form},
                         "action_options": {"verify_base_data": True, "stock_fid_column": slot},
-                        "business_parameters": {"source": {"business_field": "IO.RecordID"}, "target": {"form_id": form}}},
+                        "business_parameters": {"source": {"business_field": "IO.RecordID"}, "target": {"form_id": form, "organization_code": str(organization)}}},
         remark=f"{label}按实盘与账存差额取正值。回填内码拟用 IO.{slot}，发布前确认 NX 回填及库存影响。",
     ).validate()

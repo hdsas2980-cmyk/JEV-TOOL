@@ -9,15 +9,15 @@ function archiveReceipt(value,onSaved){
  const form=dialog.querySelector('form'),output=form.querySelector('output');
  form.onsubmit=async event=>{event.preventDefault();if(!form.reportValidity())return;setBusy(true);try{await request('/v1/collection/public-receipts/archive?run_id='+encodeURIComponent(value.run.id),{method:'POST',body:JSON.stringify({fingerprint:value.fingerprint,confirm:form.elements.confirm.checked,note:form.elements.note.value,target_reviewed:!!form.elements.target_reviewed?.checked})});dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){output.textContent=error.message;}finally{setBusy(false);}};
 }
-export async function openCollectionReceipts(){
- const {dialog}=dialogShell('采集接口回执','<section data-receipt-content></section><output role="status"></output>');
+export async function openCollectionReceipts(domain){
+ const {dialog}=dialogShell('接口回执','<section data-receipt-content></section><output role="status"></output>');
  dialog.classList.add('collection-audit-dialog','collection-receipt-dialog');const content=dialog.querySelector('[data-receipt-content]'),output=dialog.querySelector('output');let detail=null;
  // Search text is not an unsaved business configuration.
  dialog.addEventListener('input',()=>{dialog.dataset.dirty='false';});dialog.addEventListener('change',()=>{dialog.dataset.dirty='false';});
  const navigation=createReceiptNavigator(async location=>{
   output.textContent='正在读取回执…';
   if(location.mode==='detail')return request('/v1/collection/public-receipts/item?run_id='+encodeURIComponent(location.id));
-  const query=new URLSearchParams();for(const key of ['after','run_id'])if(location[key])query.set(key,location[key]);
+  const query=new URLSearchParams();if(domain)query.set('domain',domain);for(const key of ['after','run_id'])if(location[key])query.set(key,location[key]);
   return request('/v1/collection/public-receipts'+(query.size?'?'+query:''));
  },(value,location,back)=>{
   detail=location.mode==='detail'?value:null;content.innerHTML=detail?receiptDetail(value):receiptPage(value,back,location);output.textContent='';

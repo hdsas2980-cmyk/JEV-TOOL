@@ -1,4 +1,4 @@
-"""Explicit metadata-driven immutable event sink on the shared JEV_SC drivers."""
+"""Immutable events and keyed database batches on the shared JEV_SC drivers."""
 import hashlib
 import json
 from contextlib import closing
@@ -178,6 +178,58 @@ class RecordStore(CollectionStore):
     def write_rows(self, namespace, records, key_fields):
         return self._write_records(namespace, "database", records, key_fields, upsert=True)
 
+    def _sqlite_batch(self, cursor, prepared, business_keys, insert, update):
+        """Called under BEGIN IMMEDIATE for distinct, binary-comparable keys only."""
+        names = [c.name for c in business_keys] or [INTERNAL[0]]
+        aliases = [f"k{i}" for i in range(len(names))]
+        collation = " COLLATE BINARY" if business_keys else ""
+        match = " AND ".join(
+            f't.{quoted(name, "sqlite")}{collation}=b.{alias}'
+            for name, alias in zip(names, aliases, strict=True)
+        )
+        # Keep the VALUES side outermost: probe the target index, never scan a
+        # large target once per input chunk. Leave room below 999 bind variables.
+        width = len(names) + 1
+        chunk = 990 // width
+        placeholders = "(" + ",".join(["?"] * width) + ")"
+        previous = {}
+        for start in range(0, len(prepared), chunk):
+            part = prepared[start:start + chunk]
+            params = []
+            for index, (event_key, _, _, keys) in enumerate(part, start):
+                params.append(index)
+                params.extend(keys if business_keys else (event_key,))
+            values = ",".join([placeholders] * len(part))
+            cursor.execute(
+                f'WITH _jev_batch(n,{",".join(aliases)}) AS (VALUES {values}) '
+                f'SELECT b.n,t._jev_payload_hash,t._jev_event_key FROM _jev_batch b '
+                f'CROSS JOIN {self.table} t WHERE {match}', params)
+            for index, digest, event_key in cursor.fetchall():
+                previous[index] = (digest, event_key)
+
+        inserts, updates = [], []
+        collected_at = datetime.now(UTC).isoformat()
+        for index, (event_key, digest, values, _) in enumerate(prepared):
+            old = previous.get(index)
+            if old is None:
+                inserts.append((*values, event_key, digest, collected_at))
+            elif old[0] != digest:
+                updates.append((*values, digest, collected_at, old[1]))
+        if updates:
+            cursor.executemany(update, updates)
+            if cursor.rowcount != len(updates):
+                raise CollectionError("目标批量更新影响行数不符，已回滚。")
+        if inserts:
+            prefix, row_sql = insert.rsplit(" VALUES ", 1)
+            chunk = 990 // len(inserts[0])
+            for start in range(0, len(inserts), chunk):
+                part = inserts[start:start + chunk]
+                sql = prefix + " VALUES " + ",".join([row_sql] * len(part))
+                cursor.execute(sql, tuple(value for row in part for value in row))
+                if cursor.rowcount != len(part):
+                    raise CollectionError("目标批量插入影响行数不符，已回滚。")
+        return len(inserts), len(updates), len(prepared) - len(inserts) - len(updates)
+
     def _write_records(self, namespace, topic, records, event_keys, *, upsert):
         if not isinstance(namespace, str) or not namespace or len(namespace) > 160 or not isinstance(topic, str) or len(topic.encode()) > 4096:
             raise CollectionError("来源命名空间或主题无效。")
@@ -186,6 +238,10 @@ class RecordStore(CollectionStore):
         business_keys = self.schema.key_columns()
         if business_keys and not upsert:
             raise CollectionError("目标业务唯一键仅用于数据库按键更新，不修改旧事件去重语义。")
+        fingerprint = self.schema.fingerprint()
+        encode_raw = json.JSONEncoder(sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode
+        encode = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode
+        key_indexes = [i for i, column in enumerate(self.schema.columns) if column.unique_key]
         prepared = []
         total_bytes = 0
         try:
@@ -193,21 +249,21 @@ class RecordStore(CollectionStore):
                 if not isinstance(row, dict):
                     raise TypeError()
                 projected = self.schema.project(row)
-                keys = ([projected[self.schema.columns.index(c)] for c in business_keys]
+                keys = ([projected[i] for i in key_indexes]
                         if business_keys else [row[key] for key in event_keys])
                 if any(value is None or value == "" or isinstance(value, (bool, dict, list)) or not isinstance(value, (str, int)) for value in keys):
                     raise ValueError()
                 # Preserve legacy source identity/hash exactly. New key identity is
                 # post-conversion and table-scoped, while SQL equality follows the
                 # target's collation and unique constraint (not a Python guess).
-                raw = json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                raw = encode_raw(row)
                 size = len(raw.encode())
                 total_bytes += size
                 if size > 65536 or total_bytes > 2_000_000:
                     raise ValueError()
-                canonical = json.dumps(projected, ensure_ascii=False, allow_nan=False, separators=(",", ":")) if business_keys else raw
-                identity = json.dumps(["target-key-v1", self.schema.table, keys] if business_keys else [namespace, topic, keys], ensure_ascii=False, separators=(",", ":"))
-                prepared.append((hashlib.sha256(identity.encode()).hexdigest(), hashlib.sha256((self.schema.fingerprint() + canonical).encode()).hexdigest(), projected, keys))
+                canonical = encode(projected) if business_keys else raw
+                identity = encode(["target-key-v1", self.schema.table, keys] if business_keys else [namespace, topic, keys])
+                prepared.append((hashlib.sha256(identity.encode()).hexdigest(), hashlib.sha256((fingerprint + canonical).encode()).hexdigest(), projected, keys))
         except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
             raise CollectionError("事件字段或稳定键不符合目标契约，未写入本批记录。") from None
         if self.engine == "sqlite" and not self.path.is_file():
@@ -238,22 +294,41 @@ class RecordStore(CollectionStore):
                         select = "SELECT " + hash_column + "," + key_column + " FROM " + self.table + " WHERE " + " AND ".join(
                             quoted(c.name, self.engine) + " COLLATE " + quoted(collation, self.engine) + "=" + marker
                             for c, collation in zip(business_keys, collations, strict=True))
-                    for event_key, digest, values, keys in prepared:
-                        cursor.execute(select, tuple(keys) if business_keys else (event_key,))
-                        previous = cursor.fetchone()
-                        if previous:
-                            if business_keys:
+                    # Non-binary equality, triggers and repeated input keys require
+                    # ordered reads of our own writes. Preserve external driver locks.
+                    bulk = (upsert and self.engine == "sqlite" and len(prepared) > 1
+                            and all(c == "BINARY" for c in collations or ())
+                            and len({row[0] for row in prepared}) == len(prepared))
+                    if bulk:
+                        cursor.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name=? COLLATE NOCASE LIMIT 1",
+                                       (self.schema.table,))
+                        bulk = cursor.fetchone() is None
+                    if bulk:
+                        inserted, updated, duplicates = self._sqlite_batch(cursor, prepared, business_keys, insert, update_sql)
+                    else:
+                        seen = {}
+                        for event_key, digest, values, keys in prepared:
+                            cursor.execute(select, tuple(keys) if business_keys else (event_key,))
+                            previous = cursor.fetchone()
+                            if previous and business_keys:
                                 event_key = previous[1]
-                            if previous[0] != digest and upsert:
-                                cursor.execute(update_sql, tuple(values) + (digest, datetime.now(UTC).isoformat(), event_key))
-                                updated += 1
+                            if business_keys and seen.setdefault(event_key, digest) != digest:
+                                raise CollectionError("本批多条记录映射到同一目标业务键且内容冲突，已回滚。")
+                            if previous:
+                                if previous[0] != digest and upsert:
+                                    cursor.execute(update_sql, tuple(values) + (digest, datetime.now(UTC).isoformat(), event_key))
+                                    if self.engine == "sqlite" and cursor.rowcount != 1:
+                                        raise CollectionError("目标更新影响行数不符，已回滚。")
+                                    updated += 1
+                                    continue
+                                if previous[0] != digest:
+                                    raise CollectionError("同一事件键对应不同内容，请核对来源；本批已回滚，未覆盖历史事件。")
+                                duplicates += 1
                                 continue
-                            if previous[0] != digest:
-                                raise CollectionError("同一事件键对应不同内容，请核对来源；本批已回滚，未覆盖历史事件。")
-                            duplicates += 1
-                            continue
-                        cursor.execute(insert, tuple(values) + (event_key, digest, datetime.now(UTC).isoformat()))
-                        inserted += 1
+                            cursor.execute(insert, tuple(values) + (event_key, digest, datetime.now(UTC).isoformat()))
+                            if self.engine == "sqlite" and cursor.rowcount != 1:
+                                raise CollectionError("目标插入影响行数不符，已回滚。")
+                            inserted += 1
                     db.commit()
                 except Exception:
                     db.rollback()

@@ -109,20 +109,20 @@ test('Escape respects busy, dirty and nested modal ownership',()=>{assert.equal(
 
 test('rapid Back then another menu queues the newer intent until history settles',async()=>{
   const win=browser();const immediate=win.history.back.bind(win.history);let release;win.history.back=()=>{release=immediate;};
-  const nav=createNavigation({window:win});nav.navigate({module:'collection',context:'tasks'});nav.navigate({module:'collection',context:'runs'});
+  const nav=createNavigation({window:win});nav.navigate({module:'sync',context:'tasks'});nav.navigate({module:'sync',context:'runs'});
   nav.back();nav.navigate({module:'integration',context:'tasks'});assert.equal(nav.route.context,'runs');release();await Promise.resolve();assert.equal(nav.route.module,'integration');assert.equal(nav.route.context,'tasks');
 });
 
 test('long lists remain scrollable below the persistent return strip',()=>{const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');assert.match(css,/\.content-area \{ flex:1 1 auto; min-height:0; height:auto; overflow:auto;/);});
 
  test('collection keeps five menus and an accessible admin child route',()=>{
- assert.deepEqual(modules.collection.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
- assert.deepEqual(parseRoute('#collection/principals'),{module:'collection',context:'principals'});
- assert.equal(routeLabel({module:'collection',context:'principals'}),'采集账户');
- assert.deepEqual(parentRoute({module:'collection',context:'principals'}),{module:'collection',context:'sources'});
+ assert.deepEqual(modules.sync.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
+ assert.deepEqual(parseRoute('#collection/principals'),{module:'sync',context:'principals'});
+ assert.equal(routeLabel({module:'sync',context:'principals'}),'业务账户授权');
+ assert.deepEqual(parentRoute({module:'sync',context:'principals'}),{module:'sync',context:'sources'});
  for(const alias of ['applications','databases'])assert.equal(parseRoute('#collection/'+alias).context,'sources');
  const win=browser('#collection/sources');const nav=createNavigation({window:win});
- nav.navigate({module:'collection',context:'principals'});assert.equal(nav.route.context,'principals');
+ nav.navigate({module:'sync',context:'principals'});assert.equal(nav.route.context,'principals');
  nav.back();assert.equal(nav.route.context,'sources');
  });
 
@@ -218,9 +218,9 @@ test('same-route pending reads coalesce but cleared or settled reads do not', as
 });
 
 test('service navigation keeps endpoint documentation last and integration journey ordered',()=>{
-  assert.deepEqual(modules.integration.nav.map(([key])=>key),['sources','targets','tasks','logs','overview']);
-  assert.deepEqual(modules.integration.nav.map(([,label])=>label),['来源链接','目标链接','任务列表','任务日志','接口说明']);
-  assert.deepEqual(modules.collection.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
-  assert.equal(modules.collection.nav.at(-1)[1],'接口说明');
+  assert.deepEqual(modules.integration.nav.map(([key])=>key),['organizations','sources','targets','tasks','logs','overview']);
+  assert.deepEqual(modules.integration.nav.map(([,label])=>label),['组织管理','来源链接','目标链接','任务列表','任务日志','接口说明']);
+  assert.deepEqual(modules.sync.nav.map(([key])=>key),['sources','targets','tasks','runs','apis']);
+  assert.equal(modules.sync.nav.at(-1)[1],'接口说明');
   assert.equal(modules.ocr.nav.at(-1)[1],'接口说明');
 });

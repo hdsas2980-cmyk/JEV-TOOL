@@ -1,4 +1,5 @@
 """Isolated browser regression. After npm run build, run with Python Playwright + Chromium."""
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,7 +42,7 @@ def run(browser, base):
             '/v1/workspace/status': dict(ready=True),
             '/v1/gateway/status': dict(enabled=True),
             '/v1/gateway/workspace': GATEWAY,
-            '/v1/collection/permissions': dict(role='collection', owner=False, grants=[]),
+            '/v1/collection/permissions': dict(role='collection', owner=False, domains=['sync'], grants=[]),
         }.get(url.path, dict(items=[]))
         return route.fulfill(json=data)
 
@@ -103,9 +104,9 @@ def run(browser, base):
     expect(page.locator('h1').filter(has_text='接口管理')).to_be_visible()
     role = 'collection'
     page.goto(base + '/?role=collection#gateway/sources')
-    expect(page).to_have_url(base + '/?role=collection#collection/tasks')
+    expect(page).to_have_url(base + '/?role=collection#sync/tasks')
     page.get_by_role('button', name='打开导航').click()
-    expect(drawer.get_by_role('link', name='采集服务', exact=True)).to_be_visible()
+    expect(drawer.get_by_role('link', name='数据同步', exact=True)).to_be_visible()
     expect(drawer.locator('[data-shell-group=gateway]')).to_have_count(0)
     assert not errors, errors
     assert not writes, writes
@@ -141,6 +142,8 @@ def run_integration_history(browser, base):
             '/v1/workspace/dashboard': dict(modules=[dict(key='integration', name='集成服务', state='ready', resources=[dict(label='投递总数', value=2)])]),
             '/v1/integration/tasks': dict(items=[dict(id='task-1', name='采购订单测试', enabled=True,
                                                      revision=5, version=4, published_version=4)]),
+            '/v1/integration/organizations': dict(items=[]),
+            '/v1/collection/runs': dict(items=[]),
             '/v1/integration/sources': dict(items=[]),
             '/v1/integration/targets': dict(items=[]),
             '/v1/integration/logs': dict(items=[
@@ -157,7 +160,7 @@ def run_integration_history(browser, base):
             '/v1/collection/adapters': dict(items=[]),
             '/v1/collection/tasks': dict(items=[]),
             '/v1/collection/resources': dict(items=[]),
-            '/v1/collection/permissions': dict(role='collection', owner=False, grants=[]),
+            '/v1/collection/permissions': dict(role='collection', owner=False, domains=['sync'], grants=[]),
         }.get(url.path)
         if data is None:
             blocked.append((method, url.path))
@@ -201,7 +204,7 @@ def run_integration_history(browser, base):
     before = len([row for row in seen if row[1] == records])
     role = 'collection'
     page.goto(base + '/?role=collection#integration/records?task=task-1')
-    expect(page).to_have_url(base + '/?role=collection#collection/tasks')
+    expect(page).to_have_url(base + '/?role=collection#sync/tasks')
     assert len([row for row in seen if row[1] == records]) == before
     assert len([row for row in seen if row[1] == command + '/review']) == 1
     posts = [row for row in seen if row[0] == 'POST']
@@ -218,7 +221,7 @@ def main():
         thread.start()
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch()
+                browser = playwright.chromium.launch(channel=os.environ.get('JEV_BROWSER_CHANNEL') or None)
                 base = 'http://127.0.0.1:' + str(server.server_port)
                 run(browser, base)
                 run_integration_history(browser, base)

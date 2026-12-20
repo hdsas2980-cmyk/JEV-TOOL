@@ -7,7 +7,7 @@ import {request} from '../api.js';
 import {confirmAction} from '../component-library.js';
 import {dialogShell} from './dialog.js';
 import {attachSchemaEditor,schemaEditorMarkup,fieldRow} from './schema-editor.js';
-import {databaseConnection,databaseDraft,databasePollingNotice,suggestedColumns,usableKeys} from './database-model.js';
+import {databaseProgressPath,databaseResultSummary,databaseTime,databaseConnection,databaseDraft,databasePollingNotice,suggestedColumns,usableKeys} from './database-model.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const field=(label,name,extra='')=>'<label>'+label+'<input name="'+name+'" '+extra+'></label>';
 const options=items=>items.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join('');
@@ -23,7 +23,7 @@ export function openDatabaseResource(data,item,onSaved){
 }
 export function openDatabaseDraft(data,item,onSaved,checkpoint=null){
  if(item?.draft?.source?.query||checkpoint?.editor?.values?.read_method==='sql')return import('./sql-query-editor.js').then(module=>module.openSqlDatabaseDraft(data,item,onSaved,checkpoint));
- const {dialog,setBusy}=dialogShell(item?.id?'编辑数据库采集草稿':'新建数据库采集草稿','<form class="collection-form">'+field('任务名称','name','required maxlength="100"')+'<label>来源连接<select name="source_ref" required><option value="">选择只读数据库来源</option>'+options(data.resources?.databases||[])+'</select></label><div class="wide collection-toolbar"><button type="button" class="button secondary" data-tables>发现来源表</button><span data-table-note></span></div><label>来源表<select name="discovered_table"><option value="">先发现来源表</option></select></label><div class="collection-toolbar"><button type="button" class="button secondary" data-describe>发现字段与唯一索引</button></div>'+field('来源命名空间','namespace','required')+field('来源表名','source_table','required')+'<section class="wide"><div class="panel-heading"><h3>读取字段</h3><button type="button" class="button secondary" data-map>按所选字段生成目标映射</button></div><div class="collection-db-columns" data-columns>请先发现字段。</div></section><label>来源分页唯一键<select name="key_fields" required><option value="">请先发现唯一索引</option></select></label><label>采集方式<select name="mode"><option value="full">全量轮询（按键更新，不删除目标）</option><option value="incremental">增量轮询（水位 + 唯一键）</option></select></label><label>增量水位字段<select name="watermark"><option value="">请选择非空、单调推进的字段</option></select></label>'+field('每批记录数','batch_size','type="number" min="1" max="1000" required value="500"')+field('无时区时间的UTC偏移（分钟）','naive_utc_offset_minutes','type="number" min="-720" max="840" required value="480"')+scheduleFields+'<label>目标存储<select name="target_ref" required><option value="">选择目标存储</option>'+options(data.resources?.targets||[])+'</select></label>'+field('目标表名','target_table','required pattern="[A-Za-z][A-Za-z0-9_]*" maxlength="64"')+schemaEditorMarkup+'<label class="wide collection-db-ack"><input type="checkbox" name="acknowledge_polling_limits" required><span>'+esc(databasePollingNotice)+'</span></label><output class="wide" role="status"></output><footer class="wide"><button class="button secondary" type="button" data-row-preview>预览来源记录</button><button class="button primary" type="submit">保存草稿</button></footer></form>');
+ const {dialog,setBusy}=dialogShell(item?.id?'编辑同步草稿':'新建同步草稿','<form class="collection-form">'+field('任务名称','name','required maxlength="100"')+'<label>来源连接<select name="source_ref" required><option value="">选择只读数据库来源</option>'+options(data.resources?.databases||[])+'</select></label><div class="wide collection-toolbar"><button type="button" class="button secondary" data-tables>发现来源表</button><span data-table-note></span></div><label>来源表<select name="discovered_table"><option value="">先发现来源表</option></select></label><div class="collection-toolbar"><button type="button" class="button secondary" data-describe>发现字段与唯一索引</button></div>'+field('来源命名空间','namespace','required')+field('来源表名','source_table','required')+'<section class="wide"><div class="panel-heading"><h3>读取字段</h3><button type="button" class="button secondary" data-map>按所选字段生成目标映射</button></div><div class="collection-db-columns" data-columns>请先发现字段。</div></section><label>来源分页唯一键<select name="key_fields" required><option value="">请先发现唯一索引</option></select></label><label>同步方式<select name="mode"><option value="full">全量轮询（按键更新，不删除目标）</option><option value="incremental">增量轮询（水位 + 唯一键）</option></select></label><label>增量水位字段<select name="watermark"><option value="">请选择非空、单调推进的字段</option></select></label>'+field('每批记录数','batch_size','type="number" min="1" max="1000" required value="500"')+field('无时区时间的UTC偏移（分钟）','naive_utc_offset_minutes','type="number" min="-720" max="840" required value="480"')+scheduleFields+'<label>目标连接<select name="target_ref" required><option value="">选择目标连接</option>'+options(data.resources?.targets||[])+'</select></label>'+field('目标表名','target_table','required pattern="[A-Za-z][A-Za-z0-9_]*" maxlength="64"')+schemaEditorMarkup+'<label class="wide collection-db-ack"><input type="checkbox" name="acknowledge_polling_limits" required><span>'+esc(databasePollingNotice)+'</span></label><output class="wide" role="status"></output><footer class="wide"><button class="button secondary" type="button" data-row-preview>预览来源记录</button><button class="button primary" type="submit">保存草稿</button></footer></form>');
  dialog.classList.add('collection-schema-dialog');const form=dialog.querySelector('form'),output=form.querySelector('output'),draft=item?.draft;
  if(!item?.id){const switcher=document.createElement('button');switcher.type='button';switcher.className='button secondary wide';switcher.textContent='改用 SQL 查询';form.prepend(switcher);switcher.onclick=async()=>{if(dialog.dataset.dirty==='true'&&!await confirmAction({title:'切换SQL读取',message:'当前未保存的表读取配置不会带入SQL编辑器，已有暂存保持不变。',confirmText:'切换读取方式'}))return;dialog.dataset.dirty='false';dialog.close();const module=await import('./sql-query-editor.js');module.openSqlDatabaseDraft(data,null,onSaved);};}
 
@@ -45,10 +45,52 @@ export function openDatabaseDraft(data,item,onSaved,checkpoint=null){
  const saveDraft=attachDraftWorkflow({form,dialog,setBusy,data,item,checkpoint,kind:'database.reader',onSaved,targetNames:['target_ref','target_table'],sourceColumns:()=>metadata?selected():(checkpoint?.editor.source_columns||draft?.source.columns||[]),source:()=>{if(reading)throw new Error('请等待元数据读取完成。');const v=Object.fromEntries(new FormData(form));v.columns=selected();v.acknowledge_polling_limits=form.elements.acknowledge_polling_limits.checked;return databaseDraft(v,metadata,[]).source;}});
  form.onsubmit=async e=>{e.preventDefault();try{if(reading)throw new Error('元数据读取尚未完成，请稍后保存。');const values=Object.fromEntries(new FormData(form));values.columns=selected();values.acknowledge_polling_limits=form.elements.acknowledge_polling_limits.checked;const definition=databaseDraft(values,metadata,getColumns());setBusy(true);await saveDraft(definition);dialog.dataset.dirty='false';dialog.close();onSaved();}catch(error){output.textContent=error.message;}finally{setBusy(false);sync();form.querySelector('.collection-schema').dispatchEvent(new Event('change'));}};
 }
-export async function openDatabaseProgress(data,item,onSaved){
- if(!item)return;const {dialog,setBusy}=dialogShell('数据库采集进度','<div class="collection-form"><p class="wide" data-summary>正在读取…</p><p class="wide collection-hint">重置不会删除目标记录；会清除未完成扫描和水位，下次从头读取。须先停止执行并停用计划。修改来源/目标请复制新任务，不要借重置混用旧数据。</p><output class="wide" role="status"></output><footer class="wide"><button class="button secondary" data-reset disabled>重置进度</button></footer></div>');
- const url='/v1/collection/tasks/progress?identifier='+encodeURIComponent(item.id),output=dialog.querySelector('output'),button=dialog.querySelector('[data-reset]');button.hidden=!allows(data.permissions,'task.execute','tasks',item.id);
- try{const result=await request(url);if(!dialog.isConnected)return;dialog.querySelector('[data-summary]').textContent='进度 r'+result.revision+' · '+(result.has_watermark?'已有水位':'尚无水位')+' · '+(result.unfinished_scan?'有未完成扫描，执行后续读':'无未完成扫描')+' · '+(result.updated_at||'尚未执行');button.disabled=!!item.schedule_enabled;if(item.schedule_enabled)output.textContent='请返回任务列表停用计划。';button.onclick=async()=>{if(!await confirmAction({title:'重置采集进度',message:'目标记录保留，下次重新扫描来源。确认已停止任务并核对数据边界？',confirmText:'确认重置',tone:'warning'}))return;setBusy(true);try{await post(url+'/reset',{expected_revision:data.tasks.revision,progress_revision:result.revision,confirm:true});dialog.close();onSaved();}catch(error){output.textContent=error.message+' 请关闭并重新查看进度。';button.hidden=true;}finally{setBusy(false);}};}catch(error){if(dialog.isConnected)output.textContent=error.message;}
+export async function openDatabaseProgress(data, item, onSaved) {
+  if (!item || !allows(data.permissions, 'read', 'tasks', item.id)) return;
+  const {dialog, setBusy} = dialogShell('同步进度与水位', `<div class="collection-form">
+    <strong class="wide">${esc(item.draft.name)}</strong>
+    <p class="wide" data-summary>正在读取…</p><p class="wide" data-counts></p>
+    <p class="wide collection-hint">重置会清除未完成扫描和水位，下次从头读取，不删除目标记录。修改来源或目标请复制为新任务。</p>
+    <output class="wide" role="status"></output><footer class="wide"><button class="button secondary" data-reset hidden disabled>重置进度</button></footer></div>`);
+  const output = dialog.querySelector('output'), button = dialog.querySelector('[data-reset]');
+  const controller = new AbortController();
+  dialog.addEventListener('close', () => controller.abort(), {once:true});
+  try {
+    const result = await request(databaseProgressPath(item.id), {signal:controller.signal});
+    if (!dialog.isConnected) return;
+    dialog.querySelector('[data-summary]').textContent = [
+      `进度 r${result.revision}`, result.has_watermark ? '已有水位' : '尚无水位',
+      result.unfinished_scan ? '有未完成扫描，下次执行续读' : '无未完成扫描',
+      result.updated_at ? `更新于 ${databaseTime(result.updated_at)}（北京时间）` : '暂无更新',
+    ].join(' · ');
+    const counts = databaseResultSummary(result.last_result);
+    dialog.querySelector('[data-counts]').textContent = counts ? `上次记录的结果：${counts}` : '';
+    if (!allows(data.permissions, 'task.execute', 'tasks', item.id)) return;
+    button.hidden = false;
+    const active = data.runs?.items?.some(r => r.task_id === item.id && ['queued','running','cancelling'].includes(r.status));
+    if (item.schedule_enabled || active) {
+      output.textContent = '请先停止执行并停用计划，再重新查看进度。';
+      return;
+    }
+    button.disabled = false;
+    button.onclick = async () => {
+      if (!await confirmAction({title:'重置同步进度',message:`${item.draft.name}：保留目标记录，下次重新扫描来源。确认已停止任务并核对数据边界？`,confirmText:'确认重置',tone:'warning'}) || !dialog.isConnected) return;
+      setBusy(true);
+      try {
+        await post(databaseProgressPath(item.id, true), {expected_revision:data.tasks.revision,progress_revision:result.revision,confirm:true});
+        dialog.close();
+        onSaved();
+      } catch (error) {
+        output.textContent = error.message + ' 请关闭并重新查看进度。';
+        button.hidden = true;
+      } finally { setBusy(false); }
+    };
+  } catch (error) {
+    if (dialog.isConnected) {
+      dialog.querySelector('[data-summary]').textContent = '读取进度失败';
+      output.textContent = error.message;
+    }
+  }
 }
 
 export function openDatabasePreview(revision,source,schema=null){

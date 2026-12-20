@@ -54,13 +54,27 @@ def _require_bound_catalog(field_catalog: dict[str, Any] | None, config) -> dict
     return field_catalog
 
 
+DEFAULT_ORG = "target.organization:default"
+
+
+def _default_organization(config, organizations):
+    selected = config.target_options.get("business_parameters", {}).get("target", {}).get("organization_code")
+    if str(selected or "").strip():
+        return _selected_organization(config)
+    if not organizations or len(organizations) != 1 or not organizations[0].get("number"):
+        raise ValueError("当前账套没有唯一可用的默认组织，请在任务中选择目标组织，或核对连接用户组织权限。")
+    return str(organizations[0]["number"])
+
+
 def resolve_target_parameter(key: str, config, field_catalog: dict[str, Any] | None, organizations=None) -> str:
     if key.startswith("jev:"):
         name = key[4:]
         if name not in JEV_GLOBAL_PARAMETER_VALUES:
             raise ValueError(f"JEV全局参数身份不存在：{name}")
         return JEV_GLOBAL_PARAMETER_VALUES[name]
-    if key == "target.organization:selected":
+    if key == DEFAULT_ORG:
+        number = _default_organization(config, organizations)
+    elif key == "target.organization:selected":
         number = _selected_organization(config)
     elif key.startswith("target.organization:number:"):
         number = key[len("target.organization:number:"):]
@@ -119,6 +133,10 @@ def parameter_values_for_preview(config, field_catalog: dict[str, Any] | None, o
         if len(matches) != 1:
             raise ValueError(f"当前目标账套组织编码 {org_number} 缺失或不唯一，拒绝使用旧账套值。")
         values["__target_parameter__:target.organization:selected"] = org_number
+    if org_number or (organizations and len(organizations) == 1 and organizations[0].get("number")):
+        values["__target_parameter__:" + DEFAULT_ORG] = _default_organization(config, organizations)
+    elif _uses_parameter_prefix(config, (DEFAULT_ORG,)):
+        _default_organization(config, organizations)
     for item in organizations or []:
         number = str(item.get("number") or "")
         if number:
@@ -131,7 +149,10 @@ def parameter_values_for_preview(config, field_catalog: dict[str, Any] | None, o
         form_id, label = str(catalog.get("form_id") or ""), str(item.get("label") or "").strip()
         if form_id and label:
             key = "target.bill_type:" + json.dumps([form_id, label], ensure_ascii=False, separators=(",", ":"))
-            values[f"__target_parameter__:{key}"] = str(item.get("value") or "")
+            slot = f"__target_parameter__:{key}"
+            if slot in values or not str(item.get("value") or "").strip():
+                raise ValueError(f"当前目标账套单据类型“{label}”编码为空或名称不唯一，请核对目标单据类型目录。")
+            values[slot] = str(item["value"])
     for kind, key_name in (("target.enum", "enum_parameters"), ("target.reference", "reference_parameters")):
         for parameter in catalog.get(key_name, []) or []:
             path = str(parameter.get("path", ""))
@@ -152,6 +173,9 @@ def _uses_parameter_prefix(config, prefixes: tuple[str, ...]) -> bool:
     """Inspect only execution expressions, not editor text or omitted defaults."""
     from jev_workspace.core.integrations.configuration import IntegrationConfig
     value = config.to_dict() if isinstance(config, IntegrationConfig) else config
+
+    if not isinstance(value, dict):
+        return False
 
     def visit(node):
         if isinstance(node, dict):

@@ -21,7 +21,17 @@ def module(gateway, monkeypatch):
     return gateway, service, task, "/g/modules/collection/run"
 
 
-def test_gateway_published_trigger_and_durable_status(module):
+def test_gateway_published_trigger_and_durable_status(module, monkeypatch):
+    import jev_workspace.app as workspace_app
+    calls = []
+    classify = workspace_app.business_module
+
+    def capture(path, method, source_kind=None):
+        if path.startswith("/g/modules/collection/"):
+            calls.append((method, source_kind))
+        return classify(path, method, source_kind)
+
+    monkeypatch.setattr(workspace_app, "business_module", capture)
     client, service, task, path = module
     catalog = client.get("/v1/gateway/actions").json()
     assert catalog["enabled"] and len([item for item in catalog["items"] if item["module"] == "collection"]) == 2
@@ -36,6 +46,7 @@ def test_gateway_published_trigger_and_durable_status(module):
     status = client.get("/g/modules/collection/status?run_id=" + first.json()["run"]["id"])
     assert status.status_code == 200 and status.json()["run"]["status"] == "completed"
     assert len(service.runs()) == 1
+    assert calls == [(method, "dingtalk.attendance") for method in ("POST", "POST", "GET")]
 
 
 @pytest.mark.parametrize("body", [

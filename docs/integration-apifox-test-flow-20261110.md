@@ -1,4 +1,4 @@
-# JEV 集成任务 Apifox 回归流程（2026-12-14）
+# JEV 集成任务 Apifox 回归流程（2026-12-18）
 
 > 本文取代 2026-11-12 旧版流程。旧版 API-Key 换短期令牌、URL access_token 及旧 NX 外部路径均已停用。当前接口契约见 `integration-nx-apifox.openapi.json`。
 
@@ -19,7 +19,7 @@
 ## 全任务清单建立规则
 
 - 从 JEV 已认证管理接口或当前运行库的只读快照核对任务 ID、名称、发布版本、启用状态、目标类型和触发方式。
-- 真实投递须先核对授权测试目标和来源隔离配置。已发布但停用的任务仅在隔离副本中启用。未发布草稿校验 HTTP 409 和 `new_dispatch_started=false`。
+- 真实投递须先核对授权测试目标和来源隔离配置。已发布但停用的任务仅在隔离副本中启用。未发布草稿校验 HTTP 200、`success=false` 和 `details.new_dispatch_started=false`。
 - 每项业务投递使用独立的新样本。同一 RecordID 再次调用仍是新的写请求；已有 kdCode 时默认更新原单。仅新建场景建议显式传 `operation=insert`。
 - 源记录经目标查重确认不存在，且来源数据完整、引用有效后才执行。来源样本不足时先按已批准的隔离回归流程复制/构造，不能改正式单或仅换 RecordID。
 - 为每个任务创建可独立运行的 Apifox 场景；一个任务成功后核对投递动作、目标内码/单号、字段回读、审核身份与真实金蝶状态。基础资料按目标实际操作校验；不可把不适用的审核流程算作失败或伪称审核成功。
@@ -43,10 +43,14 @@ NX新增记录没有金蝶内码时不做预查询；保存NX来源记录后直�
 
 执行和目标查询响应均为精简结构，不再返回重复的 `responseJson`；非适用字段省略。仅目标只读查询返回结构化 `target_data`（不再是 JSON 字符串）。`kingdee_entry_ids` 来源于金蝶目标元数据的分录主键和当前View顺序；不能仅凭数组序号推断NX明细行身份。逐分录回填前必须验证目标实体与稳定明细身份对应。Apifox/JEV版本切换后，NX公式应从旧的 `responseJson`/`target_data_json` 迁移到v2顶层字段。
 
-## 全任务通用操作与响应（2026-12-14）
+## 全任务通用操作与响应（2026-12-18）
+
+- [按组织重提与现场验收](development/部署核对-20261217/18-NX投递回执与现场验收.md)：单组织用 `org_code`，共享主档用 `org_codes`（2–5 个不同组织）。多组织 POST 只返回 `success`、`message`、`delivery_status`；修正后原请求重提，不传批次号或补办号。下述具体动作及身份字段针对单组织。
 
 - [分步动作手动联调](development/JEV-INTEGRATION-SPLIT-ACTIONS-20261214.md)：在同一 POST 里分别传 `save`、`submit`、`audit`、`unaudit`，每次只写一步。首次保存后先在 NX 回填 `kdCode` 才能对原单操作。存货组不适用提交、审核和反审核。采购订单 v26 默认只保存，不能再按已审核断言。不要将审核和反审核串入无人值守的回归场景。
-- 原 POST 请求不传 `operation` 等同 `auto`：来源主表 `kdCode` 空或零新增，否则按原内码更新。仅新增用 `insert`，仅更新用 `update`。需要删除时，在来源仍能查询时显式传 `delete`。保留原任务选择器，不允许传目标 FID。删除成功会返回原内码，不能把它当作新内码回填。
-- 所有任务按 `operation` 和 `delivery_status` 判断。成功为 `saved/submitted/audited/unaudited/deleted`；金蝶明确拒绝用 `failed_operation`、`error_code`、`message`、`action`。重复编号统一为 `duplicate_number`；部分完成看 `completed_operations`。执行前拒绝为 `rejected`；超时等 `unknown` 不代表写入失败，禁止自动重投。
+- 原 POST 请求不传 `operation` 等同 `auto`：组织共享主档以 JEV 分账套绑定为准；单据来源主表 `kdCode` 空或零新增，否则按原内码更新。仅新增用 `insert`，仅更新用 `update`。需要删除时，在来源仍能查询时显式传 `delete`。保留原任务选择器，不允许传目标 FID。删除成功会返回原内码，不能把它当作新内码回填。
+- 执行 POST 只用本次 `success=true` 继续，`message` 仅展示；不要依据 HTTP 200、动作名称或状态文案判断成功；金蝶明确拒绝用 `failed_operation`、`error_code`、`message`、`action`。重复编号统一为 `duplicate_number`；部分完成看 `completed_operations`。执行前拒绝为 `rejected`；超时等 `unknown` 不代表写入失败，禁止自动重投。
 - 独立查询只看 `kingdee_query_status=found/not_found`、`kingdee_document_exists=true/false` 及目标数据；不返回投递、回填状态。只在适用时读取审核状态和分录。HTTP 502 或 409 不代表目标不存在。按 `command_id` 才追溯某次调用，HTTP 200 表示查到了这条历史，并不说明当次投递成功。
 - 详见[通用响应及原单操作回归](development/JEV-INTEGRATION-MUTATIONS-20261214.md)。本地 OpenAPI 文件更新不等于已经向远端 Apifox 项目导入；不得把 delete 示例加入无条件自动执行的场景。
+
+2026-12-15：原 `kingdee_entry_ids` 仍只含根明细。子明细单独读取 `kingdee_subentry_ids`，每项 `parents` 从根明细到直接父行排序，按实体与内码匹配，绝不按同级 `index` 直接回填。无子行省略此字段。见[子分录示例与验收记录](development/JEV-通用报文组装器-引用维度与子分录验收-20261215.md)。

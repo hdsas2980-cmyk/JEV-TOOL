@@ -11,7 +11,7 @@ export class ExitLifecycle {
   if(!state||typeof state.root!=='string'||!isAbsolute(state.root)||normalize(resolve(state.root))!==normalize(this.root))
    throw new Error('服务所属目录无法确认，未停止或退出。');
   if((state.status==='stopped'||state.stopped_confirmed===true)&&state.pid==null)return true;
-  if(!['running','starting','stopping'].includes(state.status)||!Number.isSafeInteger(state.pid)||state.pid<=0)
+  if(!['running','starting','stopping','unbound'].includes(state.status)||!Number.isSafeInteger(state.pid)||state.pid<=0)
    throw new Error('服务进程状态无法确认，未停止或退出。');
   return false;
  }

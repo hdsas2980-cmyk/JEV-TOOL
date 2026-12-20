@@ -41,17 +41,17 @@ Authorization: Bearer <access_token>
 ### 响应
 
 - 独立读取的 lookup_mode 为 target_id 或 target_number。
-- command_id/record_id 为 null，delivery_status=not_applicable，command_history_queried=false；不伪造历史记录或保存成功状态。
+- 独立查询不返回 command_id、record_id、delivery_status 和 NX 回填状态，不把查到目标当作一次投递成功。
 - 当前NX外部查询和投递响应统一为 contract_version=2：不再返回重复的 responseJson；不适用字段直接省略，不使用大量 null 占位。
 - 目标读取返回结构化对象 target_data，包含金蝶 View 原生模型及分录，Decimal 按字符串保精度；它不是 Save 请求格式。
 - 目标读取和投递后核验均返回 kingdee_fid、kingdee_bill_no、状态码/名称及 kingdee_status_verified。NX主表 kdCode 回填 kingdee_fid；仅状态已核实才按业务约定回填 kdStatus，未核实时不要覆盖。
-- kingdee_entry_ids 按目标元数据声明的实体和View顺序输出分录内码；数组下标不自动证明对应NX明细行。逐行回填必须根据稳定来源明细键/已验证的明细顺序建立对应关系，不能凭下标猜测。
+- `kingdee_entry_ids` 保持根明细实体与 View 顺序不变。`kingdee_subentry_ids` 仅在存在可追溯子行时返回，每行除 `entity`、`entry_id`、`index`，还带 `parents`（从根明细至直接父行）。每级 `index` 是同级零基序号，不是 NX 行号。回填以稳定来源键与目标身份关联为准。
 - target_data_format 为 kingdee_view 或 kingdee_group。分组目录没有单据审核状态，not_applicable 不表示查不到组。
-- nx_writeback_persisted=false 表示JEV只返回回填建议，不直接写NX。
-- 查询成功但无匹配数据：HTTP200，kingdee_query_status=not_found，kingdee_document_exists=false，target_data_json=null。
+- JEV 不直接写 NX，接口不返回冗余的持久化标志。
+- 查询成功但无匹配数据：HTTP200，kingdee_query_status=not_found，kingdee_document_exists=false，不返回 target_data 或分录内码。
 - 编码命中多条：HTTP409 target_identity_ambiguous，要求使用目标内码，不取第一条。
 - 查询失败/返回结构无法核实：HTTP502 target_query_failed，不能当作目标不存在；不暴露上游凭据/诊断文本。
-- 当前任务缺失：HTTP404 integration_task_not_found；绑定失效/跨账套：HTTP409 target_query_binding_invalid。
+- 当前任务缺失或只有未发布草稿：HTTP404 integration_task_not_found；绑定失效/跨账套：HTTP409 target_query_binding_invalid。
 - 原追溯无历史仍是HTTP404 integration_command_not_found，新增明确的未查金蝶说明和 details.target_queried=false。
 
 ## 读取安全与限制

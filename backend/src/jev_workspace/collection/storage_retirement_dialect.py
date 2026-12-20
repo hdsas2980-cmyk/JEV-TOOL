@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 
 from ..data_management import DataError, _normalized, _row_digest
 from ..storage_external import core_identity
+from ..storage_names import logical as logical_name, physical
 from ..storage_schema import CURRENT_CREATE_ORDER, PORTABLE_TABLES, StorageDialect
 
 TABLES = ('attendance_sync_jobs', 'attendance_people', 'attendance_records')
@@ -58,7 +59,7 @@ def identity(db, engine):
 
 def object_identity(db, engine, table):
     if engine == 'mssql':
-        found = rows(db, 'SELECT OBJECT_ID(%s)', ('dbo.' + table,))
+        found = rows(db, 'SELECT OBJECT_ID(%s)', ('dbo.' + physical(table),))
     else:
         found = rows(db, "SELECT TABLE_ID,SPACE_TYPE FROM INFORMATION_SCHEMA.INNODB_TABLES WHERE NAME=CONCAT(DATABASE(),'/',%s)", (table,))
     if len(found) != 1 or found[0][0] is None: raise DataError('无法确认旧表物理对象身份。')
@@ -67,16 +68,33 @@ def object_identity(db, engine, table):
     return int(found[0][0])
 
 
+def _check_org_projection(names, views, columns):
+    # Old cores may have no projection. Never exempt a view by name alone.
+    from ..core.integrations.org_storage import COLUMNS, PROJECTION_VIEWS
+
+    if 'JEV_OrgIdentity' not in names and not views:
+        return
+    expected = {('dbo', name, sql) for name, sql in PROJECTION_VIEWS.items()}
+    if ('JEV_OrgIdentity' not in names or len(views) != len(set(views))
+            or set(views) != expected or columns != COLUMNS.split(',')):
+        raise DataError('外部核心库存在未知视图或组织投影不完整，禁止自动退役。')
+
+
 def objects(db, engine, *, stages=()):
     if engine == 'mssql':
         found = rows(db, 'SELECT SCHEMA_NAME(schema_id),name FROM sys.tables WHERE is_ms_shipped=0')
         if any(schema != 'dbo' for schema, _ in found): raise DataError('核心库包含非dbo业务表，须先人工核对。')
-        names = {name for _, name in found}
-        dependencies = rows(db, "SELECT name FROM sys.views WHERE is_ms_shipped=0 UNION ALL SELECT name FROM sys.triggers WHERE is_ms_shipped=0")
+        names = {logical_name(name) for _, name in found}
+        physical_tables = tuple(map(physical, TABLES))
+        views = rows(db, "SELECT SCHEMA_NAME(schema_id),name,OBJECT_DEFINITION(object_id) FROM sys.views WHERE is_ms_shipped=0")
+        columns = [row[0] for row in rows(db, "SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.JEV_OrgIdentity',N'U') ORDER BY column_id")]
+        _check_org_projection(names, views, columns)
+        names.discard('JEV_OrgIdentity')  # not part of the portable 11/14 table contract
+        dependencies = rows(db, "SELECT name FROM sys.triggers WHERE is_ms_shipped=0")
         dependencies += rows(db, "SELECT name FROM sys.objects WHERE is_ms_shipped=0 AND type IN ('P','PC','FN','IF','TF','AF','SN','SP','SO')")
-        dependencies += rows(db, "SELECT name FROM sys.foreign_keys WHERE OBJECT_NAME(parent_object_id) IN (%s,%s,%s) OR OBJECT_NAME(referenced_object_id) IN (%s,%s,%s)", (*TABLES, *TABLES))
-        dependencies += rows(db, "SELECT name FROM sys.check_constraints WHERE OBJECT_NAME(parent_object_id) IN (%s,%s,%s)", TABLES)
-        dependencies += rows(db, "SELECT name FROM sys.tables WHERE name IN (%s,%s,%s) AND (is_replicated=1 OR is_merge_published=1 OR is_tracked_by_cdc=1)", TABLES)
+        dependencies += rows(db, "SELECT name FROM sys.foreign_keys WHERE OBJECT_NAME(parent_object_id) IN (%s,%s,%s) OR OBJECT_NAME(referenced_object_id) IN (%s,%s,%s)", (*physical_tables, *physical_tables))
+        dependencies += rows(db, "SELECT name FROM sys.check_constraints WHERE OBJECT_NAME(parent_object_id) IN (%s,%s,%s)", physical_tables)
+        dependencies += rows(db, "SELECT name FROM sys.tables WHERE name IN (%s,%s,%s) AND (is_replicated=1 OR is_merge_published=1 OR is_tracked_by_cdc=1)", physical_tables)
     else:
         found = rows(db, "SELECT TABLE_NAME,ENGINE,TABLE_TYPE,CREATE_OPTIONS FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE()")
         if any(kind != 'BASE TABLE' or str(engine_name).lower() != 'innodb' or options for _, engine_name, kind, options in found):
@@ -107,13 +125,13 @@ def shape(db, engine, logical, actual=None, *, allow_missing_indexes=False):
     actual = actual or logical; contract = PORTABLE_TABLES[logical]
     dialect = StorageDialect(engine)
     if engine == 'mssql':
-        special = rows(db, "IF OBJECT_ID('sys.masked_columns') IS NOT NULL EXEC sp_executesql N'SELECT name FROM sys.masked_columns WHERE object_id=OBJECT_ID(@t) AND is_masked=1',N'@t nvarchar(128)',%s", ('dbo.' + actual,))
-        special += rows(db, "IF COL_LENGTH('sys.columns','encryption_type') IS NOT NULL EXEC sp_executesql N'SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(@t) AND encryption_type IS NOT NULL',N'@t nvarchar(128)',%s", ('dbo.' + actual,))
+        special = rows(db, "IF OBJECT_ID('sys.masked_columns') IS NOT NULL EXEC sp_executesql N'SELECT name FROM sys.masked_columns WHERE object_id=OBJECT_ID(@t) AND is_masked=1',N'@t nvarchar(128)',%s", ('dbo.' + physical(actual),))
+        special += rows(db, "IF COL_LENGTH('sys.columns','encryption_type') IS NOT NULL EXEC sp_executesql N'SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(@t) AND encryption_type IS NOT NULL',N'@t nvarchar(128)',%s", ('dbo.' + physical(actual),))
         if special: raise DataError('旧表包含掩码或列加密行为，禁止将处理后的值当作原始数据归档。')
         columns = rows(db, 'SELECT c.name,t.name,c.max_length,c.is_nullable,c.is_identity,c.is_computed,c.is_sparse,c.is_rowguidcol,d.definition '
                        'FROM sys.columns c JOIN sys.types t ON c.user_type_id=t.user_type_id '
                        'LEFT JOIN sys.default_constraints d ON c.default_object_id=d.object_id '
-                       'WHERE c.object_id=OBJECT_ID(%s) ORDER BY c.column_id', ('dbo.' + actual,))
+                       'WHERE c.object_id=OBJECT_ID(%s) ORDER BY c.column_id', ('dbo.' + physical(actual),))
         actual_columns = []
         for name, typ, size, nullable, generated, computed, sparse, guid, default in columns:
             if computed or sparse or guid: raise DataError('旧表包含额外列行为，禁止维护。')
@@ -125,7 +143,7 @@ def shape(db, engine, logical, actual=None, *, allow_missing_indexes=False):
         indexes = rows(db, 'SELECT i.name,i.is_primary_key,i.is_unique,i.has_filter,i.is_disabled,ic.is_included_column,ic.key_ordinal,c.name,ic.is_descending_key '
                        'FROM sys.indexes i JOIN sys.index_columns ic ON i.object_id=ic.object_id AND i.index_id=ic.index_id '
                        'JOIN sys.columns c ON ic.object_id=c.object_id AND ic.column_id=c.column_id '
-                       'WHERE i.object_id=OBJECT_ID(%s) AND i.index_id>0 ORDER BY i.name,ic.key_ordinal', ('dbo.' + actual,))
+                       'WHERE i.object_id=OBJECT_ID(%s) AND i.index_id>0 ORDER BY i.name,ic.key_ordinal', ('dbo.' + physical(actual),))
         gathered = {}
         for name, primary, unique, filtered, disabled, included, ordinal, column, descending in indexes:
             if filtered or disabled or included or descending or ordinal < 1:
@@ -170,7 +188,7 @@ def content(db, engine, logical, actual=None):
     high = None
     if logical == 'attendance_records':
         if engine == 'mssql':
-            found = rows(db, 'SELECT CONVERT(bigint,last_value) FROM sys.identity_columns WHERE object_id=OBJECT_ID(%s)', ('dbo.' + actual,))
+            found = rows(db, 'SELECT CONVERT(bigint,last_value) FROM sys.identity_columns WHERE object_id=OBJECT_ID(%s)', ('dbo.' + physical(actual),))
             high = int(found[0][0]) if found and found[0][0] is not None else None
         else:
             execute(db, 'SET SESSION information_schema_stats_expiry=0')

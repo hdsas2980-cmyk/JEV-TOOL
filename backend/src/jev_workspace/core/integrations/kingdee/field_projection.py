@@ -5,10 +5,14 @@ allowed to have. No business-object field whitelist is consulted for Save fields
 """
 from __future__ import annotations
 
+import re
+from collections import Counter
 from copy import deepcopy
 
 from .entry_links import link_fields
+from .inspection import OBSERVED_TASK_FORMS
 from .metadata import normalize_business_info
+from .value_codecs import LinkedDefinitions, reference_identity
 
 # Transport codecs, not business field identities. Complex/multiple references
 # require a different assembler and remain visible with an explicit limitation.
@@ -37,20 +41,43 @@ def _codec(field):
     return None, 'explicit_conversion', '目标未提供可识别的接口类型；填充类型是任务选择的转换方式，不是目标类型证明。'
 
 
-def project_save_catalog(metadata, *, observation=None):
+def operation_evidence(observed):
+    """Operation names are evidence of presence, never of write permission or fields."""
+    operations = observed['operations']
+    names = [row['OperationNumber'].strip() for row in operations
+             if isinstance(row, dict) and isinstance(row.get('OperationNumber'), str)
+             and row['OperationNumber'].strip().casefold() not in {'', 'none'}] if isinstance(operations, list) else []
+    counts = Counter(name.casefold() for name in names)
+    heads = [e for e in observed['entities'] if e['entity_type'].casefold() == 'headentity']
+    pk = observed['form_properties'].get('PkFieldName')
+    if (len(heads) != 1 or heads[0]['path'] != 'Model' or not isinstance(pk, str)
+            or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', pk)
+            or str(heads[0]['primary_key']['key'] or pk).casefold() != pk.casefold()):
+        pk = None
+    return {
+        'form_id': observed['form_id'], 'head_primary_key': pk,
+        'operation_numbers': [n for n in names if counts[n.casefold()] == 1],
+        'ambiguous_operations': sorted(k for k, v in counts.items() if v > 1),
+    }
+
+
+def project_save_catalog(metadata, *, observation=None, reader=None, selected_paths=None):
+    linked = LinkedDefinitions(reader, selected_paths)
     observed = observation if observation is not None else normalize_business_info(metadata)
     fields, enum_parameters = [], []
     for item in observed['fields']:
         value_type, codec, reason = _codec(item)
         supported = item['projectable_identity'] and codec != 'unsupported'
-        if len(item['collection_paths']) > 1:
-            supported = False
-            reason = '目标存在嵌套分录；JEV当前组装器仅支持一层重复集合，字段未丢弃。'
         if not item['projectable_identity']:
             reason = '目标字段身份/实体关系存在歧义，无法确定报文路径：' + '、'.join(item['issues'])
         path = item['path']
+        identity = None
         if path and codec == 'reference_number':
-            path += '.FNumber'
+            identity, role = reference_identity(item['reference']['form_id'], item['key'])
+            path += '.' + identity
+            if identity != 'FNumber':
+                codec = 'reference_identity'
+                value_type = 'integer' if identity == 'FUserID' else 'text'
         enums = [{'value':deepcopy(v['value']),'label':v['label']} for v in item['enums'] if v['invalid'] is not True]
         requirement = deepcopy(item['requirement'])
         field = {
@@ -67,7 +94,14 @@ def project_save_catalog(metadata, *, observation=None):
             'collection_paths':list(item['collection_paths']), 'ui':deepcopy(item['ui']),
             'source':'Kingdee.QueryBusinessInfo', 'metadata_discovered':True,
         }
+        if codec == 'reference_identity' and supported:
+            field.update(label=item['label']+' · '+role, reference_identity=identity,
+                         type_status='codec_defined')
+            linked.check_reference(field, identity)
         fields.append(field)
+        if (item['projectable_identity'] and str(item['type_evidence']['element_type']) == '60523'
+                and item['type_evidence']['storage_hint'] != 'binary'):
+            fields.extend(linked.dimensions(item, field, _codec))
         if enums:
             enum_parameters.append({
                 'path':path, 'entity':item['entity'], 'key':item['key'], 'label':item['label'],
@@ -88,28 +122,37 @@ def project_save_catalog(metadata, *, observation=None):
     for entity in observed['entities']:
         if entity['path'] and entity['primary_key']['key']:
             identities.append((entity['path'], entity['primary_key']['key'], entity['primary_key']['type'], entity['collection_paths']))
-    existing = {f['path'].casefold() for f in fields if f['path']}
+    existing = {f['path'].casefold(): f for f in fields if f['path']}
     for parent, key, type_name, collections in identities:
         # Use the same identifier rules as field normalization for all metadata
         # identities, including synthetic descriptors from the target PK slots.
-        import re
         if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',key):
             continue
         path = parent + '.' + key
         if path.casefold() in existing:
+            existing[path.casefold()]['primary_key_descriptor'] = True
             continue
-        existing.add(path.casefold())
         fields.append({'path':path,'metadata_path':path,'label':'目标内码 · '+key,
             'value_type':'integer' if 'int' in str(type_name).casefold() else None,
             'scope':'detail' if collections else 'header','available':True,
-            'mapping_supported':len(collections)<=1,
-            'mapping_limitation':'JEV当前组装器不支持嵌套分录。' if len(collections)>1 else '',
+            'mapping_supported':True, 'mapping_limitation':'',
             'required':False,'requirement':{'level':'unknown','hard_required':False,'api_required':None},
             'metadata_required':None,'metadata_default':None,'collection_paths':list(collections),
             'source':'Kingdee.QueryBusinessInfo.PrimaryKey','codec':'scalar','enum_values':[],
             'metadata_discovered':True,'primary_key_descriptor':True})
+        existing[path.casefold()] = fields[-1]
+    # A PK can appear as an ordinary field, as a separate descriptor or both.
+    # Keep it visible, but don't advertise an editable override for task IDs.
+    if str(observed['form_id']).casefold() in {f.casefold() for f in OBSERVED_TASK_FORMS.values()}:
+        for field in fields:
+            if field.get('primary_key_descriptor'):
+                field.update(mapping_supported=False,
+                             mapping_limitation='目标主键由原单和来源内码定位，不可手工映射。')
     return {
+        'operation_evidence': operation_evidence(observed),
         'fields':fields, 'additional_required':[], 'unavailable_fields':[], 'deprecated_fields':[],
+        'collection_labels':{e['path']: e['label'] for e in observed['entities']
+                             if e['path'] and e['path'].endswith('[]')},
         'metadata_field_count':observed['coverage']['raw_field_count'],
         'metadata_digest':observed['metadata_digest'], 'field_coverage':observed['coverage'],
         'enum_parameters':enum_parameters,
@@ -118,7 +161,7 @@ def project_save_catalog(metadata, *, observation=None):
         'mode':'target_observed_fields', 'field_authority':'target',
         'operation_schema_status':observed['operation_schema_status'],
         'warnings':['字段来源为当前目标元数据；表单必录、隐藏和锁定不等同于接口必填或可写权限。',
-                    '引用按编码对象组装；未知类型需明确转换，复杂/嵌套结构按JEV能力限制说明，最终业务规则由目标校验。'],
+                    '引用按目标身份字段组装；仓位和辅助属性按已返回的维度填写。'],
     }
 
 

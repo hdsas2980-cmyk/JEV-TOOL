@@ -1,3 +1,4 @@
+import {issueButton} from './shared/field-issue.js';
 import {createDialogClose} from './shared/dialog-close.js';
 import { api } from './api.js';
 import { esc } from './editor-model.js';
@@ -82,14 +83,18 @@ export function mountExpression(root,{text='',fields=[],variables=[],functions=[
     area.focus();revision++;onChange(area.value);setFeedback('表达式有未解析修改','warning');
   }
   function setFeedback(message,kind=''){
-    feedback.textContent=message;feedback.className=kind?`${kind}-text`:'';
+    if(kind==='error')feedback.replaceChildren(issueButton(message));else feedback.textContent=message;
+    feedback.className=kind?`${kind}-text`:'';
     area.setAttribute('aria-invalid',String(kind==='error'));
+  }
+  function showCheck(check){
+    setFeedback(check?.message||'语法检查通过',check?.status==='warning'?'warning':'success');
   }
   function parse(){
     if(pending)return pending;
     const raw=area.value.trim(),version=revision;
     if(!raw&&filter){onParsed(null,'');setFeedback('无附加条件');return Promise.resolve({node:null});}
-    if(!raw){setFeedback('请先输入填充表达式。','error');return Promise.reject(new Error(feedback.textContent));}
+    if(!raw){setFeedback('请先输入填充表达式。','error');return Promise.reject(new Error('请先输入填充表达式。'));}
     parseButton.disabled=true;setFeedback('正在检查…');
     pending=(async()=>{
       try{
@@ -98,7 +103,7 @@ export function mountExpression(root,{text='',fields=[],variables=[],functions=[
         const check=result.check||(filter?{status:'warning',message:'仅检查了语法；当前服务未返回筛选条件检查结果。'}:null);
         if(check?.status==='error')throw new Error(check.message);
         onParsed(result.node,area.value);
-        setFeedback(check?.message||'语法检查通过',check?.status==='warning'?'warning':'success');
+        showCheck(check);
         return {...result,check};
       }catch(error){if(!disposed&&revision===version){setFeedback(error.message,'error');onParseError(error.message);}throw error;}
       finally{pending=null;parseButton.disabled=false;}
@@ -126,7 +131,7 @@ export function mountExpression(root,{text='',fields=[],variables=[],functions=[
     if(event.target.closest('[data-parse]'))parse().catch(()=>{});
   });
   root.querySelector('[data-query]').hidden=false;renderItems();
-  return {text:()=>area.value,parse,dispose:()=>{disposed=true;disposeResize();}};
+  return {text:()=>area.value,parse,showCheck,dispose:()=>{disposed=true;disposeResize();}};
 }
 export async function openExpression(options){
   const {parent,title='编辑填充表达式'}=options, resume=suspendParent(parent);

@@ -1,4 +1,4 @@
-"""One explicit upstream line per incoming receipt line, never a second source table."""
+"""One target-confirmed upstream association per mapped document line."""
 
 from __future__ import annotations
 
@@ -14,32 +14,48 @@ COLUMNS = {
 PATHS = {PREFIX + ENTITY + "_" + key for key in COLUMNS}
 
 
+RETURN_PARENT = "Model.FPURMRBENTRY[]"
+RETURN_ENTITY = "FPURMRBENTRY_Link"
+RETURN_PREFIX = f"{RETURN_PARENT}.{RETURN_ENTITY}[]."
+RETURN_PATHS = {RETURN_PREFIX + RETURN_ENTITY + "_" + key for key in COLUMNS}
+ALL_PATHS = PATHS | RETURN_PATHS
+LINKS = {
+    "stk_instock": (PARENT, ENTITY),
+    "pur_mrb": (RETURN_PARENT, RETURN_ENTITY),
+}
+BY_ENTRY = {parent[6:-2]: entity for parent, entity in LINKS.values()}
+
+
 def link_fields(metadata, entities):
     # Only expose the tested Save codec for the actual target's LinkSet.
+    spec = LINKS.get(str(metadata.get("Id")).casefold())
+    if not spec:
+        return
+    parent, entity = spec
+    prefix = f"{parent}.{entity}[]."
     links = metadata.get("LinkSet") or {}
     if (
-        str(metadata.get("Id")).casefold() != "stk_instock"
-        or not isinstance(links, dict)
+        not isinstance(links, dict)
         or links.get("IsNeedLinkTable") is not True
-        or not any(e["path"] == PARENT for e in entities)
+        or not any(e["path"] == parent for e in entities)
     ):
         return
     matches = [
         e
         for e in links.get("LinkEntitys") or []
         if isinstance(e, dict)
-        and e.get("ParentEntityKey") == "FInStockEntry"
-        and e.get("Key") == ENTITY
+        and e.get("ParentEntityKey") == parent[6:-2]
+        and e.get("Key") == entity
     ]
     if len(matches) != 1:
         return
     for suffix, (label, kind) in COLUMNS.items():
-        key = ENTITY + "_" + suffix
+        key = entity + "_" + suffix
         yield {
-            "path": PREFIX + key,
-            "metadata_path": PREFIX + key,
+            "path": prefix + key,
+            "metadata_path": prefix + key,
             "label": "上游关联 · " + label,
-            "entity": ENTITY,
+            "entity": entity,
             "key": key,
             "value_type": kind,
             "scope": "detail",
@@ -54,7 +70,7 @@ def link_fields(metadata, entities):
             },
             "metadata_required": False,
             "metadata_default": None,
-            "collection_paths": [PARENT, PREFIX[:-1]],
+            "collection_paths": [parent, prefix[:-1]],
             "source": "Kingdee.QueryBusinessInfo.LinkSet",
             "codec": "scalar",
             "enum_values": [],
@@ -63,12 +79,15 @@ def link_fields(metadata, entities):
 
 
 def validate_links(config):
-    selected = {m.target: m for m in config.mappings if m.target in PATHS}
+    selected = {m.target: m for m in config.mappings if m.target in ALL_PATHS}
     if not selected:
         return
-    if config.target_type != "purchase_in_stock" or set(selected) != PATHS:
+    expected = {"purchase_in_stock": PATHS, "purchase_return": RETURN_PATHS}.get(
+        config.target_type
+    )
+    if set(selected) != expected:
         raise ValueError(
-            "采购入库的上游关联须同时映射转换规则、来源分录表、单据内码和分录内码。"
+            "当前单据的上游关联须同时映射转换规则、来源分录表、单据内码和分录内码。"
         )
     for path, mapping in selected.items():
         label, kind = COLUMNS[path.rsplit("_", 1)[1]]
@@ -79,29 +98,43 @@ def validate_links(config):
 
 
 def put_link(detail, path, value, row):
-    key = path[len(PREFIX) :]
+    entity = RETURN_ENTITY if path in RETURN_PATHS else ENTITY
+    key = path.rsplit(".", 1)[1]
     label, kind = COLUMNS[key.rsplit("_", 1)[1]]
-    if value is None or (kind == "integer" and value <= 0):
+    if value is None or not str(value).strip() or (kind == "integer" and value <= 0):
+        if entity == RETURN_ENTITY:
+            raise ValueError(
+                f"第 {row} 行退货关联缺少有效{label}；请核对 IOD.SourceID 对应的采购入库 IOID、入库 kdCode 和 kdEntryID。"
+            )
         raise ValueError(
             f"第 {row} 行上游关联缺少有效{label}；核对 IOD.POID 与采购订单回填内码，"
             "无订单入库请使用普通采购入库任务。"
         )
-    detail.setdefault(ENTITY, [{}])[0][key] = value
+    detail.setdefault(entity, [{}])[0][key] = value
 
 
-def keep_existing_link(row, previous, entry_id):
+def keep_existing_link(row, previous, entry_id, entity=ENTITY):
     """Save appends a second Link for an existing line even with IsDeleteEntry=false."""
-    if ENTITY not in row:
+    label_prefix = "退货" if entity == RETURN_ENTITY else "入库"
+    if entity not in row:
         return
-    current = previous.get(ENTITY) if previous else None
+    current = previous.get(entity) if previous else None
     if current == []:
         return  # An explicitly unlinked line can receive its first association.
-    proposed = row[ENTITY][0]
-    if not isinstance(current, list) or len(current) != 1 or not isinstance(current[0], dict):
-        raise ValueError(f'入库分录 {entry_id} 未能核对唯一原关联，请查询金蝶原单的来源分录。')
+    proposed = row[entity][0]
+    if (
+        not isinstance(current, list)
+        or len(current) != 1
+        or not isinstance(current[0], dict)
+    ):
+        raise ValueError(
+            f"{label_prefix}分录 {entry_id} 未能核对唯一原关联，请查询金蝶原单的来源分录。"
+        )
     for suffix, (label, _) in COLUMNS.items():
-        old = str(current[0].get(suffix[1:]) or '').strip()
-        new = str(proposed.get(ENTITY + '_' + suffix) or '').strip()
+        old = str(current[0].get(suffix[1:]) or "").strip()
+        new = str(proposed.get(entity + "_" + suffix) or "").strip()
         if not old or old != new:
-            raise ValueError(f'入库分录 {entry_id} 的{label}与原关联不同（原值 {old}，本次 {new}），请核对 POID 或新增分录。')
-    del row[ENTITY]
+            raise ValueError(
+                f"{label_prefix}分录 {entry_id} 的{label}与原关联不同（原值 {old}，本次 {new}），请核对原始来源行或新增分录。"
+            )
+    del row[entity]

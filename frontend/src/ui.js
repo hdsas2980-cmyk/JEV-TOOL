@@ -5,10 +5,10 @@ import { activateDialog } from './feedback-layer.js';
 import { bindDialogEscape } from './dialog-exit.js';
 import { esc } from './editor-model.js';
 
-import {Plus, RefreshCw, Pencil, Check, X, Copy, Pause, Play, Link, Database, List, Search, ArrowLeft, ArrowRight, Folder, Settings, Clock, ScanLine, Printer, LockKeyhole, Maximize, Minimize, Info, Trash2, Eye, EyeOff, Code2, Download, Upload, FileText, TriangleAlert} from 'lucide';
+import {Minus, Square, Plus, RefreshCw, Pencil, Check, X, Copy, Pause, Play, Link, Database, List, Search, ArrowLeft, ArrowRight, Folder, Settings, Clock, ScanLine, Printer, LockKeyhole, Maximize, Minimize, Info, Trash2, Eye, EyeOff, Code2, Download, Upload, FileText, TriangleAlert} from 'lucide';
 
 // Shared local SVG icon library; no CDN, remote fonts, or runtime network request.
-const icons={add:Plus,refresh:RefreshCw,edit:Pencil,check:Check,close:X,copy:Copy,pause:Pause,play:Play,link:Link,database:Database,list:List,search:Search,back:ArrowLeft,arrow:ArrowRight,folder:Folder,settings:Settings,clock:Clock,scan:ScanLine,print:Printer,lock:LockKeyhole,expand:Maximize,minimize:Minimize,restore:Copy,info:Info,delete:Trash2,eye:Eye,eyeOff:EyeOff,api:Code2,download:Download,upload:Upload,file:FileText,alert:TriangleAlert};
+const icons={dock:Minus,window:Square,add:Plus,refresh:RefreshCw,edit:Pencil,check:Check,close:X,copy:Copy,pause:Pause,play:Play,link:Link,database:Database,list:List,search:Search,back:ArrowLeft,arrow:ArrowRight,folder:Folder,settings:Settings,clock:Clock,scan:ScanLine,print:Printer,lock:LockKeyhole,expand:Maximize,minimize:Minimize,restore:Copy,info:Info,delete:Trash2,eye:Eye,eyeOff:EyeOff,api:Code2,download:Download,upload:Upload,file:FileText,alert:TriangleAlert};
 export function icon(name,size=20){
   const nodes=(icons[name]||icons.list).map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([key,value])=>`${key}="${esc(value)}"`).join(' ')}/>`).join('');
   return `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${nodes}</svg>`;
@@ -66,62 +66,126 @@ export function makeDialogWindow(dialog,{handle='.editor-head',kind='ordinary',s
   if(!dialog || dialog.dataset.windowReady==='true') return dialog;
   dialog.dataset.windowReady='true';
   dialog.classList.add('jev-dialog','jev-controls');dialog.dataset.dialogKind=kind;dialog.dataset.dialogSize=size;
-  const decorate=()=>{
-    const head=dialog.querySelector(handle);if(!head)return;
-    head.classList.add('jev-dialog-head');
-    for(const extra of head.querySelectorAll('[data-connection-action="collapse"]'))extra.hidden=true;
-    const heading=head.querySelector('h2');if(heading&&!dialog.getAttribute('aria-label')&&!dialog.getAttribute('aria-labelledby'))dialog.setAttribute('aria-label',heading.textContent);
-    if(!head.querySelector('[data-maximize],[data-action="maximize"],[data-connection-action="maximize"],[data-dialog-expand]')){
-      const expand=document.createElement('button');expand.type='button';expand.className='icon-close';expand.dataset.dialogExpand='true';
-      expand.onclick=()=>{toggleDialogMaximized(dialog);syncExpand();};
-      const close=head.querySelector('.icon-close,[data-close]');(close?.parentElement||head).insertBefore(expand,close||null);
-    }
-    syncExpand();
-  };
-  const syncExpand=()=>{for(const button of dialog.querySelectorAll('[data-dialog-expand]')){const expanded=dialog.classList.contains('maximized');button.setAttribute('aria-label',expanded?'还原窗口':'最大化窗口');button.title=button.getAttribute('aria-label');button.innerHTML=icon(expanded?'minimize':'expand',18);}};
-  // Some modules render their content after constructing the window. Decorate at
-  // each show, without replacing their business handlers or unsaved-edit policy.
-  const observer=new MutationObserver(()=>{const head=dialog.querySelector(handle);if(head&&!head.classList.contains('jev-dialog-head'))decorate();});observer.observe(dialog,{childList:true,subtree:true});
-  const show=dialog.showModal.bind(dialog);let opener;
-  dialog.showModal=()=>{decorate();opener=dialog.getRootNode().activeElement||document.activeElement;show();activateDialog(dialog);const input=[...dialog.querySelectorAll('input:not([type=hidden]),select,textarea')].find(node=>!node.disabled&&node.getClientRects().length);input?.focus({preventScroll:true});};
-  dialog.addEventListener('close',()=>{if(opener?.isConnected&&!opener.inert)opener.focus({preventScroll:true});});
-  dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom){dialog.querySelector(handle)?.focus?.();}}});
-
-  bindDialogEscape(dialog);
-  dialog.addEventListener('show',()=>{
-    if(dialog.dataset.left && !dialog.classList.contains('maximized')){
-      dialog.style.left=`${dialog.dataset.left}px`;
-      dialog.style.top=`${dialog.dataset.top}px`;
-      dialog.style.margin='0';
-    }
-  });
+  if(kind==='drawer'){
+    // A side sheet participates in modal focus management, never in window docking or drag.
+    const show=dialog.showModal.bind(dialog);
+    let opener;
+    dialog.showModal=()=>{
+      opener=dialog.getRootNode().activeElement;
+      show();activateDialog(dialog);
+      dialog.querySelector('input:not([type=hidden])')?.focus({preventScroll:true});
+    };
+    dialog.addEventListener('close',()=>{if(opener?.isConnected)opener.focus({preventScroll:true});},true);
+    dialog.addEventListener('click',event=>{
+      if(event.target===dialog&&event.clientX<dialog.getBoundingClientRect().left)dialog.querySelector('[data-close]')?.click();
+    });
+    bindDialogEscape(dialog);
+    return dialog;
+  }
   const header=()=>dialog.querySelector(handle);
-  let drag=null;
-  dialog.addEventListener('pointerdown',(event)=>{
-    const target=event.target;
-    const head=target.closest(handle);
-    if(!head || dialog.classList.contains('maximized') || target.closest('button,input,select,textarea,a')) return;
+  const keyBase=dialog.id||[...dialog.classList].join('.')+':'+size;
+  let key,drag,opener,ignoreClose=0,modalDock=false;
+  const expanded=()=>dialog.classList.contains('maximized');
+  const maximized=()=>expanded()||dialog.classList.contains('jev-fullscreen');
+  const position=(x,y)=>{
+    if(!dialog.open||maximized()||dialog.dataset.minimized||!Number.isFinite(x)||!Number.isFinite(y))return;
+    const clamp=(n,max)=>Math.round(Math.max(0,Math.min(n,max)));
+    const left=clamp(x,innerWidth-dialog.offsetWidth),top=clamp(y,innerHeight-dialog.offsetHeight);
+    Object.assign(dialog.style,{left:`${left}px`,top:`${top}px`,margin:'0'});
+    Object.assign(dialog.dataset,{left:String(left),top:String(top)});
+  };
+  const fit=()=>position(Number(dialog.dataset.left),Number(dialog.dataset.top));
+  const observer=new ResizeObserver(fit);
+  function remember(){
+    const {left,top}=dialog.dataset;
+    try{localStorage.setItem(key,JSON.stringify({left,top,max:expanded()}));}catch{}
+  }
+  function sync(){
+    const full=dialog.classList.contains('jev-fullscreen');
+    for(const button of header()?.querySelectorAll('[data-window-control]')||[]){
+      const [text,glyph]={dock:['最小化窗口','dock'],expand:expanded()?['还原窗口','restore']:['最大化窗口','window'],full:full?['退出全屏','minimize']:['全屏','expand']}[button.dataset.windowControl];
+      button.title=text;button.setAttribute('aria-label',text);button.innerHTML=icon(glyph,17);
+      button.hidden=full&&button.dataset.windowControl!=='full';
+    }
+  }
+  const fullscreen=value=>{dialog.classList.toggle('jev-fullscreen',value);sync();fit();};
+  // Keep form nodes, handlers and dirty state. Top-level windows become non-modal
+  // while docked; child pickers must not release their suspended parent.
+  function minimize(){
+    if(dialog.dataset.minimized)return;
+    const root=dialog.getRootNode();
+    modalDock=[...root.querySelectorAll('dialog:modal')].some(x=>x!==dialog);
+    const restore=document.createElement('button');restore.type='button';restore.className='jev-window-dock';
+    restore.textContent='还原 · '+(header().querySelector('h2')?.textContent||'窗口');
+    restore.onclick=e=>{e.stopPropagation();dialog.restoreWindow();};
+    dialog.dataset.minimized='true';dialog.append(restore);
+    if(!modalDock){ignoreClose++;dialog.close();dialog.show();}
+    restore.focus();
+  }
+  const show=dialog.showModal.bind(dialog);
+  dialog.restoreWindow=()=>{
+    if(!dialog.dataset.minimized)return;
+    if(!modalDock){ignoreClose++;dialog.close();show();}
+    delete dialog.dataset.minimized;dialog.querySelector('.jev-window-dock')?.remove();
+    activateDialog(dialog);fit();header()?.querySelector('button')?.focus();
+  };
+  function decorate(){
+    const head=header();if(!head||head.querySelector('[data-window-control]'))return;
+    head.classList.add('jev-dialog-head');
+    const heading=head.querySelector('h2');if(heading&&!dialog.getAttribute('aria-label')&&!dialog.getAttribute('aria-labelledby'))dialog.setAttribute('aria-label',heading.textContent);
+    const close=head.querySelector('.icon-close:not([data-action="collapse"]),[data-close],[data-recovery-action="close"]');
+    const controls=document.createElement('span');controls.className='jev-window-actions';
+    for(const action of ['dock','expand','full']){
+      if(action==='dock'&&head.querySelector('[data-action="collapse"]'))continue;
+      const button=document.createElement('button');button.type='button';button.className='icon-close';button.dataset.windowControl=action;
+      button.onclick=e=>{
+        e.stopPropagation();
+        if(action==='dock')return minimize();
+        if(action==='full')return fullscreen(!dialog.classList.contains('jev-fullscreen'));
+        toggleDialogMaximized(dialog);fit();sync();remember();
+      };
+      controls.append(button);
+    }
+    (close?.parentElement||head).insertBefore(controls,close||null);sync();
+  }
+  new MutationObserver(decorate).observe(dialog,{childList:true,subtree:true});
+  dialog.showModal=()=>{
+    if(dialog.dataset.minimized)return dialog.restoreWindow();
+    key='jev.dialog.v1.'+(dialog.dataset.windowKey||keyBase);
+    let saved;try{saved=JSON.parse(localStorage.getItem(key));}catch{}
+    if(typeof saved?.max==='boolean'&&saved.max!==expanded())toggleDialogMaximized(dialog,saved.max);
+    delete dialog.dataset.left;delete dialog.dataset.top;
+    if(!expanded())Object.assign(dialog.style,{left:'',top:'',margin:''});
+    decorate();sync();opener=dialog.getRootNode().activeElement||document.activeElement;show();activateDialog(dialog);
+    if(Number.isFinite(Number(saved?.left))&&Number.isFinite(Number(saved?.top))){
+      dialog.dataset.left=saved.left;dialog.dataset.top=saved.top;fit();
+    }
+    observer.observe(dialog);window.addEventListener('resize',fit);
+    const input=[...dialog.querySelectorAll('input:not([type=hidden]),select,textarea')].find(node=>!node.disabled&&node.getClientRects().length);input?.focus({preventScroll:true});
+  };
+  dialog.addEventListener('close',event=>{
+    if(ignoreClose){ignoreClose--;event.stopImmediatePropagation();return;}
+    observer.disconnect();window.removeEventListener('resize',fit);drag=null;dialog.classList.remove('is-dragging','jev-fullscreen');
+    delete dialog.dataset.minimized;dialog.querySelector('.jev-window-dock')?.remove();
+    if(opener?.isConnected&&!opener.inert)opener.focus({preventScroll:true});
+  },true);
+  dialog.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||!dialog.classList.contains('jev-fullscreen'))return;
+    event.preventDefault();event.stopImmediatePropagation();fullscreen(false);
+  },true);
+  bindDialogEscape(dialog);
+  dialog.addEventListener('pointerdown',event=>{
+    const head=event.target.closest(handle);
+    if(!head||event.button!==0||maximized()||event.target.closest('button,input,select,textarea,a'))return;
     const rect=dialog.getBoundingClientRect();
-    dialog.style.margin='0';
-    dialog.style.left=`${rect.left}px`;
-    dialog.style.top=`${rect.top}px`;
-    dialog.dataset.left=String(Math.round(rect.left));
-    dialog.dataset.top=String(Math.round(rect.top));
-    drag={x:event.clientX,y:event.clientY,left:rect.left,top:rect.top};
-    head.setPointerCapture?.(event.pointerId);
-    dialog.classList.add('is-dragging');
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top};
+    head.setPointerCapture(event.pointerId);dialog.classList.add('is-dragging');
   });
-  dialog.addEventListener('pointermove',(event)=>{
-    if(!drag) return;
-    const width=dialog.offsetWidth,height=dialog.offsetHeight;
-    const left=Math.max(8,Math.min(window.innerWidth-width-8,drag.left+event.clientX-drag.x));
-    const top=Math.max(8,Math.min(window.innerHeight-height-8,drag.top+event.clientY-drag.y));
-    dialog.style.left=`${left}px`;dialog.style.top=`${top}px`;
-    dialog.dataset.left=String(Math.round(left));dialog.dataset.top=String(Math.round(top));
+  dialog.addEventListener('pointermove',event=>{
+    if(drag?.id===event.pointerId)position(drag.left+event.clientX-drag.x,drag.top+event.clientY-drag.y);
   });
-  const stop=()=>{drag=null;dialog.classList.remove('is-dragging');};
-  dialog.addEventListener('pointerup',stop);dialog.addEventListener('pointercancel',stop);
-  dialog.addEventListener('close',()=>{dialog.classList.remove('is-dragging');drag=null;});
+  const stop=()=>{if(drag){drag=null;dialog.classList.remove('is-dragging');remember();}};
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])dialog.addEventListener(name,stop);
   return dialog;
 }
 

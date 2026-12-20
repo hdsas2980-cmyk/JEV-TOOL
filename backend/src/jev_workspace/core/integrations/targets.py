@@ -12,7 +12,8 @@ from jev_workspace.core.integrations.kingdee.client import (
     KingdeeClient,
     KingdeeConnection,
 )
-from jev_workspace.core.kingdee.source_reader import protect_secret
+from functools import partial
+from jev_workspace.integration_credentials import credential
 
 
 def _validate_target_base_url(value: object) -> str:
@@ -50,9 +51,9 @@ def reference_binding(profile: dict) -> dict:
 class TargetProfiles:
     PREFIX = "integration-target:"
 
-    def __init__(self, store, *, protector=protect_secret, client_factory=KingdeeClient):
+    def __init__(self, store, *, protector=None, client_factory=KingdeeClient):
         self.store = store
-        self._protect = protector
+        self._protect = protector or partial(credential, store, "target")
         self._client = client_factory
         self._lock = threading.RLock()
         self._clients = threading.local()

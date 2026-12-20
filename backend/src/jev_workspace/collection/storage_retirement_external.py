@@ -134,7 +134,7 @@ def _display(inventory):
 
 
 def _history(db, engine):
-    found = native.rows(db, 'SELECT name,value_json FROM kingdee_settings WHERE name LIKE %s', (PREFIX + '%',))
+    found = native.rows(db, f'SELECT name,value_json FROM {native.q("kingdee_settings", engine)} WHERE name LIKE %s' , (PREFIX + '%',))
     result = []
     for key, raw in found:
         value = json.loads(raw)
@@ -382,7 +382,7 @@ def _restore(root, db, engine, saved, identity, identifier):
                 native.execute(db, 'RENAME TABLE ' + ','.join(native.q(stages[t], engine) + ' TO ' + native.q(t, engine) for t in native.TABLES if t in missing))
             else:
                 for table in native.TABLES:
-                    if table in missing: native.execute(db, 'EXEC sys.sp_rename %s,%s', ('dbo.' + stages[table], table))
+                    if table in missing: native.execute(db, 'EXEC sys.sp_rename %s,%s', ('dbo.' + stages[table], native.physical(table)))
             _hook('after-rename')
         _finish(db, engine, manifest, audit, 'restored')
     return {'id': identifier, 'restored': True, 'current_business_overwritten': False, 'legacy_executor_enabled': False}

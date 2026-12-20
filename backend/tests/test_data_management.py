@@ -176,8 +176,8 @@ def test_gui_sensitive_values_are_explicit_local_only(installation):
     assert {'JEV_DEPLOYMENT_PROFILE','JEV_JWT_TTL_SECONDS'} <= local-web
     assert not {'JEV_ADMIN_PASSWORD','JEV_DEV_AUTO_LOGIN','JEV_API_KEY'} & local
     assert config['account']['configured']
-    for key in ['JEV_ADMIN_PASSWORD','JEV_API_KEY','PRIVATE']:
-        with pytest.raises(HTTPException): dispatch(installation,'reveal-secret',{'key':key,'expected_revision':config['revision']})
+    for key in ['JEV_STORAGE_PASSWORD','JEV_ADMIN_PASSWORD','JEV_API_KEY','PRIVATE']:
+        with pytest.raises(ValueError, match='不支持'): dispatch(installation,'reveal-secret',{'key':key,'expected_revision':config['revision']})
 
 
 def test_gui_password_profile_validation_and_revision(installation):
@@ -312,16 +312,19 @@ def _arm_external_runtime(root,engine='mssql'):
     local=dm._sqlite_table_snapshot(root)
     manifest={
         'format':'jev-external-migration-v1','engine':engine,'database':'isolated',
-        'tables':{table:{'rows':state['count'],'digest':state['digest']}
+        'database_identity':['fixture','isolated',7,'created',42],
+        'tables':{table:{'rows':state['count'],'digest':state['digest'],'matches':True}
                   for table,state in local.items()},
     }
     (root/'.jev-external-migration.json').write_text(json.dumps(manifest),encoding='utf-8')
 
 
-def test_external_rollback_direct_only_when_both_copies_match(installation,monkeypatch):
+@pytest.mark.parametrize('changed_counter',[False,True])
+def test_external_rollback_direct_only_when_both_copies_match(installation,monkeypatch,changed_counter):
     from jev_workspace.collection import storage_retirement_external
     monkeypatch.setattr(storage_retirement_external, 'assert_ready', lambda saved: None)
     from jev_workspace import storage_external
+    monkeypatch.setattr(storage_external,'core_identity',lambda *a:['fixture','isolated',7,'created',42])
     dm.migrate(installation);_arm_external_runtime(installation)
     external=_external_snapshot_from_sqlite(installation)
     class Fake:
@@ -329,8 +332,15 @@ def test_external_rollback_direct_only_when_both_copies_match(installation,monke
     monkeypatch.setattr(storage_external,'connect_external',lambda saved:Fake())
     monkeypatch.setattr(dm,'_external_table_snapshot',lambda target,engine:external)
     monkeypatch.setattr(dm,'_external_backup',lambda *a,**k:{'id':'external-backup','path':'safe'})
+    if changed_counter:
+        external['counters']['gateway_objects']=54321
     result=dm.rollback_from_external(installation)
-    assert result['mode']=='direct' and result['engine']=='sqlite'
+    if changed_counter:
+        assert result['mode']=='reverse-migration' and result['local_backup']
+        assert '未合并' in result['message']
+        assert dm._sqlite_table_snapshot(installation)['gateway_objects']['highwater']==54321
+    else:
+        assert result['mode']=='direct' and result['engine']=='sqlite' and '直接切换' in result['message']
     assert read_config(installation/'jev.env')[1]['JEV_STORAGE_ENGINE']=='sqlite'
     manifest=json.loads((installation/'.jev-external-rollback.json').read_text('utf-8'))
     assert manifest['external_matches_migration'] and manifest['local_matches_migration']
@@ -341,6 +351,7 @@ def test_external_rollback_reverse_migrates_new_rows_and_highwater(installation,
     from jev_workspace.collection import storage_retirement_external
     monkeypatch.setattr(storage_retirement_external, 'assert_ready', lambda saved: None)
     from jev_workspace import storage_external
+    monkeypatch.setattr(storage_external,'core_identity',lambda *a:['fixture','isolated',7,'created',42])
     dm.migrate(installation);_arm_external_runtime(installation)
     external=_external_snapshot_from_sqlite(installation)
     table=external['tables']['kingdee_settings']
@@ -371,3 +382,17 @@ def test_external_rollback_reverse_migrates_new_rows_and_highwater(installation,
 
 def test_portable_digest_treats_sqlserver_bit_as_sqlite_integer():
     assert dm._row_digest([(True, False, None)]) == dm._row_digest([(1, 0, None)])
+
+
+def test_database_password_replace_only(installation):
+    from jev_workspace.settings_api import read_config
+    from jev_workspace.desktop_host import ACTIONS
+    assert 'reveal-secret' not in ACTIONS
+    for entered, expected in [('first-fixture','first-fixture'), ('','first-fixture'), ('next-fixture','next-fixture')]:
+        old=dispatch(installation,'settings')
+        new=dispatch(installation,'save-settings',{'expected_revision':old['revision'],'values':{'JEV_STORAGE_PASSWORD':entered}})
+        assert read_config(installation/'jev.env')[1]['JEV_STORAGE_PASSWORD']==expected
+        for view in (new,dispatch(installation,'settings')):
+            field=next(i for i in view['items'] if i['key']=='JEV_STORAGE_PASSWORD')
+            assert field['configured'] and 'value' not in field and 'effective_value' not in field
+            assert expected not in json.dumps(view)

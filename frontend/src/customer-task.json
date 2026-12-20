@@ -1,0 +1,193 @@
+{
+  "id": "nx-110-customer",
+  "name": "客户（YP）",
+  "enabled": false,
+  "status": "saved",
+  "version": 1,
+  "target_type": "customer",
+  "target_system": "kingdee",
+  "source_id": "",
+  "source_database": "",
+  "target_profile_id": "",
+  "target_account": "",
+  "execution_mode": "manual",
+  "schedule": "",
+  "detail_entity": "",
+  "remark": "客户号作为金蝶客户编码。只维护客户主档，不含银行及联系人明细。",
+  "source_entities": [
+    {
+      "kind": "table",
+      "schema": "dbo",
+      "name": "SDC",
+      "alias": "SDC",
+      "key": "RecordID",
+      "version_column": ""
+    }
+  ],
+  "joins": [],
+  "filters": [
+    {
+      "kind": "comparison",
+      "value": "ge",
+      "args": [
+        {
+          "kind": "field",
+          "value": "SDC.ReportStatus"
+        },
+        {
+          "kind": "constant",
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "target_actions": [
+    "Save",
+    "Submit",
+    "Audit"
+  ],
+  "target_options": {
+    "action_options": {
+      "verify_base_data": true
+    },
+    "nx_writeback": {
+      "template_id": 110
+    },
+    "trigger_selector": "record_id",
+    "route_review": {
+      "form_id": "BD_Customer"
+    },
+    "business_parameters": {
+      "source": {
+        "business_field": "SDC.cusID"
+      },
+      "target": {
+        "form_id": "BD_Customer",
+        "organization_code": ""
+      }
+    }
+  },
+  "mappings": [
+    {
+      "target": "Model.FNumber",
+      "scope": "header",
+      "target_type": "text",
+      "required": true,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.cusID"
+      }
+    },
+    {
+      "target": "Model.FName",
+      "scope": "header",
+      "target_type": "text",
+      "required": true,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.cusName"
+      }
+    },
+    {
+      "target": "Model.FCreateOrgId.FNumber",
+      "scope": "header",
+      "target_type": "text",
+      "required": true,
+      "use_target_default": false,
+      "expression": {
+        "kind": "target_parameter",
+        "value": "target.organization:default"
+      }
+    },
+    {
+      "target": "Model.FUseOrgId.FNumber",
+      "scope": "header",
+      "target_type": "text",
+      "required": true,
+      "use_target_default": false,
+      "expression": {
+        "kind": "target_parameter",
+        "value": "target.organization:default"
+      }
+    },
+    {
+      "target": "Model.FTRADINGCURRID.FNumber",
+      "scope": "header",
+      "target_type": "text",
+      "required": true,
+      "use_target_default": false,
+      "expression": {
+        "kind": "target_parameter",
+        "value": "jev:kingdee.settle_currency_code"
+      }
+    },
+    {
+      "target": "Model.FShortName",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.cusAB"
+      }
+    },
+    {
+      "target": "Model.FTEL",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.cusTel"
+      }
+    },
+    {
+      "target": "Model.FTAXREGISTERCODE",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.taxNo"
+      }
+    },
+    {
+      "target": "Model.FADDRESS",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.cusAddr"
+      }
+    },
+    {
+      "target": "Model.FFAX",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.Fax"
+      }
+    },
+    {
+      "target": "Model.FDescription",
+      "scope": "header",
+      "target_type": "text",
+      "required": false,
+      "use_target_default": false,
+      "expression": {
+        "kind": "field",
+        "value": "SDC.rem"
+      }
+    }
+  ]
+}

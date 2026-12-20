@@ -81,7 +81,7 @@ def test_count_drafts_split_rows_and_keep_separate_document_ids():
                 e = ExpressionNode('constant', value)
             mappings.append(FieldMapping(m.target, e, m.target_type, m.required, m.scope))
         c.mappings = mappings
-        doc = preview(c, rows, 'auto')['documents'][0]
+        doc = preview(c, rows, 'auto', organizations=[{'number':'100'}])['documents'][0]
         assert doc['identity']['fid'] == (11 if gain else 12)
         assert doc['identity']['entries'] == ([101] if gain else [102, 103])
         assert doc['data']['IsVerifyBaseDataField'] is True
@@ -89,9 +89,9 @@ def test_count_drafts_split_rows_and_keep_separate_document_ids():
         assert model['FBillNo'] == ('PD1-PY' if gain else 'PD1-PK')
         qty = 'FGainQty' if gain else 'FLossQty'
         assert [entry[qty] for entry in model['FBillEntry']] == ([1] if gain else [15, 8])
-        assert not preview(c, rows[3:])['documents']
+        assert not preview(c, rows[3:], organizations=[{'number':'100'}])['documents']
         for action in ('submit', 'delete'):
-            identity = preview(identity_source(c), rows, action)['documents'][0]
+            identity = preview(identity_source(c), rows, action, organizations=[{'number':'100'}])['documents'][0]
             assert identity['identity']['fid'] == doc['identity']['fid'] and identity['data'] == {}
 
 @pytest.mark.parametrize('value', ['false', 'true', 1, None])

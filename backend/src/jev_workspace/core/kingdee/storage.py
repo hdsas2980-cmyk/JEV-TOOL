@@ -550,6 +550,8 @@ class KingdeeStore:
         return [
             {
                 "command_id": row["outbox_id"],
+                **({"org_code": scope["org_code"]} if (scope := response.get("mutation", {}).get("org_scope", {})).get("org_code") else {}),
+                **({"batch_id": batch} if (batch := response.get("mutation", {}).get("batch_id")) else {}),
                 "operation": response.get("mutation", {}).get("operation", "insert"),
                 "failed_operation": response.get("failed_operation"),
                 "kingdee_withdraw_status": "success" if "withdraw" in response else None,
@@ -927,7 +929,7 @@ class KingdeeStore:
         return self.get(values["outbox_id"]) or {}
 
     @measured("outbox_persist")
-    def update(self, outbox_id: str, **changes: Any) -> dict[str, Any] | None:
+    def update(self, outbox_id: str, *, org_record=None, **changes: Any) -> dict[str, Any] | None:
         allowed = {
             "status",
             "workflow_target",
@@ -957,6 +959,12 @@ class KingdeeStore:
         changes["updated_at"] = utc_now()
         statement = self.dml.update_outbox(outbox_id, changes)
         with self._lock, self._connection:
+            if org_record is not None:
+                from jev_workspace.core.integrations.org_storage import persist
+                if org_record["command"] != outbox_id:
+                    raise ValueError("回执命令与当前投递不一致。")
+                self._connection.execute("BEGIN IMMEDIATE")
+                persist(self, self._connection, org_record)
             self._connection.execute(statement.sql, statement.params)
         return self.get(outbox_id)
 

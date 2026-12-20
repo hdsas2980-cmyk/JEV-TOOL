@@ -36,6 +36,15 @@ def text(value: Any) -> str:
     return value
 
 
+def org_contains(source: Any, organization: Any) -> bool:
+    if source is None or organization is None:
+        return False
+    wanted = text(organization).strip()
+    if not wanted or "," in wanted or "，" in wanted:
+        return False
+    return any(part.strip() == wanted for part in text(source).replace("，", ",").split(","))
+
+
 def date_value(value: Any) -> date:
     if not isinstance(value, date):
         raise ExpressionTypeError("必须为日期；文本请显式使用日期('YYYY-MM-DD')。")
@@ -129,6 +138,8 @@ def evaluate(node: ExpressionNode, fields: dict[str, Any], variables: dict[str, 
             if not isinstance(snapshot, UnitSnapshot):
                 raise ExpressionTypeError("未载入当前账套单位目录；禁止脱离目标连接计算单位。")
             return snapshot.resolve(*(text(value) for value in args))
+        if name == "组织包含":
+            return org_contains(*args)
         if name == "去空格":
             return text(args[0]).strip()
         if name == "拼接":

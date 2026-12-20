@@ -19,7 +19,7 @@ from .desktop_session import _unique_object, _write
 
 LAUNCHER_MUTEX = "Global\\JEV.Launcher.SingleHost.v1"
 ACTIONS = frozenset({"status", "settings", "module-settings", "data-status", "start", "stop", "save-settings", "save-module-settings",
-    "accept-settings", "reveal-secret", "auth-reset", "data-test", "data-backup", "data-verify",
+    "accept-settings", "auth-reset", "data-test", "data-backup", "data-verify",
     "data-preflight", "data-legacy-preview", "data-migrate", "data-external-migrate", "data-external-rollback",
     "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"})
 
@@ -201,10 +201,23 @@ class HostController:
         from .desktop_control import dispatch
         if action not in ACTIONS:
             raise ValueError("不支持的本机操作。")
+        if action == 'start' and self.managed:
+            from .security import IdentityStore
+            IdentityStore(self.root).check_start()
         if action == "stop":
             current = self._dispatch("status")
             pid = current.get("pid")
             if pid is not None and (self.runtime_job is None or not self.runtime_job.contains_pid(pid)):
+                # One recovery case: an old untagged launch of this exact installed
+                # binary. Never adopt a process into our Job or terminate by PID.
+                if self.managed and self.runtime_job is not None and current.get('status') == 'unbound':
+                    controller, _ = self.managed
+                    profile = current['profile']
+                    with controller.store.lock():
+                        state = controller.state(profile)
+                        if controller.unbound_local(profile, state) and state['pid'] == pid:
+                            stopped = controller.stop(profile['name'], profile['revision'], unbound_state=state)
+                            return stopped | {'root': str(self.root)}
                 raise ValueError("服务不属于本桌面会话，拒绝停止其他进程。")
         if self.managed:
             controller, _ = self.managed
@@ -214,6 +227,14 @@ class HostController:
             if action in {"status", "start", "stop"}:
                 request = {"action":action, "profile":profile["name"], "revision":profile["revision"]}
                 result = controller.dispatch(request)
+                if action == 'status' and result.get('status') == 'stopped':
+                    from .security import IdentityStore, IdentityFileError, IdentityKeyError
+                    try:
+                        identity = IdentityStore(self.root).read()
+                        if not identity or not identity['password_hash']:
+                            result['message'] = '首次使用请到「系统设置 → 账户与密码重置」设置登录密码。'
+                    except (IdentityFileError, IdentityKeyError) as exc:
+                        result['message'] = str(exc)
                 return result | {"root":str(self.root)}
         return dispatch(self.root, action, payload)
 
@@ -268,7 +289,7 @@ def serve(root, source, destination, *, controller=None, lease_factory=acquire_d
                     raise ValueError()
                 last_identifier = identifier
                 action = request["action"]
-                payload_actions = {"save-settings", "save-module-settings", "accept-settings", "reveal-secret", "auth-reset", "data-test", "data-verify", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}
+                payload_actions = {"save-settings", "save-module-settings", "accept-settings", "auth-reset", "data-test", "data-verify", "data-external-migrate", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}
                 if isinstance(action, str) and action in payload_actions:
                     if not isinstance(request.get("payload"), dict):
                         raise ValueError()

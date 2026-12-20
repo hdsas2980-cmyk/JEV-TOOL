@@ -630,3 +630,15 @@ def test_inventory_directory_follows_the_bound_form(kind, form, label, bill_key)
         assert fields['Model.SubHeadEntity.FSettleCurrID.FNumber']['scope'] == 'header'
         assert fields['Model.FOutStockTrace[].FCarryBillNo']['requirement']['level'] == 'conditional_required'
         assert 'Model.FEntity[].FTaxPrice' in hints and 'Model.FEntity[].FEntryTaxRate' in hints
+
+
+@pytest.mark.parametrize("code,attempts,reason", [("kingdee_network_error", 2, "重试一次"), ("kingdee_auth_failed", 1, "鉴权")])
+def test_refresh_limits_read_retry_and_redacts(admin, app, monkeypatch, code, attempts, reason):
+    from jev_workspace.core.integrations.kingdee.client import KingdeeClientError
+    from unittest.mock import Mock
+    fail = Mock(side_effect=KingdeeClientError(code, "do-not-expose"))
+    monkeypatch.setattr(app.state.kingdee_service.targets, "readonly_inspection", fail)
+    response = admin.post("/v1/integration/tasks/target-fields", json={
+        "target_type": "supplier", "target_profile_id": "bound", "target_account": "local"})
+    assert response.status_code == 502 and reason in response.text and "do-not-expose" not in response.text
+    assert fail.call_count == attempts

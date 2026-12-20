@@ -22,6 +22,26 @@ from jev_workspace.releases.store import (
 RELEASE_ID = re.compile(r"release-\d{8}-\d{6}\Z")
 
 
+def bootstrap_values(values, source_db):
+    """For a migrated SQLite seed, leave module ownership solely with the live record."""
+    from jev_workspace.settings_api import MODULE_SPECS
+    from jev_workspace.module_settings import RECORD
+    if values.get('JEV_STORAGE_ENGINE', 'sqlite').lower() != 'sqlite':
+        return values
+    with closing(sqlite_connect(source_db.as_uri() + '?mode=ro', uri=True)) as db:
+        columns = {row[1] for row in db.execute('pragma table_info(kingdee_settings)')}
+        if not {'name', 'value_json'} <= columns:
+            return values
+        row = db.execute('select value_json from kingdee_settings where name=?', (RECORD,)).fetchone()
+    if not row:
+        return values
+    record = json.loads(row[0])
+    settings = record.get('values')
+    if record.get('format') != 1 or not isinstance(settings, dict) or not settings:
+        return values
+    return {k: v for k, v in values.items() if k not in MODULE_SPECS or (k not in settings and v)}
+
+
 def prepare(bundle: Path, root: Path, bootstrap: Path, *, public: bool, port: int, production: bool = False):
     bundle, root, bootstrap = map(no_links, (bundle, root, bootstrap))
     release_id = read_json(bundle / "BUILD-IDENTITY.json").get("release_id", "")
@@ -63,7 +83,13 @@ def prepare(bundle: Path, root: Path, bootstrap: Path, *, public: bool, port: in
         profile = controller.create_profile("production", release_id, port, test_only=False, seed_configuration=False)
         data = root / "data"
         if source_env.is_file():
-            values["JEV_HOST"] = "127.0.0.1"
+            values = bootstrap_values(values, source_db)
+            # Only the sealed candidate template opts into LAN listening. Public
+            # auto-start and development installs stay local; never rewrite upgrades.
+            local = public or values.get("JEV_DEPLOYMENT_PROFILE") != "production"
+            host = "127.0.0.1" if local else values.get("JEV_HOST", "127.0.0.1")
+            controller.validate_address(host, port, local)
+            profile["host"] = values["JEV_HOST"] = host
             values["JEV_PORT"] = str(port)
             (data / "jev.env").write_text("# JEV 本机运行配置\n" + "".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
             profile["config_hash"] = digest(data / "jev.env")
@@ -95,41 +121,18 @@ def prepare(bundle: Path, root: Path, bootstrap: Path, *, public: bool, port: in
     return root
 
 
-def initialize_private_account(root: Path):
-    """Only on the build host, outside immutable payloads and public exports."""
-    from jev_workspace.security import IdentityStore
-    data = root / "data"
-    env = env_values(data / "jev.env")
-    if (read_json(root / ".installation" / "prepared.json").get("scope") != "candidate"
-            or env.get("JEV_DEPLOYMENT_PROFILE") != "development" or env.get("JEV_HOST") != "127.0.0.1"):
-        raise ReleaseError("仅本机开发候选可初始化测试账户。")
-    identity = IdentityStore(data)
-    if identity.path.exists():
-        return
-    # Use exactly the GUI recovery value without persisting a plaintext password in the install.
-    settings = Path(__file__).resolve().parents[2] / "launcher/Jev.Desktop/ui/settings-ui.js"
-    match = re.search(r"^export const DEFAULT_PASSWORD = '([^']+)';", settings.read_text('utf8'), re.MULTILINE)
-    if not match:
-        raise ReleaseError("未找到桌面默认账户设置。")
-    account = identity.view()
-    if not account['configured']:
-        identity.reset('admin', match[1], match[1], account['revision'])
-
-
 def main():
     parser = argparse.ArgumentParser()
     for name in ("bundle", "root", "bootstrap"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--public", action="store_true")
     parser.add_argument("--production", action="store_true")
-    parser.add_argument("--private-dev-account", action="store_true")
     parser.add_argument("--port", required=True, type=int)
     args = parser.parse_args()
-    if args.private_dev_account and (args.production or args.public):
-        parser.error("公开包和生产安装不可初始化测试账户。")
     root = prepare(args.bundle, args.root, args.bootstrap, public=args.public, production=args.production, port=args.port)
-    if args.private_dev_account:
-        initialize_private_account(root)
+    # Identity belongs to the destination Windows account, not the build host.
+    if (root / 'data' / '.auth').exists():
+        raise ReleaseError('可迁移安装包中不能包含本机身份目录。')
     print(json.dumps({"root": str(root), "layout": "jev-installation-v2"}, ensure_ascii=False))
 
 

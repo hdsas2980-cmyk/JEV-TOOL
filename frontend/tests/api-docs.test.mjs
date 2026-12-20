@@ -7,8 +7,8 @@ const entries = Object.values(apiDocs).flatMap(doc => doc.entries);
 const get = id => entries.find(entry => entry.id === id);
 const origin = 'http://127.0.0.1:8766';
 
-test('覆盖28个唯一接口（运行参数迁至GUI）（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
-  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 28);
+test('覆盖29个唯一接口（运行参数迁至GUI）（旧考勤管理和外部接口全部移除），单一对象契约，不混合请求响应', () => {
+  assert.equal(new Set(entries.map(entry => entry.method+' '+entry.path)).size, 29);
   for (const entry of entries) {
     assert.equal(Array.isArray(entry), false);assert.ok(entry.name && entry.summary);
     assert.ok(entry.statuses.length && entry.responseFields.length && entry.scenarios.length);
@@ -33,7 +33,7 @@ test('NX令牌同步接口只返回状态，不回显令牌',()=>{
 test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () => {
   const ex = apiExample(get('integration-execute'));
   assert.deepEqual(ex.request.body, {task_id:'{{task_id}}',record_id:'{{record_id}}'});
-  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no','operation']);
+  assert.deepEqual(integrationTriggerFields.map(x => x.name), ['task_id','record_id','business_no','org_code','org_codes','operation']);
   for (const operation of ['save','submit','audit','unaudit','withdraw','update','delete']) {
     const sample = apiExample(get('integration-execute'), operation);
     assert.equal(sample.request.body.operation, operation);
@@ -43,16 +43,16 @@ test('NX触发保持两字段请求，RecordID与业务单号显式互斥', () =
   assert.deepEqual(business.request.body, {task_id:'{{task_id}}',business_no:'{{business_no}}'});
   assert.equal(Object.hasOwn(business.request.body, 'record_id'), false);
   assert.match(get('integration-execute').notes.join(' '), /必须与任务定位方式一致/);
-  assert.ok(integrationTriggerFields.every(x => x.type === 'string'));
+  assert.ok(integrationTriggerFields.every(x => x.type === (x.name==='org_codes'?'string[]':'string')));
   assert.match(integrationTriggerFields[0].description, /自动/);
   assert.match(integrationCommandFields.find(x => x.name === 'delivery_status').description, /不是目标对象/);
   assert.match(integrationCommandFields.find(x => x.name === 'kingdee_status_verified').description, /false/);
 });
 test('commands三场景互斥，切换时没有遗留参数', () => {
   const entry = get('integration-query');
-  const keys = {command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
+  const keys = {batch_id:['batch_id'],branch:['batch_id','org_code'],command_id:['command_id'],target_id:['task_id','target_id'],target_number:['task_id','target_number']};
   assert.deepEqual(entry.requestFields.map(field => field.name).sort(),
-    ['command_id','target_id','target_number','task_id']);
+    ['batch_id','command_id','org_code','target_id','target_number','task_id']);
   assert.deepEqual(entry.scenarios.map(scene => scene.id).sort(), Object.keys(keys).sort());
   for (const [mode, expected] of Object.entries(keys)) {
     const ex = apiExample(entry, mode), url = new URL(ex.request.url, origin);
@@ -76,7 +76,7 @@ test('独立读取的缺失与失败不是同一种结果，保持来源身份�
   assert.equal(ex.responses[1].body.kingdee_query_status,'not_found');
   assert.ok(!('target_data' in ex.responses[1].body));
   const duplicate = apiExample(get('integration-execute')).responses.find(x => x.body.error_code === 'duplicate_number');
-  assert.equal(duplicate.status,409);
+  assert.equal(duplicate.status,200);assert.equal(duplicate.body.success,false);
   assert.ok(!('kingdee_fid' in duplicate.body));
   assert.ok(ex.responses.some(x => x.status === 502));
   assert.match(get('integration-query').notes.join(' '), /没有对应历史不能证明金蝶目标不存在/);
@@ -201,4 +201,12 @@ test('external image debugger fetches templates through the same gateway entranc
  const source=await readFile(new URL('../src/api-reference-dialog.js',import.meta.url),'utf8');
  assert.match(source,/executeTokenExample\('\/g\/modules\/ocr\/templates'/);
  assert.doesNotMatch(source,/executeTokenExample\('\/v1\/ocr\/templates'/);
+});
+
+test('共享主数据原参重提，NX 按本次 success 判断',()=>{
+ const start=apiExample(get('integration-execute'),'multi-org');
+ assert.deepEqual(start.request.body.org_codes,['01','02']);
+ assert.ok(!('batch_id' in start.request.body));
+ assert.deepEqual(start.responses.map(x=>[x.status,x.body.success]),[[200,false],[200,true]]);
+ assert.ok(start.responses.every(x=>x.body.message.includes('智能')));
 });

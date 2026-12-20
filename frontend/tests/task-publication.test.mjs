@@ -22,9 +22,11 @@ test('editor and list expose separate save publish and safe runtime state',()=>{
  assert.doesNotMatch(list,/保存后版本自动递增/);
 });
 
-test('publication action retains room for all five existing task controls',()=>{
+test('publication and first push stay visible; secondary controls are grouped',()=>{
  const css=readFileSync(new URL('../src/styles.css',import.meta.url),'utf8');
- assert.match(css,/task-col-operation \{ width: 19%;/);
+ const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
+ assert.match(main,/data-more-actions.*popover="auto".*data-task-action="copy".*data-task-action="delete"/);
+ assert.match(main,/data-task-action="initial-push".*data-task-action="publish".*data-more-actions/);
  assert.match(css,/task-table \.task-publish-action \{ min-width: 36px;/);
  assert.match(css,/task-operation-actions \.icon-action \{ width: 26px;/);
 });

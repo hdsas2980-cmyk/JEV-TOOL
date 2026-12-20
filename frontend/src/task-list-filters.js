@@ -18,11 +18,11 @@ export function mountTaskFilters(host,{advancedHost,items,filters,connections,on
     },()=>choices.map(row=>h(ElOption,{key:row.value,...row}))));
   };
   const app=createApp({render:()=>{
-    const count=Number(Boolean(model.source))+Number(Boolean(model.target));
+    const count=Number(Boolean(model.organization))+Number(Boolean(model.status));
     return [
       h('div',{class:'task-filter-heading'},[
         h(ElInput,{class:'task-filter-search',modelValue:model.query,clearable:true,
-          placeholder:'搜索任务',maxlength:200,'aria-label':'搜索集成任务',
+          placeholder:'搜索任务名称或 ID',maxlength:200,'aria-label':'搜索集成任务',
           'onUpdate:modelValue':value=>changed('query',value),
         },{prefix:()=>h('span',{class:'task-filter-search-icon',innerHTML:icon('search',16)})}),
         h(ElButton,{class:['task-filter-toggle',{'has-filters':count>0}],
@@ -33,9 +33,10 @@ export function mountTaskFilters(host,{advancedHost,items,filters,connections,on
       h(Teleport,{to:advancedHost},view.expanded?[h(ElForm,{
         class:'task-list-filters',labelPosition:'top',onSubmit:event=>event.preventDefault(),
       },()=>[
-        select('source','来源链接',options.sources),select('target','目标链接',options.targets),
+        select('organization','组织分类',options.organizations),
+        select('status','状态',[{value:'enabled',label:'已启用'},{value:'disabled',label:'已停用'},{value:'draft',label:'有待发布草稿'}]),
         h(ElButton,{class:'task-filter-reset',disabled:!count,onClick:()=>{
-          Object.assign(model,{source:'',target:''});onChange({...model});
+          Object.assign(model,{organization:'',status:''});onChange({...model});
         }},()=> '清空条件'),
       ])]:[]),
     ];

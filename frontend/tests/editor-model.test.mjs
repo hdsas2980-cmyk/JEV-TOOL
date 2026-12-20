@@ -74,7 +74,7 @@ test('修改任务组织编码后所有已有组织映射与执行逻辑同步',
   {target:'Model.FInStockEntry[].FStockId.FNumber',expression:field('IO.whID')}
  ];
  setConfigPath(c,'target_options/business_parameters/target/organization_code','200');
- assert.equal(c.mappings[0].expression.value,'200');assert.equal(c.mappings[1].expression.value,'200');assert.deepEqual(c.mappings[2].expression,field('IO.whID'));
+ assert.equal(c.mappings[0].expression.value,'target.organization:selected');assert.equal(c.mappings[1].expression.value,'target.organization:selected');assert.deepEqual(c.mappings[2].expression,field('IO.whID'));
  setConfigPath(c,'target_options/business_parameters/target/organization_code','');
  assert.deepEqual(c.mappings[0].expression,field('MMPO.org'));assert.deepEqual(c.mappings[1].expression,field('MMPO.org'));
 });
@@ -92,7 +92,7 @@ test('实时刷新新增目标必填组织字段时沿用任务当前组织选�
  ]};
  const result=syncTargetFields(c,type,{addMissing:true});
  assert.equal(result.added,2);
- assert.deepEqual(c.mappings.find(r=>r.target==='Model.FPurchaseOrgId.FNumber').expression,{kind:'constant',value:'100'});
+ assert.deepEqual(c.mappings.find(r=>r.target==='Model.FPurchaseOrgId.FNumber').expression,{kind:'target_parameter',value:'target.organization:selected'});
  assert.equal(c.mappings.find(r=>r.target==='Model.FPOOrderEntry[].FEntrySettleOrgId.FNumber'),undefined); // collection not activated
  assert.deepEqual(c.mappings.find(r=>r.target==='Model.FMemo').expression,{kind:'field',value:''});
 });
@@ -264,4 +264,14 @@ test('未绑定或单据类型路径不唯一时不凭空生成映射；后选�
 test('销售出库未配置物流时，物流条件必填项不挤占常用字段',()=>{
  const f={collection_paths:['Model.FOutStockTrace[]'],requirement:{level:'conditional_required',conditional_rule:{entity_participation:true}}};
  assert.equal(targetFieldPriority(f),3);assert.equal(targetFieldPriority(f,[{target:'Model.FOutStockTrace[].FCarryBillNo'}]),1);
+});
+
+test('真实单据类型选择写入当前表单的参数，不把组织或单据类型目录值固化',()=>{
+ const c=base(),type={form_id:'PUR_PurchaseOrder',fields:[billField('FBillTypeID')],bill_types:[{value:'X',label:'标准采购订单'}]};
+ setConfigPath(c,billPath,'X',type);
+ assert.deepEqual(c.mappings[0].expression,{kind:'target_parameter',value:'target.bill_type:["PUR_PurchaseOrder","标准采购订单"]'});
+ assert.equal(targetBillType(c,type),'');
+ c.mappings.push({target:'Model.FPurchaseOrgId.FNumber',expression:{kind:'target_parameter',value:'target.organization:default'}});
+ setConfigPath(c,TARGET_ORGANIZATION_CODE_PATH,'300');
+ assert.equal(c.mappings[1].expression.value,'target.organization:default');
 });

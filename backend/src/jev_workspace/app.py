@@ -55,7 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Do not log exception text/locals: upstream errors may contain credentials.
             logger.error("请求失败: %s", type(error).__name__)
             response = JSONResponse(status_code=500, content={"detail": "服务内部错误，请检查本机服务状态。"})
-        app.state.call_metrics.record(business_module(request.url.path, request.method),
+        app.state.call_metrics.record(business_module(request.url.path, request.method,
+                                                      getattr(request.state, "business_source_kind", None)),
                                       response.status_code, (time.monotonic() - started) * 1000)
         response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache",
             "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",

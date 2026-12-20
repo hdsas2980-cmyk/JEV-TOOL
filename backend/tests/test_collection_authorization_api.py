@@ -276,3 +276,36 @@ def test_personnel_discovery_uses_application_grant_not_admin_proxy(domain, monk
     assert not calls
     assert client.post("/v1/collection/people/dingtalk", headers=headers, json=body | {"application_ref": "app-a"}).status_code == 200
     assert calls == ["app-a"]
+
+
+def test_domain_filters_narrow_but_do_not_grant_access(domain):
+    client, resources, _, tasks = domain
+    rights = [grants('read','tasks',tasks[0]),grants('read','applications','app-a'),grants('read','targets','target-a')]
+    headers = account(domain, rights)
+    before = deepcopy(resources.read())
+    def read(path):
+        response=client.get('/v1/collection/'+path,headers=headers)
+        assert response.status_code==200
+        return response.json()
+    assert read('permissions')['domains']==['dingtalk']
+    assert read('tasks?domain=sync')['items']==[]
+    assert [item['id'] for item in read('tasks?domain=dingtalk')['items']]==tasks[:1]
+    assert [item['id'] for item in read('resources?domain=dingtalk')['applications']]==['app-a']
+    other = read('resources?domain=sync')
+    assert other['applications']==[] and [t['id'] for t in other['targets']]==['target-a']
+    for query in ['domain=bad','domain=dingtalk&domain=sync']:
+        assert client.get('/v1/collection/tasks?'+query,headers=headers).status_code==422
+    assert before==resources.read()
+
+
+def test_run_projection_uses_adapter_or_exact_release_and_never_guesses(domain):
+    client, _, _, tasks = domain
+    headers=account(domain,[grants('read','tasks',tasks[0])])
+    client.app.state.kingdee_service.store.put_setting(RUNS_KEY, [
+        {'id':'old','task_id':tasks[0],'version':1,'status':'completed'},
+        {'id':'new','task_id':tasks[0],'version':2,'status':'completed','adapter':{'id':'database.reader'}},
+        {'id':'missing','task_id':tasks[0],'version':3,'status':'completed'},
+        {'id':'unauthorized','task_id':tasks[1],'version':1,'status':'completed'}])
+    for name, expected in [('sync','new'),('dingtalk','old')]:
+        page=client.get('/v1/collection/runs?domain='+name,headers=headers).json()
+        assert [item['id'] for item in page['items']]==[expected]

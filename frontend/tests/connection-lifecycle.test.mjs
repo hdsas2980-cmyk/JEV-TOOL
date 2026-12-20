@@ -21,7 +21,7 @@ test('usage feedback identifies both task references and unresolved command',()=
 });
 function lifecycle({confirmed=true,canDelete=true,action='delete',error=null}={}){
  const calls=[],button={disabled:false,dataset:{connectionKind:'source',connectionId:'src',connectionAction:action}};
- const context={reloadCurrentPage:()=>async()=>calls.push('reload'),
+ const context={state:{data:{organizations:{items:[]}}},reloadCurrentPage:()=>async()=>calls.push('reload'),
   api:{integration:{connection:async()=>({id:'src',name:'Source',connection_revision:'r1'}),connectionUsage:async()=>({can_delete:canDelete}),deleteConnection:async(...args)=>{calls.push(['delete',...args]);if(error)throw Error(error);}}},
   confirmAction:async()=>confirmed,connectionUsageText:()=>'',openConnectionEditor:(...args)=>calls.push(['open',...args]),toast:(...args)=>calls.push(['toast',...args])};
  runInNewContext(main.slice(main.indexOf('async function connectionAction('),main.indexOf('function renderSourceList(')),context);

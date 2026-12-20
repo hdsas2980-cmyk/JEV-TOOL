@@ -24,7 +24,11 @@ public sealed class ManagedController(InstallLayout layout,string executable)
  public JsonElement Status(string profile)=>Call(new JsonObject{{"action","status"},{"profile",profile}},30);
  public ManagedProfile ProfileFromStatus(string profile)
  {
-  var status=Status(profile);var p=ManagedProfile.Parse(status.GetProperty("profile"));return p with {DataRoot=status.GetProperty("data_root").GetString()!};
+  return ReadProfile(Status(profile));
+ }
+ public static ManagedProfile ReadProfile(JsonElement status)
+ {
+  var p=ManagedProfile.Parse(status.GetProperty("profile"));return p with {DataRoot=status.GetProperty("data_root").GetString()!};
  }
  public void WriteLauncherConfig(ManagedProfile profile)
  {

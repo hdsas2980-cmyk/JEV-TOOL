@@ -8,9 +8,10 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from jev_workspace import mssql_tls
 from jev_workspace.db_drivers import mssql_connect
 
-from .core.kingdee.source_reader import protect_secret
+from .integration_credentials import credential
 
 _LOG = logging.getLogger(__name__)
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -171,7 +172,7 @@ class NxTokenSynchronizer:
             _quote(config["expires_field"]),
             _quote(config["key_field"]),
         )
-        password = protect_secret(source.get("password_encrypted", ""), decrypt=True)
+        password = credential(self.store, "source", source.get("password_encrypted", ""), decrypt=True)
         db = cursor = None
         try:
             db = self.connection_factory(
@@ -183,8 +184,7 @@ class NxTokenSynchronizer:
                 login_timeout=5,
                 timeout=10,
                 charset="UTF-8",
-                tds_version=source.get("tds_version", "7.0"),
-                encryption="request",
+                **mssql_tls.source_options(source.get("tds_version")),
                 read_only=False,
                 appname="JEV NX token publisher",
                 autocommit=False,

@@ -7,6 +7,13 @@ PUBLIC_MESSAGES = frozenset({
     "目标适配器没有提供当前业务字段目录。", "来源实体别名不能重复。",
     "多实体报文必须明确选择报文明细实体，不能猜测哪个关联实体代表明细行。",
     "来源读取失败，请检查网络、只读账号、TDS 版本及表字段配置。",
+    "连接密码不可用，请恢复原数据目录的 .integration.key 或重新输入密码。",
+    "数据中心绑定信息不完整，请核对目标连接。",
+    "NX orgID 无效，请核对数据中心绑定。",
+    "组织目标缺少完整、非敏感的连接身份。",
+    "组织连接身份已经变化，须重新确认并发布。",
+    "NX orgID、目标连接或数据中心重复，无法确定投递目标。",
+    "组织连接须包含任务原目标，且属于同一金蝶服务环境。",
     "来源密码加解密失败，请使用原 Windows 账户或重新输入密码。",
     "未安装 SQL Server 连接组件，请运行项目安装脚本更新依赖。",
     "首次保存来源连接需要输入数据库账号密码。",
@@ -113,7 +120,9 @@ def configuration_issue(error: Exception) -> dict:
         message = raw
 
     lowered = message.casefold()
-    if any(token in lowered for token in ("筛选", "filters")):
+    if any(token in message for token in ('组织','数据中心','orgID','org_code')):
+        step, field, code = 'basic', 'organization_ids', 'organization_invalid'
+    elif any(token in lowered for token in ("筛选", "filters")):
         step, field, code = "filters", "filters", "filter_invalid"
     elif any(token in lowered for token in ("目标字段", "字段填充", "映射", "mappings")):
         step, field, code = "mapping", "mappings", "mapping_invalid"

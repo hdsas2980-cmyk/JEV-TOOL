@@ -29,26 +29,55 @@ def _decimal_string(value):
 
 
 def _entry_identities(metadata, model):
-    """Extract only entry IDs declared by target entity metadata."""
-    result = []
-    for entity in metadata.get("Entrys", []):
-        if not isinstance(entity, dict) or str(entity.get("EntityType", "")).strip().casefold() in {"headentity", "subheadentity"}:
-            continue
+    """Keep NX's root sequence stable. Trace children only through declared parents."""
+    from collections import Counter, defaultdict
+
+    entries = [e for e in metadata.get("Entrys", []) if isinstance(e, dict)
+               and isinstance(e.get("Key"), str) and e["Key"]]
+    counts = Counter(e["Key"].casefold() for e in entries)
+    branches = defaultdict(list)
+    heads = {e["Key"].casefold() for e in entries if str(e.get("EntityType")).casefold() == "headentity"}
+    for entity in entries:
+        kind = str(entity.get("EntityType", "")).strip().casefold()
         pk = entity.get("EntryPkFieldName")
-        if not isinstance(pk, str) or not pk:
+        if (kind in {"headentity", "subheadentity"} or not isinstance(pk, str) or not pk
+                or counts[entity["Key"].casefold()] != 1):
             continue
-        props = [p for p in (entity.get("EntryName"), entity.get("Key")) if isinstance(p, str) and p]
-        rows = next((model.get(prop) for prop in props if isinstance(model.get(prop), list)), None)
-        if isinstance(rows, list):
+        parent = entity.get("ParentKey") or ""
+        if not isinstance(parent, str) or (kind == "subentryentity" and not parent):
+            continue
+        owner = parent.casefold()
+        if owner in heads:
+            if kind == "subentryentity" or counts[owner] != 1:
+                continue
+            owner = ""
+        branches[owner].append(entity)
+    roots, children = [], []
+
+    def collect(owner, parents):
+        for entity in branches[parents[-1]["entity"].casefold() if parents else ""]:
+            key, pk = entity["Key"], entity["EntryPkFieldName"]
+            name = entity.get("EntryName") or key
+            rows = owner.get(name, owner.get(key)) if isinstance(name, str) else None
+            if not isinstance(rows, list):
+                continue
             for index, row in enumerate(rows):
                 if not isinstance(row, dict):
                     continue
-                # QueryBusinessInfo names the physical PK (e.g. FEntryID),
-                # while Kingdee View serializes that entity identity as Id.
-                # Use the declared entity, not arbitrary nested Id values.
-                identity = row.get(pk) if pk in row else row.get("Id")
-                if type(identity) in (str, int) and str(identity).strip() and str(identity) != "0":
-                    result.append({"entity": entity.get("Key"), "entry_id": str(identity), "index": index})
+                identity = row.get(pk, row.get("Id"))
+                if type(identity) not in (str, int) or str(identity).strip() in {"", "0"}:
+                    continue
+                item = {"entity": key, "entry_id": str(identity), "index": index}
+                if parents:
+                    children.append({**item, "parents": parents})
+                else:
+                    roots.append(item)
+                collect(row, [*parents, item])
+
+    collect(model, [])
+    result = {"kingdee_entry_ids": roots}
+    if children:
+        result["kingdee_subentry_ids"] = children
     return result
 
 
@@ -141,7 +170,8 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
     status = result.get("ResponseStatus") if isinstance(result, dict) else None
     model = result.get("Result") if isinstance(result, dict) else None
     if not isinstance(status, dict) or status.get("IsSuccess") is not True:
-        raise KingdeeClientError("kingdee_view_failed", "目标查看失败，不能据此判定目标不存在。")
+        from ..delivery_receipt import operation_text
+        raise KingdeeClientError("kingdee_view_failed", operation_text(response, failed=True) or "目标查看失败，不能据此判定目标不存在。")
     if not isinstance(model, dict) or _identity(model.get("Id")) != fid:
         raise KingdeeClientError("kingdee_identity_mismatch", "目标查看返回的模型或内码不一致。")
     if code:
@@ -167,7 +197,7 @@ def read_target_document(api, form_id, document_type, *, target_id=None, target_
             "kingdee_document_exists": True, "kingdee_status_verified": bool(raw),
             "kingdee_document_status": raw, "kingdee_document_status_name": label,
             "kingdee_forbid_status": forbid_value,
-            "kingdee_entry_ids": _entry_identities(metadata, model), "target_data_json": _data_json(model),
+            **_entry_identities(metadata, model), "target_data_json": _data_json(model),
             "target_data_format": "kingdee_view"}
 
 

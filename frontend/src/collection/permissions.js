@@ -12,12 +12,16 @@ export function canUseDefinition(access,definition) {
  const [kind,id]=sourceReference(definition?.source);
  return allows(access,'source.use',kind,id)&&allows(access,'target.use','targets',definition?.sink?.connection_ref);
 }
+export const isBusinessModule = key => ['sync','dingtalk'].includes(key);
+const domains = session => (session?.domains||[]).filter(isBusinessModule);
 export function allowedRoute(session,route) {
- if(session?.role==='collection'&&(route.module!=='collection'||route.context==='principals'))return {module:'collection',context:'tasks'};
+ if(session?.role!=='collection')return route;
+ const available=domains(session);
+ if(!available.includes(route.module)||route.context==='principals')return {module:available[0]||'sync',context:'tasks'};
  return route;
 }
 export function allowedModules(session,modules) {
- return Object.entries(modules).filter(([key,value])=>!value.hidden&&(session?.role!=='collection'||key==='collection'));
+ return Object.entries(modules).filter(([key,value])=>!value.hidden&&(session?.role!=='collection'||domains(session).includes(key)));
 }
 export function editorData(data) {
  const access=data?.permissions;if(access?.owner)return data;
@@ -30,7 +34,10 @@ export function actionAllowed(data,action,attrs={}) {
  const id=attrs.collectionId,kind=attrs.kind,resource=attrs.id;
  const task=data?.tasks?.items?.find(t=>t.id===id);
  if(['collection-backup-plan','collection-public-receipts','collection-target-backup','collection-principal-new','collection-principal-edit','collection-principal-archive','collection-principal-audit','collection-principal-audit-archive','collection-legacy-import','collection-legacy-handover','collection-credential-audit'].includes(action))return false;
- if(['collection-new','collection-database-new','collection-database-copy','collection-checkpoint-copy'].includes(action))return canCreate(access);
+ if(['collection-new','collection-database-new','collection-database-copy','collection-checkpoint-copy'].includes(action)) {
+  const kind=data.domain==='sync'?'databases':'applications';
+  return canCreate(access)&&(!data.domain||(access.grants||[]).some(g=>g.kind===kind&&g.permission==='source.use'));
+ }
  if(action==='collection-archives')return true;
  if(action==='collection-resource-new')return canCreate(access,kind==='targets'?'target.manage':'source.manage',kind)||(access.grants||[]).some(g=>g.permission===(kind==='targets'?'target.manage':'source.manage')&&g.kind===kind&&g.ids.length);
  if(['collection-resource-edit','collection-resource-delete','collection-credential-rotate','collection-credential-history'].includes(action))return allows(access,kind==='targets'?'target.manage':'source.manage',kind,resource);

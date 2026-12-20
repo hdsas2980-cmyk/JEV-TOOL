@@ -205,3 +205,20 @@ def test_sync_repairs_a_prior_disabled_scope_without_publishing(admin,saved):
     assert current[scope] == current['_release']['draft'][scope] == value.get('database',value.get('account_id'))
     assert not current['enabled'] and not current['_release'].get('paused_by_binding')
     assert not admin.get(path+'/usage').json()['references'][0]['outdated']
+
+
+def test_reference_follows_current_draft_not_original_envelope(admin, saved):
+    kind, path, value = saved
+    key = 'source_id' if kind == 'source' else 'target_profile_id'
+    initial = {'id': 'org-reference', 'name': 'Initial', key: value['id']}
+    tasks = '/v1/integration/tasks'
+    task = tasks + '/' + initial['id']
+    draft = admin.post(tasks, json=initial).raise_for_status().json()
+    assert admin.get(path + '/usage').json()['references'][0]['draft']
+    changed = admin.put(task, json=draft | {key: '', 'name': 'Unlinked'}).raise_for_status().json()
+    usage = admin.get(path + '/usage').json()
+    assert usage['references'] == [] and usage['can_delete']
+    result = admin.put(task, json=changed | {key: value['id'], 'name': 'New name'}).raise_for_status().json()
+    ref, = admin.get(path + '/usage').json()['references']
+    assert ref['name'] == 'New name' and ref['revision'] == result['revision']
+    assert ref['draft'] and not ref['published'] and not ref['enabled']

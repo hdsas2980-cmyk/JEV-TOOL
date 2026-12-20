@@ -56,8 +56,8 @@ def test_kingdee_plans_cover_sequence_claim_settings_and_outbox(engine):
     updated = plan.update_outbox("o1", {"status": "completed", "updated_at": "later"})
     assert sequence.transaction.engine == engine
     assert sequence.transaction.execution_allowed is (engine == "sqlite")
-    assert "kingdee_settings" in setting.sql
-    assert "integration_trigger_claims" in claim.sql
+    assert ("JEV_KingdeeSettings" if engine == "mssql" else "kingdee_settings") in setting.sql
+    assert ("JEV_IntegrationTriggerClaims" if engine == "mssql" else "integration_trigger_claims") in claim.sql
     assert trigger.params == ("key", "hash", "o1", "now")
     assert 9 in outbox.params and "record-1" in outbox.params
     assert updated.params == ("completed", "later", "o1")
@@ -100,13 +100,15 @@ def test_kingdee_preview_and_configuration_transaction_statements(engine):
     task = plan.readonly_task("run")
     listed = plan.list_readonly_tasks("task", 50)
     assert duplicate.params == ("request",)
-    assert active.params == ("task", 1)
+    assert active.params == (("task",) if engine == "mssql" else ("task", 1))
     assert task.params == ("run",)
-    assert listed.params == ("task", 50)
+    assert listed.params == (("task",) if engine == "mssql" else ("task", 50))
     if engine == "sqlite":
         assert "json_extract" in active.sql and "json_extract" in listed.sql
     elif engine == "mssql":
-        assert "JSON_VALUE" in active.sql and "JSON_VALUE" in listed.sql
+        assert "JSON_VALUE" not in active.sql + listed.sql
+        assert "UPDLOCK, HOLDLOCK" in active.sql and "UPDLOCK" not in listed.sql
+        assert "FETCH NEXT" not in active.sql + listed.sql
     else:
         assert "JSON_UNQUOTE(JSON_EXTRACT" in active.sql
 
@@ -156,3 +158,12 @@ def test_kingdee_failed_outbox_insert_rolls_back_sequence_high_water(tmp_path):
         assert store.get("o2") is None
     finally:
         store.close()
+
+
+def test_mssql_2012_active_before_paging_and_not_nested_status():
+    from jev_workspace.core.integrations.readonly_tasks import _prioritize_summaries
+    rows = [('{' + '"status":"completed","detail":{"status":"running"}}',)] * 151
+    late = [('{"status":"pending","seq":2}',), ('{"status":"running","seq":1}',)]
+    assert not _prioritize_summaries(iter(rows), 1, active_only=True)
+    assert _prioritize_summaries(iter(rows + late), 1, active_only=True) == [{"status": "pending", "seq": 2}]
+    assert [item["status"] for item in _prioritize_summaries(iter(rows + late), 3)] == ["pending", "running", "completed"]

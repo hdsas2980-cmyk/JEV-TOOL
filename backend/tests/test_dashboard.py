@@ -58,7 +58,7 @@ def test_overview_is_readonly_and_poll_not_counted(admin,monkeypatch):
     r=admin.get('/v1/workspace/dashboard')
     assert r.status_code==200
     result=r.json()
-    assert len(result['modules'])==5 and result['summary']['calls']==0
+    assert len(result['modules'])==6 and result['summary']['calls']==0
     assert next(x for x in result['modules'] if x['key']=='gateway')['state']=='disabled'
     integration = next(x for x in result['modules'] if x['key']=='integration')
     assert {'任务', '来源', '目标', '投递总数', '待处理', '失败'} == {r['label'] for r in integration['resources']}
@@ -73,7 +73,7 @@ def test_module_failure_is_isolated_and_sanitized(admin,monkeypatch):
     response=admin.get('/v1/workspace/dashboard')
     result=response.json()
     assert response.status_code==200 and 'secret-password' not in response.text
-    assert next(x for x in result['modules'] if x['key']=='collection')['state']=='error'
+    assert {x['key'] for x in result['modules'] if x['state']=='error'} >= {'sync','dingtalk'}
     assert next(x for x in result['modules'] if x['key']=='system')['state']=='ready'
 
 
@@ -83,3 +83,11 @@ def test_failed_business_request_counted_but_not_named(admin):
     assert result['summary']['calls']==1 and result['summary']['errors']==1
     assert result['summary']['avg_ms']>=0
     assert 'recognitions' not in str(result)
+
+
+def test_shared_execution_routes_use_resolved_adapter_not_path_guess():
+    assert business_module('/g/modules/collection/run','POST','database.reader') == 'sync'
+    assert business_module('/v1/collection/tasks/run','POST','dingtalk.attendance') == 'dingtalk'
+    assert business_module('/g/modules/collection/status','GET','database.reader') == 'sync'
+    assert business_module('/g/modules/collection/status','GET') == 'gateway'
+    assert business_module('/g/modules/dingtalk/organization','POST') == 'dingtalk'

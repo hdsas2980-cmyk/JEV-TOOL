@@ -1,3 +1,4 @@
+@import "./window-controls.css";
 /* Two window contracts. Business form grids and validation stay module-owned. */
 dialog.jev-dialog[data-dialog-kind]{--dialog-width:920px;box-sizing:border-box;width:min(var(--dialog-width),calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:0;border:1px solid #dce2e8;border-radius:10px;background:#fff;color:#253047;box-shadow:0 20px 70px #0f172a30;overflow:auto}
 dialog.jev-dialog[data-dialog-size=large],dialog.jev-dialog[data-dialog-kind=wizard]{--dialog-width:1180px}

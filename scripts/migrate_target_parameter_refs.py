@@ -62,8 +62,8 @@ def convert_expression(expression: dict, mapping: dict, config: dict, task: dict
                               json.dumps([metadata["form_id"], label], ensure_ascii=False, separators=(",", ":")))
             return True, f"当前账套单据类型 {metadata['form_id']} / {label}"
     if value == "100" and any(target.casefold().endswith(suffix) for suffix in ORG_SUFFIXES):
-        expression.update(kind="target_parameter", value="target.organization:number:100")
-        return True, "当前目标账套组织目录 Number=100（运行时重新确认存在）"
+        expression.update(kind="target_parameter", value="target.organization:default")
+        return True, "当前目标账套默认组织（任务选择优先，否则仅使用唯一组织）"
     return False, ""
 
 

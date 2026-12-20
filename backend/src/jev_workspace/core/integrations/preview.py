@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from jev_workspace.core.integrations import collection_assembler as assembler
 from jev_workspace.core.integrations.configuration import (
     ExpressionNode,
     IntegrationConfig,
@@ -23,6 +24,7 @@ from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_action_chains,
 )
+from jev_workspace.core.integrations.kingdee.inspection import OBSERVED_TASK_FORMS
 from jev_workspace.core.integrations.kingdee.save_policy import apply_save_options
 from jev_workspace.core.integrations.shared_context import (
     evaluate_shared_context,
@@ -33,6 +35,34 @@ from jev_workspace.core.integrations.target_parameters import (
 )
 from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
 from jev_workspace.core.kingdee.source_reader import identifier
+
+
+class SourceWindowError(ValueError):
+    """Fixed, user-facing errors for temporary batch filters."""
+
+
+@dataclass(frozen=True)
+class SourceWindow:
+    column: str
+    start: date | None
+    end: date | None
+
+    def predicates(self, root, columns):
+        # Only source headers participate, never a joined table's timestamp.
+        terms, params = [], []
+        if self.start or self.end:
+            label = {"CreateTime": "创建日期", "LastEditTime": "修改日期"}[self.column]
+            matches = [c for c in columns if c["name"].casefold() == self.column.casefold()]
+            if len(matches) != 1 or matches[0]["type"].lower() not in {"date", "datetime", "datetime2", "smalldatetime"}:
+                raise SourceWindowError(f"来源主表没有可用的{label}字段 {self.column}，请更换日期类型或清空日期。")
+            field = f"{identifier(root)}.{identifier(matches[0]['name'])}"
+            if self.start:
+                terms.append(f"{field} >= %s")
+                params.append(self.start.strftime("%Y%m%d"))
+            if self.end:
+                terms.append(f"{field} < %s")
+                params.append((self.end + timedelta(days=1)).strftime("%Y%m%d"))
+        return terms, tuple(params)
 
 
 @dataclass(frozen=True)
@@ -84,7 +114,6 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
         raise ValueError("旧来源状态门禁尚未迁移；请将条件移至第三步筛选条件后重新保存。")
     entry_links.validate_links(config)
     seen: set[str] = set()
-    collections: set[str] = set()
     for mapping in config.mappings:
         path = mapping.target.casefold()
         if path in seen:
@@ -94,16 +123,11 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
         seen.add(path)
         if "[]" in path and "[]." not in path:
             raise ValueError(f"目标集合必须映射到具体字段，不能把标量填入整个集合：{mapping.target}")
-        if mapping.target.count("[]") > 1 and mapping.target not in entry_links.PATHS:
-            raise ValueError("目标存在嵌套分录；JEV当前组装器仅支持一层重复集合，不能静默改写路径。")
+        assembler.collections(mapping.target)
         if ("[]." in path) != (mapping.scope == "detail"):
             raise ValueError(f"目标路径的集合结构与填充层级不一致：{mapping.target}")
-        if mapping.scope == "detail":
-            collections.add(path.split("[].", 1)[0])
         if not mapping.use_target_default:
             validate_expression(mapping.expression)
-    if len(collections) > 1:
-        raise ValueError("JEV当前预览仅支持一个目标明细集合；未删除目标目录中的其他集合。")
     if field_catalog is not None:
         from jev_workspace.target_catalog import target_constraint_errors
         if (field_catalog.get("account_id") != config.target_account
@@ -111,15 +135,46 @@ def validate_target(config: IntegrationConfig, *, check_defaults: bool = True, f
                 or field_catalog.get("code") != config.target_type
                 or field_catalog.get("source") != "Kingdee.QueryBusinessInfo"):
             raise ValueError("目标字段观测与当前任务绑定不一致，请重新读取目标目录。")
+        if config.target_type in OBSERVED_TASK_FORMS:
+            _check_observed_adapter(config, field_catalog)
         errors = target_constraint_errors(config.to_dict(), field_catalog)
         if errors:
             raise ValueError("；".join(errors))
+    layout = collection_layout(config, field_catalog)
+    if len(layout) > 2 and (config.target_options.get("action_options") or {}).get("delete_missing_entries"):
+        raise ValueError("多个明细集合不能共用整单删除策略，请在第一步取消“删除未传入的分录”，保留未传行。")
     supported_actions = target_action_chains(config.target_system, catalog_target_type(config))
     if tuple(config.target_actions) not in supported_actions:
         choices = "、".join(" → ".join(chain) for chain in supported_actions) or "适配器未提供"
         raise ValueError(f"目标动作链不受当前适配器支持，可选：{choices}。")
-    if any(mapping.scope == "detail" for mapping in config.mappings):
-        detail_source(config)
+
+
+def _check_observed_adapter(config, catalog):
+    form = OBSERVED_TASK_FORMS[config.target_type]
+    evidence = catalog.get("operation_evidence") or {}
+    if (catalog.get("form_id") != form or str(evidence.get("form_id")).casefold() != form.casefold()
+            or catalog.get("field_authority") != "target" or not catalog.get("metadata_field_count")
+            or not evidence.get("head_primary_key")):
+        raise ValueError(f"{form} 缺少当前目标的表头、主键或字段依据，请重新核对。")
+    operations = {name.casefold() for name in evidence.get("operation_numbers", [])}
+    missing = [name for name in config.target_actions if name.casefold() not in operations]
+    if missing:
+        raise ValueError(f"{form} 的目标操作未返回或不唯一：{'、'.join(missing)}。")
+
+
+def collection_layout(config, field_catalog=None):
+    paths = [m.target for m in config.mappings if not m.use_target_default]
+    bindings = config.target_options.get("collection_sources", {})
+    keys = {e.alias or e.name: e.key for e in config.source_entities}
+    default = config.detail_entity
+    if not bindings and len({c for p in paths for c in assembler.collections(p)}) == 1:
+        entity = detail_source(config)
+        default = entity.alias or entity.name
+    wire_paths = None
+    if field_catalog is not None and config.target_type in OBSERVED_TASK_FORMS:
+        wire_paths = {f["path"].casefold(): f["path"] for f in field_catalog.get("fields", [])
+                      if f.get("path") and f.get("mapping_supported")}
+    return assembler.compile_layout(paths, bindings, keys, default_source=default, wire_paths=wire_paths)
 
 
 def detail_source(config: IntegrationConfig):
@@ -134,6 +189,11 @@ def detail_source(config: IntegrationConfig):
 
 
 def _identity_column(config):
+    from .org_routing import MASTER_TYPES
+
+    # A routed master is identified by its JEV binding, never by the old NX header.
+    if config.target_options.get("org_routes") and config.target_type in MASTER_TYPES:
+        return None
     # A mixed NX count can create two documents. Never use one direction's
     # bound document ID as the other direction's update/delete target.
     if config.target_type in {"stock_gain", "stock_loss"}:
@@ -153,12 +213,12 @@ def identity_source(config):
     return replace(config, enabled=False, status="draft", mappings=[], detail_entity="",
                    source_entities=[root] if root_only else config.source_entities,
                    joins=[] if root_only else config.joins,
-                   target_actions=["Save"], target_options={k: v for k, v in config.target_options.items() if k not in {"push", "business_parameters"}})
+                   target_actions=["Save"], target_options={k: v for k, v in config.target_options.items() if k not in {"push", "business_parameters", "collection_sources"}})
 
 
 def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], *, limit: int = 50,
                     record_key: Any = None, after_key: Any = None, row_limit: int | None = None,
-                    read_identity: bool = False) -> ReadPlan:
+                    read_identity: bool = False, source_window: SourceWindow | None = None) -> ReadPlan:
     config.validate()
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("预览上限必须为 1~200 行。")
@@ -235,12 +295,27 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
         raise ValueError("存在未关联实体，禁止隐式笛卡尔积。")
     if read_identity:
         # Never take the current document identity from a joined reference table.
-        detail = detail_source(config) if any(m.scope == "detail" for m in config.mappings) else None
-        for entity, names in ((first, {_identity_column(config).casefold(), "recordid"}), (detail, {"kdentryid"})):
-            if entity:
-                alias = entity.alias or entity.name
-                fields.update(f"{alias}.{col['name']}" for col in metadata[alias]
-                              if col["name"].casefold() in names)
+        aliases = {branch.source for path, branch in collection_layout(config).items() if path}
+        if config.target_options.get("org_routes") and any(m.target in entry_links.PATHS for m in config.mappings):
+            upstream = [m.expression for m in config.mappings if m.target == entry_links.PREFIX + entry_links.ENTITY + "_FSBillId"]
+            if len(upstream) != 1 or upstream[0].kind != "field" or "." not in str(upstream[0].value):
+                raise ValueError("关联入库必须从上游采购订单主表直接读取 kdCode。")
+            owner, column = upstream[0].value.rsplit(".", 1)
+            orgs = [col["name"] for col in metadata.get(owner, []) if col["name"].casefold() == "orgid"]
+            if owner == root or column.casefold() != "kdcode" or len(orgs) != 1:
+                raise ValueError("无法核对上游采购订单的 orgID 和 kdCode。")
+            fields.add(f"{owner}.{orgs[0]}")
+        for alias in aliases | {root}:
+            names = {"kdentryid"} if alias in aliases else set()
+            if alias == root:
+                names.add("recordid")
+                column = _identity_column(config)
+                if column:
+                    names.add(column.casefold())
+                if column and config.target_options.get("org_routes"):
+                    names.add("orgid")
+            fields.update(f"{alias}.{col['name']}" for col in metadata[alias]
+                          if col["name"].casefold() in names)
     ordered = tuple(sorted(fields))
     select = ", ".join(f"{known[key]} AS [c{index}]" for index, key in enumerate(ordered))
     order = ", ".join(known[f"{alias}.{entity.key}"] for alias, entity in entities.items())
@@ -261,6 +336,11 @@ def build_read_plan(config: IntegrationConfig, metadata: dict[str, list[dict]], 
         operator = "=" if record_key is not None else ">"
         where = f" WHERE {known[f'{root}.{first.key}']} {operator} %s"
         params = (selected_key,)
+    if source_window:
+        terms, values = source_window.predicates(root, metadata[root])
+        if terms:
+            where += (" AND " if where else " WHERE ") + " AND ".join(terms)
+            params += values
     return ReadPlan(f"SELECT TOP ({limit + 1}) {select} FROM {sql_from}{where} ORDER BY {order}",
                     ordered, references, limit, params)
 
@@ -295,13 +375,6 @@ def target_value(value: Any, kind: str, *, required: bool, preserve_decimals: bo
     raise ValueError("目标类型不匹配；文本日期请显式使用日期函数，日期时间转日期请显式截取。")
 
 
-def _put(target: dict, path: str, value: Any) -> None:
-    parts = path.split(".")
-    for part in parts[:-1]:
-        target = target.setdefault(part, {})
-    target[parts[-1]] = value
-
-
 def _preview_value(value: Any) -> Any:
     """Return a JSON-safe source value without changing the mapping evaluator input."""
     if isinstance(value, (datetime, date)):
@@ -324,6 +397,8 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                  evaluation_id: str = "preview", preserve_decimals: bool = False, unit_snapshot=None, field_catalog=None, organizations=None, operation=None) -> dict:
     """A bounded sample is never a dispatch authorization or full-data validation."""
     if operation not in IDENTITY_ONLY:
+        if config.target_type in OBSERVED_TASK_FORMS and field_catalog is None:
+            raise ValueError("此目标组装要求当前账套的字段及操作目录，不能使用历史草稿代替。")
         validate_target(config, field_catalog=field_catalog)
     # Only target-operation interface requirements are JEV-side value blockers.
     # Business-required, recommended and ordinary optional fields are assembled
@@ -358,21 +433,33 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
         result["errors"].append(message)
         result["issues"].append({"code": "source_sample_limit", "stage": "source_validation", "message": message})
         return result
-    detail_mappings = [mapping for mapping in config.mappings if mapping.scope == "detail"]
+    layout = collection_layout(config, field_catalog) if operation not in IDENTITY_ONLY else assembler.compile_layout([], {}, {})
+    omit_empty = {f["path"].casefold() for f in (field_catalog or {}).get("fields", [])
+                  if f.get("path") and f.get("dimension_key")}
+    mappings = {m.target: m for m in config.mappings}
     root = config.source_entities[0]
     root_key = f"{root.alias or root.name}.{root.key}"
-    detail_entity = detail_source(config) if detail_mappings else None
-    detail_key = f"{detail_entity.alias or detail_entity.name}.{detail_entity.key}" if detail_entity else root_key
     dispatch = operation is not None
     identity_only = operation in IDENTITY_ONLY
     identity_columns = {f.casefold(): f for f in plan.fields} if dispatch else {}
     def identity_field(entity, name):
         return identity_columns.get(f"{entity.alias or entity.name}.{name}".casefold()) if entity else None
-    kd_code = identity_field(root, _identity_column(config))
+    column = _identity_column(config)
+    kd_code = identity_field(root, column) if column else None
     if dispatch and not kd_code and config.target_type in {"stock_gain", "stock_loss"}:
         raise ValueError(f"第一步目标内码来源列不存在：{root.alias or root.name}.{_identity_column(config)}。请核对盘点回填字段。")
     record_id = identity_field(root, "RecordID")
-    kd_entry = identity_field(detail_entity, "kdEntryID")
+    org_column = identity_field(root, "orgID") if column and config.target_options.get("org_routes") else None
+    upstream_org = None
+    if org_column and operation not in IDENTITY_ONLY:
+        for mapping in config.mappings:
+            if mapping.target == entry_links.PREFIX + entry_links.ENTITY + "_FSBillId":
+                owner = str(mapping.expression.value).rsplit(".", 1)[0]
+                upstream_org = identity_columns.get(f"{owner}.orgid".casefold())
+                if not upstream_org:
+                    raise ValueError("无法核对上游采购订单组织。")
+    id_columns = {path: identity_columns.get(f"{branch.source}.kdEntryID".casefold())
+                  for path, branch in layout.items() if path}
     groups: dict[Any, dict] = {}
     for index, row in enumerate(rows, 1):
         try:
@@ -386,22 +473,18 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                                              "values": {ref: _preview_value(fields.get(ref))
                                                         for ref in sorted(field_references(rejected))}}
                 continue
+            if upstream_org and (not row.get(upstream_org) or row[upstream_org] != row.get(org_column)):
+                raise ValueError("上游采购订单组织与当前入库单不一致，禁止跨账套关联。")
             result["matched_count"] += 1
             result["source_rows"][index - 1]["matched"] = True
             key = row.get(root_key)
             if key is None:
                 raise ValueError("主实体唯一键为空，不能将孤立明细组装成单据。")
-            header: dict = {}
-            detail: dict = {}
-            detail_path = ""
-            for mapping in (() if identity_only else config.mappings):
-                # A target-default row is deliberately omitted from the local
-                # payload. Kingdee Save then applies the bound account's default
-                # instead of receiving a guessed or stale source value.
-                if mapping.use_target_default:
-                    continue
+
+            def project(path, fields=fields, row_variables=row_variables):
+                mapping = mappings[path]
                 try:
-                    value = target_value(evaluate(mapping.expression, fields, row_variables), mapping.target_type,
+                    return target_value(evaluate(mapping.expression, fields, row_variables), mapping.target_type,
                                          # Business-required/nullability validation belongs to the
                                          # target operation. Only confirmed interface-required paths
                                          # are blocked before dispatch.
@@ -409,39 +492,15 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
                                          preserve_decimals=preserve_decimals)
                 except ValueError as error:
                     raise ValueError(f"目标 {mapping.target}：{error}") from error
-                if mapping.scope == "detail":
-                    path, field = mapping.target.split("[].", 1)
-                    if detail_path and path != detail_path:
-                        raise ValueError("当前预览仅支持一个目标明细集合。")
-                    detail_path = path
-                    if mapping.target in entry_links.PATHS:
-                        entry_links.put_link(detail, mapping.target, value, index)
-                    else:
-                        _put(detail, field, value)
-                else:
-                    _put(header, mapping.target, value)
-            group = groups.setdefault(key, {"header": header, "details": [], "keys": {}, "path": detail_path,
-                                            "entries": [],
-                                            "fid": row.get(kd_code), "record_id": row.get(record_id)})
+
+            group = groups.setdefault(key, {"node": None, "fid": row.get(kd_code), "record_id": row.get(record_id)})
             if dispatch and (row.get(kd_code), row.get(record_id)) != (group["fid"], group["record_id"]):
-                raise ValueError(f"来源 {root_key}={key} 匹配多个 RecordID 或 {_identity_column(config)}，请核对主表唯一键。")
-            # Do not guess which header to submit if the same root produces
-            # contradictory mapped values. Identical header projections are fine.
-            if header != group["header"]:
-                raise ValueError(f"来源 {root_key}={key} 的映射表头不一致；请检查 JOIN 是否匹配多个不同表头值。")
-            if detail_mappings and not identity_only:
-                entry_key = row.get(detail_key)
-                if entry_key is not None and entry_key in group["keys"]:
-                    if group["keys"][entry_key] != (detail, row.get(kd_entry)):
-                        raise ValueError(f"来源明细 {detail_key}={entry_key} 映射出不同分录；请检查 JOIN 关系。")
-                    # The very same source entry and payload was returned twice
-                    # by a lookup JOIN. Do not double its financial quantity.
-                    result["warnings"].append(f"来源明细 {detail_key}={entry_key} 重复且映射相同，保留一条分录。")
-                    continue
-                if entry_key is not None:
-                    group["keys"][entry_key] = (detail, row.get(kd_entry))
-                group["details"].append(detail)
-                group["entries"].append(row.get(kd_entry))
+                keys = f"RecordID 或 {column}" if column else "RecordID"
+                raise ValueError(f"来源 {root_key}={key} 匹配多个 {keys}，请核对主表唯一键。")
+            if org_column and group.setdefault("org_code", row.get(org_column)) != row.get(org_column):
+                raise ValueError("单据来源存在多种 orgID。")
+            group["node"] = assembler.append_row(group["node"], layout, row, project, index, id_columns,
+                                                  result["warnings"], f"{root_key}={key}", omit_empty=omit_empty)
         except ValueError as error:
             message = f"样本第 {index} 行：{error}"
             result["errors"].append(message)
@@ -450,16 +509,23 @@ def preview_rows(config: IntegrationConfig, plan: ReadPlan, rows: list[dict], *,
         result["status"] = "failed"
         return result
     for key, group in groups.items():
-        data = group["header"]
-        if group["path"]:
-            _put(data, group["path"], group["details"])
+        data, identities = group["node"].render(layout, id_columns)
+        if not identity_only and config.target_type in OBSERVED_TASK_FORMS and not data.get("Model"):
+            result["status"] = "failed"
+            result["documents"].clear()
+            message = f"来源 {root_key}={key} 未生成任何目标字段，不能发送空 Model。"
+            result["errors"].append(message)
+            result["issues"].append({"code": "empty_target_model", "stage": "source_validation", "message": message})
+            return result
         if not identity_only and config.target_system == "kingdee" and config.target_type != "material_group":
             apply_save_options(data, config.target_options.get("action_options") or {})
         result["documents"].append({"source_key": str(key), "data": data})
         if dispatch:
             result["documents"][-1]["identity"] = {
                 "field": kd_code, "fid": group["fid"], "record_id": group["record_id"],
-                "entry_field": kd_entry, "entries": group["entries"], "path": group["path"],
+                **({"org_code": group.get("org_code")} if org_column else {}),
+                "entry_field": None, "entries": [], "path": "",
+                **({"collections": identities} if len(layout) > 2 else (identities[0] if identities else {})),
             }
     if result["documents"]:
         result["status"] = "sample_validated"

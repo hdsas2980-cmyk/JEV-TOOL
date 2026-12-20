@@ -1,19 +1,25 @@
+import {renderOrganizations, manageOrganization} from './organizations.js';
+import {openModuleReference} from './collection/module-reference.js';
 import {helpTip} from './shared/help-tips.js';
 import {filterTasks} from './task-list-model.js';
 import {mountTaskFilters} from './task-list-filters.js';
+import './integration-references.css';
 import {openCollectionBackupPlan} from './collection/backup-plan-editor.js';
 import {openCollectionReceipts} from './collection/receipt-editor.js';
 import {openTargetBackup} from './collection/backup-editor.js';
 import {openRetiredCollectionCleanup} from './collection/retirement-editor.js';
 import {applyActionIcons} from './ui.js';
 import {openPrincipalAudit,archivePrincipalAudit} from './collection/principal-audit.js';
-import {actionAllowed,allowedModules,allowedRoute,applyCollectionPermissions,editorData} from './collection/permissions.js';
+import {isBusinessModule,actionAllowed,allowedModules,allowedRoute,applyCollectionPermissions,editorData} from './collection/permissions.js';
 import {openPrincipalEditor,archivePrincipal} from './collection/principal-editor.js';
 import {openCredentialManagement,openCredentialAudit} from './collection/credential-editor.js';
 import {openDatabaseResource,openDatabaseDraft,openDatabaseProgress} from './collection/database-editor.js';
 import {renderCollection} from './collection/model.js';
 import {openCollectionArchives, openLegacyCollectionHandover, previewCollectionSchema, openLegacyCollectionImport, openCollectionDraft, archiveCollectionDraft, openCollectionResource, deleteCollectionResource, previewTargetDDL, publishCollectionTask, runCollectionTask, cancelCollectionRun, scheduleCollectionTask} from './collection/editor.js';
 import './collection/styles.css';
+import {renderSyncWorkspace,mountSyncWorkspace} from './collection/sync-workspace.js';
+import './collection/sync-workspace.css';
+import {renderDirectory,mountDirectory} from './collection/ding-directory.js';
 import {connectionUsageText} from './connection-model.js';
 import {openTaskLogs} from './task-log-dialog.js';
 import { modules, createNavigation, createReadCoalescer, moduleLanding, parseRoute, routeHash, routeLabel } from './navigation.js';
@@ -27,9 +33,9 @@ import {apiDocs, apiEntries, apiAudience, authDescription} from './api-docs.js';
 import {openApiReference} from './api-reference-dialog.js';
 import {showAuthenticationGate} from './auth-dialog.js';
 import { api, ApiError, login, logout, request, clearAuthentication } from './api.js';
-import { openTaskEditor, openNewTaskEditor, taskEditorNeedsProtection } from './task-editor.js';
+import { openTaskEditor, openNewTaskEditor, taskEditorNeedsProtection, protectedTaskId } from './task-editor.js';
 import { openConnectionEditor } from './connection-editor.js';
-import { icon, makeDialogWindow, toggleDialogMaximized } from './ui.js';
+import { icon, makeDialogWindow } from './ui.js';
 import { confirmAction, notify } from './component-library.js';
 import './shared/form-controls.css';
 import { integrationLogTaskId, renderIntegrationRecords } from './integration-history.js';
@@ -48,7 +54,7 @@ const state = {
   ocrResult: null,
   loadSequence: 0,
   apiExample: null,
-  integrationTaskFilters: {source:'',target:'',query:''},
+  integrationTaskFilters: {organization:'',query:''},
   integrationTaskId: ''
 };
 
@@ -61,7 +67,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const showValue = (value, fallback = '未配置') => value === undefined || value === null || value === '' ? fallback : escapeHtml(value);
 const statusLabel = (value) => value === true || value === 'enabled' ? '启用' : value === false || value === 'disabled' ? '停用' : showValue(value, '未知');
-const integrationTypeLabels = {supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'简单生产入库',sales_out_stock:'销售出库',stock_gain:'盘盈单',stock_loss:'盘亏单',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
+const integrationTypeLabels = {department:'部门',customer:'客户',purchase_requisition:'采购申请单',supplier:'供应商',material_group:'存货组',material:'存货档案',purchase_order:'采购订单',purchase_in_stock:'采购入库',purchase_return:'采购退货',other_out_stock:'生产领料（其他出）',production_return:'生产退料（其他入）',sales_order:'销售订单',production_in_stock:'简单生产入库',sales_out_stock:'销售出库',stock_gain:'盘盈单',stock_loss:'盘亏单',warehouse:'仓库',unit_group:'计量组',unit:'单位'};
 
 
 $('#login-form').addEventListener('submit', submitLogin);
@@ -193,7 +199,7 @@ function renderLogTable(data, module) {
     const timingDetail = Number.isFinite(timing?.total?.ms)
       ? `总耗时 ${timing.total.ms.toFixed(1)} ms · 排队 ${['record_lock_wait', 'capacity_wait', 'configuration_wait'].reduce((sum, key) => sum + (timing[key]?.ms || 0), 0).toFixed(1)} ms · 目标投递 ${(timing.target_dispatch?.ms || 0).toFixed(1)} ms`
       : '';
-    const detail = [baseDetail, timingDetail].filter(Boolean).join('；');
+    const detail = [integration&&item.org_code?`组织 ${item.org_code}`:'',integration&&item.batch_id?`批次 ${item.batch_id}`:'',baseDetail, timingDetail].filter(Boolean).join('；');
     const status = item.status || item.kingdee_submit_status || item.kingdee_save_status || '记录';
     const task = integration ? integrationLogTaskId(item) : '';
     return `<tr><td class="log-time"><code>${showValue(timestamp, '未记录')}</code></td><td><strong>${escapeHtml(action)}</strong></td><td><span class="state-pill">${escapeHtml(status)}</span></td><td><code>${showValue(objectId, '—')}</code></td><td>${showValue(detail, '—')}</td>${integration ? `<td>${task ? integrationHistoryLink('records', task, '执行记录', {className:'table-action'}) : '—'}</td>` : ''}</tr>`;
@@ -229,14 +235,13 @@ function openOcrTemplateEditor(item, onSaved) {
   const parameters = item.parameters || {};
   const last = item.last_sample_summary || {};
   const summary = item.sample_summary || {};
-  dialog.innerHTML = `<form method="dialog" class="ocr-template-shell"><header class="editor-head"><h2>模板详情</h2><div class="editor-window-actions"><button type="button" class="icon-close" data-maximize aria-label="最大化或还原" title="最大化 / 还原">${icon('expand')}</button><button type="button" class="icon-close" data-close title="关闭">${icon('close')}</button></div></header><div class="ocr-template-content"><div class="ocr-template-form"><label class="editor-field"><span>模板名称</span><input value="${escapeHtml(item.name || '识别模板')}" readonly></label><label class="editor-field"><span>模板 ID</span><input value="${escapeHtml(item.id || '')}" readonly></label><label class="editor-field"><span>模板范围</span><input value="${escapeHtml(kindLabel)}" readonly></label><label class="editor-field"><span>基础模型</span><input value="${escapeHtml(item.model || 'RapidOCR / ONNX Runtime')}" readonly></label><label class="editor-field"><span>追加实际样本</span><input name="samples" type="file" accept="image/png,image/jpeg,image/webp" multiple required><small class="field-help">上传实际使用中的不同样本后自动校准位置捕捉和参数画像；不会创建新模板、不保存原图，也不把未确认结果当训练标签。</small></label><div class="editor-callout"><strong>样本累计</strong><span>已处理 ${escapeHtml(summary.processed || 0)} 个；成功 ${escapeHtml(summary.succeeded || 0)}；失败 ${escapeHtml(summary.failed || 0)}；当前版本 v${escapeHtml(item.version || 1)}。</span></div><div class="editor-callout"><strong>最新校准结果</strong><span>本批处理 ${escapeHtml(last.processed || 0)} 个，位置覆盖率 ${escapeHtml(last.calibration?.position_coverage ?? 0)}；模型训练：${last.calibration?.model_training ? '已执行' : '未执行（仅参数画像）'}。</span></div><label class="editor-field"><span>当前参数（只读）</span><pre class="job-result">${escapeHtml(JSON.stringify(parameters, null, 2))}</pre><small class="field-help">初始置信度阈值固定为 90%；样本只产生可回滚的校准画像。需要恢复时点击“恢复初始参数”。</small></label></div></div><footer class="editor-foot"><span class="editor-feedback">原始识别接口保持不变 · 模板 ID 只用于选择能力</span><div class="editor-actions"><button type="button" class="button secondary" data-close>取消</button><button type="button" class="button secondary" data-reset>恢复初始参数</button><button type="submit" class="button primary">上传样本并自动校准</button></div></footer></form>`;
+  dialog.innerHTML = `<form method="dialog" class="ocr-template-shell"><header class="editor-head"><h2>模板详情</h2><div class="editor-window-actions"><button type="button" class="icon-close" data-close title="关闭">${icon('close')}</button></div></header><div class="ocr-template-content"><div class="ocr-template-form"><label class="editor-field"><span>模板名称</span><input value="${escapeHtml(item.name || '识别模板')}" readonly></label><label class="editor-field"><span>模板 ID</span><input value="${escapeHtml(item.id || '')}" readonly></label><label class="editor-field"><span>模板范围</span><input value="${escapeHtml(kindLabel)}" readonly></label><label class="editor-field"><span>基础模型</span><input value="${escapeHtml(item.model || 'RapidOCR / ONNX Runtime')}" readonly></label><label class="editor-field"><span>追加实际样本</span><input name="samples" type="file" accept="image/png,image/jpeg,image/webp" multiple required><small class="field-help">上传实际使用中的不同样本后自动校准位置捕捉和参数画像；不会创建新模板、不保存原图，也不把未确认结果当训练标签。</small></label><div class="editor-callout"><strong>样本累计</strong><span>已处理 ${escapeHtml(summary.processed || 0)} 个；成功 ${escapeHtml(summary.succeeded || 0)}；失败 ${escapeHtml(summary.failed || 0)}；当前版本 v${escapeHtml(item.version || 1)}。</span></div><div class="editor-callout"><strong>最新校准结果</strong><span>本批处理 ${escapeHtml(last.processed || 0)} 个，位置覆盖率 ${escapeHtml(last.calibration?.position_coverage ?? 0)}；模型训练：${last.calibration?.model_training ? '已执行' : '未执行（仅参数画像）'}。</span></div><label class="editor-field"><span>当前参数（只读）</span><pre class="job-result">${escapeHtml(JSON.stringify(parameters, null, 2))}</pre><small class="field-help">初始置信度阈值固定为 90%；样本只产生可回滚的校准画像。需要恢复时点击“恢复初始参数”。</small></label></div></div><footer class="editor-foot"><span class="editor-feedback">原始识别接口保持不变 · 模板 ID 只用于选择能力</span><div class="editor-actions"><button type="button" class="button secondary" data-close>取消</button><button type="button" class="button secondary" data-reset>恢复初始参数</button><button type="submit" class="button primary">上传样本并自动校准</button></div></footer></form>`;
   let saving=false;
   const finish=()=>{dialog.close();dialog.remove();};
   const close=async()=>{if(saving){toast('正在提交模板变更，请等待结果后再关闭。','warning');return;}if(dialog.querySelector('[name=samples]').files.length&&!await confirmAction({title:'取消样本选择',message:'离开后不再保留当前选择的样本文件。',confirmText:'离开',cancelText:'继续编辑'}))return;finish();};
   const setBusy=value=>{saving=value;dialog.setAttribute('aria-busy',String(value));dialog.querySelectorAll('button,input').forEach(node=>node.disabled=value);};
   dialog.querySelector('[name=samples]').addEventListener('change',event=>{dialog.dataset.dirty=String(event.target.files.length>0);});
   dialog.querySelectorAll('[data-close]').forEach((node) => node.addEventListener('click', close));
-  dialog.querySelector('[data-maximize]')?.addEventListener('click', () => toggleDialogMaximized(dialog));
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
   dialog.querySelector('[data-reset]')?.addEventListener('click', async () => { if(saving||!await confirmAction({title:'恢复初始参数',message:'恢复此模板的初始参数？原有样本校准参数将被替换。',confirmText:'恢复初始参数'}))return;setBusy(true);try { const saved = await api.ocr.resetTemplateParameters(item.id); onSaved?.(saved); finish(); toast('模板已恢复初始参数。','success'); } catch (error) { toast(error.message, 'error'); } finally{setBusy(false);} });
   dialog.querySelector('form').addEventListener('submit', async (event) => {
@@ -266,23 +271,51 @@ function taskSource(task) {
   if (!sources.length) return '未配置来源';
   return sources.map((source) => source?.name || source?.entity || source?.table || '未命名来源').join('、');
 }
-function taskTarget(task) { const value = task?.target_type || task?.target?.type || ''; return integrationTypeLabels[value] ? `${integrationTypeLabels[value]} · ${value}` : (value || '未配置目标'); }
-function taskActions(task) { return Array.isArray(task?.target_actions) ? task.target_actions.join(' → ') : (task?.target_actions || '未配置动作'); }
+function taskTarget(task) {
+  const type=task.target_type||task.target?.type;
+  return integrationTypeLabels[type]||type||'未配置目标';
+}
+function taskActions(task) {
+  const actions=task.target_actions;
+  if(!Array.isArray(actions))return actions||'未配置动作';
+  const names={Save:'保存',Submit:'提交',Audit:'审核',GroupSave:'分组保存'};
+  return actions.map(action=>names[action]||action).join(' → ')||'未配置动作';
+}
 function taskModifiedTime(task) {
-  const date = task.modified_at ? new Date(task.modified_at) : null;
-  if (!date || !Number.isFinite(date.getTime())) return '<small>修改时间未记录</small>';
-  return `<small title="最后修改时间">修改于 <time datetime="${escapeHtml(date.toISOString())}">${escapeHtml(date.toLocaleString())}</time></small>`;
+  const date=new Date(task.modified_at);
+  if(!Number.isFinite(date.getTime()))return '';
+  return `<small title="${escapeHtml(date.toLocaleString())}"><time datetime="${date.toISOString()}">${date.toLocaleDateString()}</time></small>`;
+}
+function taskIdentifier(id) {
+  if (!id) return '';
+  return `<div class="task-api-id"><span>ID</span><code>${escapeHtml(id)}</code><button type="button" class="icon-action" data-copy-task-id aria-label="复制任务 ID" title="复制任务 ID">${icon('copy',14)}</button></div>`;
+}
+async function copyTaskIdentifier(button) {
+  const code = button.previousElementSibling;
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+  } catch {
+    // Intranet HTTP or a denied clipboard permission: keep manual copy available.
+    if (!code.isConnected) return;
+    const selection = window.getSelection();
+    selection.selectAllChildren(code);
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { /* Selection remains available. */ }
+    if (!copied) { toast('任务 ID 已选中，请按 Ctrl+C 复制。'); return; }
+    selection.removeAllRanges();
+  }
+  toast('已复制任务 ID。','success');
 }
 function renderTaskTable(items) {
   if (!items.length) return renderEmpty('暂无集成任务', '暂无任务配置。');
-  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务标识</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>发布版本</th><th class="task-operation">操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity" data-label="任务"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span><code>${showValue(id, '无 ID')}</code>${taskModifiedTime(task)}</td><td class="task-source" data-label="来源"><span>${escapeHtml(taskSource(task))}</span></td><td data-label="目标"><code class="task-object">${escapeHtml(taskTarget(task))}</code></td><td data-label="动作"><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td data-label="状态"><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version" data-label="发布版本">${escapeHtml(publicationLabel(task))}${task.has_unpublished_changes?'<small class="task-draft-marker">草稿待发布</small>':''}</td><td class="task-operation" data-label="操作"><div class="task-operation-actions">${task.has_unpublished_changes?`<button type="button" class="table-action task-publish-action" data-task-action="publish" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}">发布</button>`:''}<button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" ${task.published_version==null?'disabled':''} data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="${enabled?'停用任务':'启用任务'}" aria-label="${enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button>${integrationHistoryLink('records', id, '执行记录', {className:'icon-action', content:icon('list',16)})}<button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table task-table"><colgroup><col class="task-col-identity"><col class="task-col-source"><col class="task-col-target"><col class="task-col-actions"><col class="task-col-status"><col class="task-col-version"><col class="task-col-operation"></colgroup><thead><tr><th>任务 / 组织</th><th>来源实体</th><th>目标对象</th><th>动作链</th><th>状态</th><th>发布版本</th><th class="task-operation">操作</th></tr></thead><tbody>${items.map((task) => { const id=task.id||task.task_id||'', version=task.version??'', enabled=task.enabled===true||task.status==='enabled'; return `<tr><td class="task-identity" data-label="任务"><span>${showValue(task.name || task.task_name || task.business_no, '未命名任务')}</span>${taskIdentifier(id)}<small class="task-reference-label">${escapeHtml((task.target_options?.organization_ids||[]).map(oid=>{const o=state.data?.connections?.organizations?.find(o=>o.id===oid);return o?`${o.name} · ${o.code}`:'组织已失效';}).join('、')||'未选择组织')}</small></td><td class="task-source" data-label="来源"><span>${escapeHtml(taskSource(task))}</span></td><td data-label="目标"><code class="task-object" title="${escapeHtml(task.target_type||'')}">${escapeHtml(taskTarget(task))}</code></td><td data-label="动作"><span class="task-action-chain">${escapeHtml(taskActions(task))}</span></td><td data-label="状态"><span class="state-pill ${enabled?'state-enabled':'state-disabled'}">${statusLabel(task.enabled ?? task.status)}</span></td><td class="task-version" data-label="发布版本">${escapeHtml(publicationLabel(task))}${task.has_unpublished_changes?'<small class="task-draft-marker">草稿待发布</small>':''}${task.modified_at?taskModifiedTime(task):''}</td><td class="task-operation" data-label="操作"><div class="task-operation-actions">${task.initial_push_available===true?`<button type="button" class="table-action" data-task-action="initial-push" data-task-id="${escapeHtml(id)}">批量核对</button>`:''}${task.has_unpublished_changes?`<button type="button" class="table-action task-publish-action" data-task-action="publish" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}">发布</button>`:''}<button type="button" class="icon-action" data-task-action="${enabled?'disable':'enable'}" ${task.published_version==null?'disabled':''} data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="${task.published_version==null?'请先发布任务':enabled?'停用任务':'启用任务'}" aria-label="${task.published_version==null?'请先发布任务':enabled?'停用任务':'启用任务'}">${icon(enabled?'pause':'play',16)}</button><button type="button" class="icon-action" data-task-action="edit" data-task-id="${escapeHtml(id)}" title="编辑任务" aria-label="编辑任务">${icon('edit',16)}</button>${integrationHistoryLink('records', id, '执行记录', {className:'icon-action', content:icon('list',16)})}<button type="button" class="icon-action task-more" data-more-actions aria-expanded="false" aria-label="更多操作" title="更多操作">•••</button><div class="task-more-panel" popover="auto"><button type="button" class="icon-action" data-task-action="copy" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="复制任务" aria-label="复制任务">${icon('copy',16)}复制任务</button><button type="button" class="icon-action danger-action" data-task-action="delete" data-task-id="${escapeHtml(id)}" data-task-version="${escapeHtml(version)}" data-task-revision="${escapeHtml(task.revision)}" title="删除任务" aria-label="删除任务">${icon('delete',16)}删除任务</button></div></div></td></tr>`; }).join('')}</tbody></table></div>`;
 }
 async function connectionAction(button) {
   const kind=button.dataset.connectionKind, id=button.dataset.connectionId, action=button.dataset.connectionAction;
   const reload=reloadCurrentPage();button.disabled=true;
   try {
     const item=await api.integration.connection(kind,id);
-    if(action!=='delete'){openConnectionEditor(kind,item,reload,{readOnly:action==='view',sync:action==='sync'});return;}
+    if(action!=='delete'){openConnectionEditor(kind,item,reload,{readOnly:action==='view',organizations:state.data.organizations});return;}
     const usage=await api.integration.connectionUsage(kind,id);
     if(!usage.can_delete){toast('不能删除仍被引用的连接。'+connectionUsageText(usage),'warning');return;}
     if(!await confirmAction({title:'删除'+(kind==='source'?'来源':'目标')+'连接',message:'确认删除“'+(item.name||id)+'”？仅删除连接配置，不删除任务历史、来源数据库或金蝶数据；保留恢复快照。',confirmText:'确认删除连接',tone:'warning'}))return;
@@ -295,54 +328,32 @@ async function connectionAction(button) {
 function renderSourceList(data, kind = 'source') {
   const items = data?.items || [];
   if (!items.length) return renderEmpty(kind === 'source' ? '暂无来源连接' : '暂无目标连接', '暂无连接配置。');
-  const rows=items.map(item=>{
-    const address=kind==='source'?`${item.server}:${item.port} / ${item.database}`:`${item.base_url} / ${item.account_id}`;
-    const actions=Object.entries({view:'查看',edit:'修改',delete:'删除',sync:'同步引用'}).map(([action,label])=>
-      `<button type="button" class="table-action" data-connection-action="${action}" data-connection-kind="${kind}" data-connection-id="${escapeHtml(item.id)}">${label}</button>`).join('');
-    return `<tr data-binding-id="${escapeHtml(item.id)}"><td><button class="binding-name" type="button" aria-controls="connection-references">${showValue(item.name||item.id,'未命名连接')}</button><code>${escapeHtml(item.id)}</code></td>
-      <td>${showValue(item.kind||item.type||item.system||(kind==='source'?'SQL Server':'目标系统'),'未配置')}</td>
-      <td title="${escapeHtml(address)}">${escapeHtml(address)}</td><td><span class="state-pill">${item.password_saved?'已保存':'未保存'}</span></td><td>${actions}</td></tr>`;
-  }).join('');
-  return `<div class="table-wrap connection-list"><table class="data-table source-table" data-bindings="${kind}"><thead><tr><th>连接名称</th><th>类型 / 系统</th><th>地址 / ${kind==='source'?'数据库':'账套'}</th><th>凭据</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <section class="connection-refs" id="connection-references" aria-live="polite"></section>`;
+  const source=kind==='source';
+  const byConnection=new Map();
+  for(const org of data.organizations?.items||[]){
+    const id=org[kind+'_id'];
+    if(!id)continue;
+    if(!byConnection.has(id))byConnection.set(id,[]);
+    byConnection.get(id).push([org.name,org.code].filter(Boolean).join(' · '));
+  }
+  const cards=items.map(item=>{
+    const address=source?[item.server,item.port].filter(Boolean).join(':'):item.base_url;
+    const system=source?(item.kind||item.type||'SQL Server'):(item.system==='kingdee'?'金蝶云星空':item.system||'目标系统');
+    const organizations=byConnection.get(item.id)?.join('、')||(data.organizations?'未绑定':'组织信息未加载');
+    const actions=Object.entries({view:'查看',edit:'修改',delete:'删除'}).map(([action,label])=>
+      `<button type="button" data-connection-action="${action}" data-connection-kind="${kind}" data-connection-id="${escapeHtml(item.id)}">${icon({view:'eye',edit:'edit',delete:'delete'}[action],15)}${label}</button>`).join('');
+    const context=source?`<dt>数据库</dt><dd>${escapeHtml(item.database||'未配置')}</dd>`:
+      `<dt>数据中心</dt><dd>${item.account_id?`<details><summary>核对 ID</summary><code>${escapeHtml(item.account_id)}</code></details>`:'未配置'}</dd>`;
+    return `<article class="connection-card" data-binding-id="${escapeHtml(item.id)}">
+      <header><span class="connection-symbol">${icon(source?'database':'link',19)}</span><h2>${escapeHtml(item.name||'未命名连接')}</h2><span class="connection-system">${escapeHtml(system)}</span></header>
+      <dl><dt>所属组织</dt><dd>${escapeHtml(organizations)}</dd>
+        <dt>${source?'服务器':'服务地址'}</dt><dd class="connection-address">${escapeHtml(address||'未配置')}</dd>${context}</dl>
+      <footer><span class="credential-state${item.password_saved?' saved':''}">${item.password_saved?'凭据已保存':'凭据未保存'}</span><div>${actions}</div></footer>
+    </article>`;
+  });
+  return `<div class="connection-cards" data-bindings="${kind}">${cards.join('')}</div>`;
 }
 
-const selectedBinding = new Map();
-function mountConnectionReferences(table, panel) {
-  const kind=table.dataset.bindings;
-  const rows=Array.from(table.tBodies[0].rows);
-  let requestId=0;
-  async function select(row) {
-    const id=row.dataset.bindingId, seq=++requestId;
-    selectedBinding.set(kind,id);
-    rows.forEach(item=>item.querySelector('.binding-name').setAttribute('aria-pressed',String(item===row)));
-    const title=`引用任务 · ${escapeHtml(row.querySelector('.binding-name').textContent)}`;
-    panel.innerHTML=`<h2>${title}</h2>`;
-    try {
-      const usage=await api.integration.connectionUsage(kind,id);
-      if(!panel.isConnected||seq!==requestId)return;
-      if(usage?.id!==id||!Array.isArray(usage.references))throw new Error('服务返回的连接或引用列表不完整，请刷新页面。');
-      const refs=usage.references;
-      panel.innerHTML=`<h2>${title} <span class="tag tag-muted">${refs.length}</span></h2>`;
-      if(!refs.length){panel.innerHTML+='<p class="muted">此连接暂无引用任务。</p>';return;}
-      const body=refs.map(r=>`<tr><td>${escapeHtml(r.name||r.id)}</td><td><code>${escapeHtml(r.id)}</code></td><td>${r.kind!=='task'?'旧映射':r.published?'v'+escapeHtml(String(r.version))+(r.draft?' · 含草稿':''):'未发布草稿'}</td><td>${r.outdated?'待同步':r.enabled?'启用':r.paused?'待恢复':r.published?'停用':'未发布'}</td></tr>`).join('');
-      panel.innerHTML+=`<div class="table-wrap"><table class="data-table"><thead><tr><th>任务名称</th><th>任务编号</th><th>引用版本</th><th>状态</th></tr></thead><tbody>${body}</tbody></table></div>`;
-    } catch(error) {
-      if(!panel.isConnected||seq!==requestId)return;
-      panel.innerHTML+=`<p role="alert" class="error-text">读取引用失败（${escapeHtml(id)}）：${escapeHtml(error.message)} <button type="button" class="table-action">重试</button></p>`;
-      panel.querySelector('button').onclick=()=>select(row);
-    }
-  }
-  table.addEventListener('click',event=>{const row=event.target.closest('[data-binding-id]');if(row)void select(row);});
-  void select(rows.find(row=>row.dataset.bindingId===selectedBinding.get(kind))||rows[0]);
-}
-function renderCatalog(data) {
-  const types = Array.isArray(data?.types) ? data.types : [];
-  const functions = Array.isArray(data?.functions) ? data.functions : [];
-  const variables = Array.isArray(data?.variables) ? data.variables : [];
-  if (!types.length && !functions.length && !variables.length) return renderEmpty('暂无集成目录', '服务没有返回目标类型、函数或变量目录。');
-  return '<div class="catalog-grid"><article class="panel"><div class="panel-heading"><h2>目标类型</h2><span class="count-badge">' + types.length + '</span></div><div class="catalog-list">' + types.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.code, '未命名') + '</strong><code>' + showValue(item.code, '无 code') + '</code><span>' + (Array.isArray(item.fields) ? item.fields.length : 0) + ' 个字段 · ' + (Array.isArray(item.action_chains) ? item.action_chains.length : 0) + ' 条动作链</span></div>').join('') + '</div></article><article class="panel"><div class="panel-heading"><h2>表达式函数</h2><span class="count-badge">' + functions.length + '</span></div><div class="catalog-list">' + functions.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名函数') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div><div class="panel-heading catalog-subheading"><h2>共享变量</h2><span class="count-badge">' + variables.length + '</span></div><div class="catalog-list">' + variables.map((item) => '<div class="catalog-item"><strong>' + showValue(item.label || item.name, '未命名变量') + '</strong><code>' + showValue(item.name || item.code, '无标识') + '</code></div>').join('') + '</div></article></div>';
-}
 function integrationHistoryLink(context, task, label, {className = 'button secondary', content = escapeHtml(label)} = {}) {
   const href = routeHash({module:'integration', context, task});
   return `<a class="${className}" data-module="integration" href="${escapeHtml(href)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${content}</a>`;
@@ -350,20 +361,22 @@ function integrationHistoryLink(context, task, label, {className = 'button secon
 function renderIntegration() {
   if (!state.session.authenticated) return renderError(new ApiError('', {status: 401, code: 'auth_required'}));
   const items = Array.isArray(state.data?.items) ? state.data.items : [];
-  if (state.context === 'overview') return renderApiDocs('integration');
-  if (state.context === 'sources') return pageFrame('来源链接', '来源连接、真实目录发现与只读凭据维护', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-source-connection">新增来源连接</button>');
-  if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-target-connection">新增目标连接</button>');
-  const task = state.integrationTaskId;
   const refreshButton = '<button type="button" class="button secondary" data-action="refresh">刷新</button>';
+  if (state.context === 'overview') return renderApiDocs('integration');
+  if (state.context === 'organizations') return pageFrame('组织管理','',renderOrganizations(state.data),refreshButton+'<button class="button primary" data-action="org-new">新增组织</button>','directory-page');
+  if (state.context === 'sources') return pageFrame('来源链接', '来源连接、真实目录发现与只读凭据维护', renderSourceList(state.data, 'source'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-source-connection">新增来源连接</button>','directory-page');
+  if (state.context === 'targets') return pageFrame('目标链接', '目标账套、连接测试与凭据维护', renderSourceList(state.data, 'target'), '<button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-target-connection">新增目标连接</button>','directory-page');
+  const task = state.integrationTaskId;
   if (state.context === 'records') return pageFrame('执行记录', '按原投递命令查询目标状态。', renderIntegrationRecords(state.data),
     integrationHistoryLink('logs', task, '任务活动') + refreshButton);
   if (state.context === 'logs') return pageFrame(task ? '任务活动' : '任务日志', '查看预检与投递摘要；核查目标状态请打开执行记录。', renderLogTable(state.data, 'integration'),
     (task ? integrationHistoryLink('records', task, '执行记录') + integrationHistoryLink('logs', '', '查看全部日志') : '') + refreshButton);
   const filtered=filterTasks(items,state.integrationTaskFilters,integrationTypeLabels,state.data?.connections);
-  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div class="toolbar"><div class="toolbar-title">任务列表 <span class="task-filter-count" data-task-filter-count role="status">' + filtered.length + ' / ' + items.length + ' 项</span></div><span class="toolbar-note">创建时间倒序 · 保存草稿 · 发布生效</span></div><div id="task-advanced-filters"></div><div data-task-filter-results>' + renderTaskResults(filtered,items.length) + '</div></section>', '<div data-task-filters></div><button type="button" class="button secondary" data-action="refresh">刷新</button><button type="button" class="button primary" data-action="new-task">新建任务</button>', 'task-list-page');
+  const customerAction=items.some(t=>t.target_type==='customer'||t.id==='nx-110-customer')?'':'<button type="button" class="button secondary" data-action="customer-draft" title="从 SDC 模板 110 创建未发布的客户任务">补齐客户任务</button>';
+  return pageFrame('任务列表', '来源、映射、目标与动作链', '<section class="task-table-panel"><div id="task-advanced-filters"></div><div data-task-filter-results>' + renderTaskResults(filtered,items.length) + '</div></section>', '<span class="task-filter-count" data-task-filter-count role="status">' + filtered.length + ' / ' + items.length + ' 项</span><div data-task-filters></div><button type="button" class="button secondary" data-action="refresh">刷新</button>'+customerAction+'<button type="button" class="button primary" data-action="new-task">新建任务</button>', 'task-list-page');
 }
 function renderTaskResults(items,total) {
-  return !items.length&&total ? renderEmpty('没有匹配的任务','请调整来源、目标或搜索条件。') : renderTaskTable(items);
+  return !items.length&&total ? renderEmpty('没有匹配的任务','请调整组织分类或搜索条件。') : renderTaskTable(items);
 }
 function renderContent() {
   if(disposeTaskFilters){disposeTaskFilters();disposeTaskFilters=null;}
@@ -381,11 +394,21 @@ function renderContent() {
   }
   else if (state.module === 'system') target.innerHTML = renderSystem();
   else if (state.module === 'ocr') target.innerHTML = renderOcr();
-  else if (state.module === 'collection') {target.innerHTML = renderCollection(state.data, state.context);applyActionIcons(target);applyCollectionPermissions(target,state.data);}
+  else if (isBusinessModule(state.module)) {
+    const data=state.data;
+    if(data?.noAccess)target.innerHTML=renderEmpty('暂无业务授权','请联系管理员分配任务、来源或目标权限。');
+    else if(state.module==='sync'&&state.context==='tasks') {
+      target.innerHTML=renderSyncWorkspace(data);
+      mountSyncWorkspace(target,data);
+    } else if(state.module==='dingtalk'&&state.context==='people') {
+      target.innerHTML=renderDirectory(data);
+      mountDirectory(target,data);
+    } else target.innerHTML=renderCollection(data,state.context);
+    applyActionIcons(target);applyCollectionPermissions(target,data);
+  }
   else if (state.module === 'integration') target.innerHTML = renderIntegration();
   else target.innerHTML = renderSystem();
-  const bindings=target.querySelector('[data-bindings]');
-  if(bindings)mountConnectionReferences(bindings,target.querySelector('#connection-references'));
+
   const filtersHost=target.querySelector('[data-task-filters]');
   if(filtersHost){
     const items=Array.isArray(state.data?.items)?state.data.items:[];
@@ -407,16 +430,34 @@ async function readPage(module, context, task, hours) {
     else if (context === 'logs') data = {calls: await api.ocr.logs(), templates: await api.ocr.templateLogs()};
     else data = await api.ocr.templates(true);
   }
-  if (module === 'collection') { const [adapters,tasks,resources,runs,permissions,principals,gatewayActions] = await Promise.all([request('/v1/collection/adapters'),request('/v1/collection/tasks'),request('/v1/collection/resources'),context==='runs'?request('/v1/collection/runs'):Promise.resolve({items:[]}),request('/v1/collection/permissions'),context==='principals'?request('/v1/collection/principals'):Promise.resolve(null),context==='apis'?request('/v1/gateway/actions'):Promise.resolve(null)]); data={adapters,tasks,resources,runs,permissions,principals,gatewayActions}; }
+  if (isBusinessModule(module)) {
+    if(state.session.role==='collection'&&!state.session.domains?.length)return {noAccess:true};
+    const shared=context==='principals';
+    const read=name=>request('/v1/collection/'+name+(shared?'':'?domain='+module));
+    const showTasks=shared||['tasks','runs','apis'].includes(context);
+    const [adapters,tasks,resources,runs,permissions,principals,gatewayActions] = await Promise.all([
+      context==='tasks'?read('adapters'):null,showTasks?read('tasks'):{items:[]},
+      ['runs','apis'].includes(context)?{}:read('resources'),
+      context==='runs'||(module==='sync'&&context==='tasks')?read('runs'):{items:[]},
+      request('/v1/collection/permissions'),shared?read('principals'):null,
+      context==='apis'?request('/v1/gateway/actions'):Promise.resolve(null)
+    ]);
+    data={domain:module,adapters,tasks,resources,runs,permissions,principals,gatewayActions};
+  }
 
   if (module === 'integration') {
     if (context === 'overview') data = {};
     else if (context === 'tasks') {
-      const [tasks,sources,targets] = await Promise.all([api.integration.tasks(),api.integration.sources(),api.integration.targets()]);
-      data = {...tasks,connections:{sources:sources.items,targets:targets.items}};
+      const [tasks,orgs] = await Promise.all([api.integration.tasks(),api.integration.organizations()]);
+      data = {...tasks,connections:{organizations:orgs.items}};
     }
-    else if (context === 'sources') data = await api.integration.sources();
-    else if (context === 'targets') data = await api.integration.targets();
+    else if (context === 'organizations') {
+      const [orgs,sources,targets]=await Promise.all([api.integration.organizations(),api.integration.sources(),api.integration.targets()]);
+      data={...orgs,sources:sources.items,targets:targets.items};
+    } else if (context === 'sources'||context === 'targets') {
+      const [connections,organizations]=await Promise.all([api.integration[context](),api.integration.organizations().catch(()=>null)]);
+      data={...connections,organizations};
+    }
     else if (context === 'logs') data = await api.integration.logs(task ? 200 : 100);
     else if (context === 'records') data = await api.integration.dispatchRecords(task);
   }
@@ -483,6 +524,8 @@ async function refresh() {
   await loading;
   if(refreshSequence!==state.loadSequence)return;
   updateConnectionIndicator();
+  // A successful directory refresh is already visible. Don't carry a success toast over the next dialog.
+  if(!statusError&&state.module==='integration'&&['sources','targets','organizations'].includes(state.context))return;
   if (!state.error) toast(statusError ? '服务状态刷新失败：' + statusError.message : '刷新完成。', statusError ? 'error' : 'success');
 }
 function updateConnectionIndicator() {
@@ -508,8 +551,8 @@ async function submitLogin(event) {
   $('#login-submit').disabled = true; $('#login-form').setAttribute('aria-busy','true');
   errorNode.hidden = true;
   try {
-    state.session = await login($('#login-username').value.trim(), password);
-    if (!state.session.authenticated || !['admin','collection'].includes(state.session.role)) { clearAuthentication(); state.session = {authenticated:false}; throw new Error('此账户不能登录工作台，请使用管理员或采集账户。'); }
+    state.session = await withDomains(await login($('#login-username').value.trim(), password));
+    if (!state.session.authenticated || !['admin','collection'].includes(state.session.role)) { clearAuthentication(); state.session = {authenticated:false}; throw new Error('此账户不能登录工作台，请使用管理员或业务账户。'); }
     showAuthenticationGate(true);
     const permitted=allowedRoute(state.session,navigation.route);
     if(routeHash(permitted)!==routeHash(navigation.route))navigation.navigate(permitted,{replace:true});
@@ -535,28 +578,35 @@ async function handleOcrSubmit(event) {
 }
 
 async function handleTaskOperation(button){
-  const reload=reloadCurrentPage();
   const action=button.dataset.taskAction,id=button.dataset.taskId;
   if(!id||button.disabled)return;
+  const task=state.data?.items?.find(item=>item.id===id);
+  if(!task){toast('任务列表已改变，请刷新。','warning');return;}
+  const reload=reloadCurrentPage(),scope='';
+  if(action==='initial-push'){
+    if(task.has_unpublished_changes||task.published_version==null||!task.enabled){toast('批量核对使用已发布且启用的主数据任务，请先发布草稿并启用任务。','warning');return;}
+    button.disabled=true;
+    try{const {openInitialPush}=await import('./initial-push.js');await openInitialPush(id);}catch(error){toast(error.message,'error');}finally{button.disabled=false;}
+    return;
+  }
   if(action==='publish'){
     button.disabled=true;
     try{
-      const task=(state.data?.items||[]).find(item=>item.id===id);
-      if(!task)throw new Error('任务列表已改变，请刷新。');
-      if(!await confirmAction({title:'发布集成任务',message:`发布“${task.name}”的已保存草稿？校验通过后执行配置生效，${task.enabled?'任务保持启用':'任务仍停用，需另外启用'}。`,confirmText:'确认发布',tone:'warning'}))return;
+      if(!await confirmAction({title:'发布集成任务',message:`${scope}发布“${task.name||id}”的已保存草稿？校验通过后执行配置生效，${task.enabled?'任务保持启用':'任务仍停用，需另外启用'}。`,confirmText:'确认发布',tone:'warning'}))return;
       const result=await api.integration.publish(id,publicationPayload(task));
       toast(`已发布 ${publicationLabel(result)} · ${result.enabled?'运行中':'未启用'}`,'success');
       await reload();
-    }catch(error){toast(error.message,'error');}
-    finally{button.disabled=false;}
+    }catch(error){
+      toast(error.message,'error');
+      if(/组织|连接|数据中心|org_code/.test(error.message))await openTaskEditor(id,reload,error.message).catch(e=>toast(e.message,'error'));
+    }finally{button.disabled=false;}
     return;
   }
   if(action==='copy'){
     button.disabled=true;
     try{
-      const task=(state.data?.items||[]).find(item=>item.id===id);
       if(!await confirmAction({title:'复制集成任务',
-        message:'确认复制“'+(task?.name||id)+'”？将生成独立任务 ID，名称追加“（副本）”，副本为未发布草稿，默认停用。复制当前已保存草稿的来源、目标和映射配置，不复制执行历史或已确认核查结果。',
+        message:scope+'确认复制“'+(task.name||id)+'”？将生成独立任务 ID，名称追加“（副本）”，副本为未发布草稿，默认停用。复制当前已保存草稿的来源、目标和映射配置，不复制执行历史或已确认核查结果。',
         confirmText:'确认复制',tone:'info'}))return;
       const copied=await api.integration.copyTask(id,Number(button.dataset.taskVersion),Number(button.dataset.taskRevision));
       toast('已复制为“'+copied.name+'”；副本尚未发布，可编辑后发布。','success');
@@ -568,9 +618,8 @@ async function handleTaskOperation(button){
   if(action==='delete'){
     button.disabled=true;
     try{
-      const task=(state.data?.items||[]).find(item=>item.id===id);
       const confirmed=await confirmAction({title:'删除集成任务',
-        message:'确认删除“'+(task?.name||id)+'”（'+id+'）？删除后不再接受该任务的新触发。仅删除任务配置，保留执行历史、命令审计和恢复快照；不会删除来源数据或金蝶单据。页面不能直接撤销。',
+        message:scope+'确认删除“'+(task.name||id)+'”（'+id+'）？删除后不再接受该任务的新触发。仅删除任务配置，保留执行历史、命令审计和恢复快照；不会删除来源数据或金蝶单据。页面不能直接撤销。',
         confirmText:'确认删除任务',tone:'warning'});
       if(!confirmed)return;
       await api.integration.deleteTask(id,Number(button.dataset.taskVersion),Number(button.dataset.taskRevision));
@@ -585,7 +634,7 @@ async function handleTaskOperation(button){
     const enabling=action==='enable';
     const confirmed=await confirmAction({
       title: enabling?'启用集成任务':'停用集成任务',
-      message: enabling?'仅启用当前已发布配置，不会发布草稿；启用后可被 NX 触发执行。':'停用后不会再接受新的 NX 触发，已有执行记录不受影响。',
+      message: scope+(enabling?'仅启用当前已发布配置，不会发布草稿；启用后可被 NX 触发执行。':'停用当前已发布配置后不会再接受新的 NX 触发，已有执行记录不受影响。'),
       confirmText: enabling?'确认启用':'确认停用',
       tone: enabling?'warning':'info',
     });
@@ -598,9 +647,9 @@ async function handleTaskOperation(button){
 
 async function handleAction(action, source = null) {
   if(action.startsWith('collection-')&&!actionAllowed(state.data,action,source?.dataset||{})){toast('当前账户没有此操作或对象权限，请刷新授权状态。','warning');return;}
-  if(action==='collection-task-logs'){const task=(state.data?.tasks?.items||[]).find(item=>item.id===source.dataset.collectionId);if(!task)return;return openTaskLogs({taskId:task.id,taskName:task.draft?.name||task.id,load:()=>request('/v1/collection/runs')});}
+  if(action==='collection-task-logs'){const task=(state.data?.tasks?.items||[]).find(item=>item.id===source.dataset.collectionId);if(!task)return;return openTaskLogs({taskId:task.id,taskName:task.draft?.name||task.id,load:()=>request('/v1/collection/runs?domain='+state.module)});}
   if(action==='collection-backup-plan')return openCollectionBackupPlan(reloadCurrentPage());
-  if(action==='collection-public-receipts')return openCollectionReceipts();
+  if(action==='collection-public-receipts')return openCollectionReceipts(state.module);
   if(action==='collection-principal-audit')return openPrincipalAudit();
   if(action==='collection-principal-audit-archive')return archivePrincipalAudit(reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if(action==='collection-principal-new')return openPrincipalEditor(state.data,null,reloadCurrentPage());
@@ -630,7 +679,7 @@ async function handleAction(action, source = null) {
   if (action === 'collection-target-test') {source.disabled=true;try{const result=await request('/v1/collection/targets/test?identifier='+encodeURIComponent(source.dataset.id),{method:'POST'});toast(result.message,result.connected?'success':'error');}catch(error){toast(error.message,'error');}finally{source.disabled=false;}return;}
   if (action === 'collection-schedule') return scheduleCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'collection-publish') return publishCollectionTask(state.data,source.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
-  if (action === 'collection-run') return runCollectionTask(state.data,source.dataset.collectionId,()=>navigation.navigate({module:'collection',context:'runs'})).catch(error=>toast(error.message,'error'));
+  if (action === 'collection-run') return runCollectionTask(state.data,source.dataset.collectionId,state.module==='sync'?reloadCurrentPage():()=>navigation.navigate({module:'dingtalk',context:'runs'})).catch(error=>toast(error.message,'error'));
   if (action === 'collection-cancel') return cancelCollectionRun(source.dataset.id,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
   if (action === 'collection-legacy-handover') return openLegacyCollectionHandover(reloadCurrentPage());
   if (action === 'collection-legacy-import') return openLegacyCollectionImport(reloadCurrentPage());
@@ -648,11 +697,15 @@ async function handleAction(action, source = null) {
   }
   if (action === 'collection-new') return openCollectionDraft(editorData(state.data),null,reloadCurrentPage());
   if (action === 'collection-edit') {const item=state.data?.tasks?.items?.find(t=>t.id===source?.dataset.collectionId);if(item)return item.draft.source.kind==='database.reader'?openDatabaseDraft(editorData(state.data),item,reloadCurrentPage()):openCollectionDraft(editorData(state.data),item,reloadCurrentPage());return;}
-  if (action === 'collection-archives') return openCollectionArchives();
+  if (action === 'collection-archives') return openCollectionArchives(state.module);
   if (action === 'collection-archive') return archiveCollectionDraft(state.data,source?.dataset.collectionId,reloadCurrentPage()).catch(error=>toast(error.message,'error'));
-  if (action === 'new-task') return openNewTaskEditor(reloadCurrentPage()).catch(error=>toast(error.message,'error'));
-  if (action === 'new-source-connection') return openConnectionEditor('source', null, reloadCurrentPage());
-  if (action === 'new-target-connection') return openConnectionEditor('target', null, reloadCurrentPage());
+  if(action.startsWith('org-')&&state.module==='integration'&&state.context==='organizations')return manageOrganization(action,source?.dataset.id,state.data,reloadCurrentPage(),openTaskEditor,protectedTaskId).catch(error=>toast(error.message,'error'));
+  if (action === 'new-task'||action === 'customer-draft')return openNewTaskEditor(reloadCurrentPage(),action==='customer-draft').catch(error=>toast(error.message,'error'));
+  if (action === 'new-source-connection'||action==='new-target-connection'){
+    if(!state.data.organizations?.items?.length){toast('请先在组织管理中创建组织分类。','warning');return;}
+    return openConnectionEditor(action==='new-source-connection'?'source':'target', null, reloadCurrentPage(),{organizations:state.data.organizations});
+  }
+  if(action==='module-reference')return openModuleReference(state.data?.gatewayActions?.items?.find(item=>item.id===source.dataset.id));
   if (action === 'api-example') { openApiExampleModal(source?.dataset?.apiModule || '', Number(source?.dataset?.apiIndex || 0)); return; }
   if (action === 'ocr-template-create') return openOcrTemplateEditor(null, reloadCurrentPage());
   if (action === 'ocr-template-edit') { const item = (state.data?.items || []).find((row) => row.id === source?.dataset?.templateId); if (item) return openOcrTemplateEditor(item, reloadCurrentPage()); }
@@ -667,7 +720,7 @@ document.addEventListener('click', (event) => {
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-navigation-back]')) {
     event.preventDefault();
-    if(state.session.role==='collection'&&routeHash(allowedRoute(state.session,navigation.parent))!==routeHash(navigation.parent))navigation.navigate({module:'collection',context:'tasks'},{replace:true});else navigation.back();
+    if(state.session.role==='collection'&&routeHash(allowedRoute(state.session,navigation.parent))!==routeHash(navigation.parent))navigation.navigate(allowedRoute(state.session,navigation.parent),{replace:true});else navigation.back();
     return;
   }
   const link = event.target.closest('[data-module]');
@@ -683,7 +736,22 @@ document.addEventListener('click', (event) => {
     } else navigation.navigate(route);
     return;
   }
+  const copyId=event.target.closest('[data-copy-task-id]');
+  if(copyId){void copyTaskIdentifier(copyId);return;}
+  const more=event.target.closest('[data-more-actions]');
+  if(more){
+    const panel=more.nextElementSibling;
+    if(panel.matches(':popover-open')){panel.hidePopover();return;}
+    const anchor=more.getBoundingClientRect();
+    panel.ontoggle=()=>more.setAttribute('aria-expanded',String(panel.matches(':popover-open')));
+    panel.showPopover();
+    const top=anchor.bottom+panel.offsetHeight+8>innerHeight?anchor.top-panel.offsetHeight-4:anchor.bottom+4;
+    Object.assign(panel.style,{top:Math.max(4,top)+'px',left:Math.max(4,anchor.right-panel.offsetWidth)+'px'});
+    panel.querySelector('button').focus();
+    return;
+  }
   const taskAction = event.target.closest('[data-task-action]');
+  if(taskAction)taskAction.closest('[popover]')?.hidePopover();
   if (taskAction) { handleTaskOperation(taskAction); return; }
   const commandReview = event.target.closest('[data-command-review]');
   if (commandReview && state.module === 'integration' && state.context === 'records' && state.integrationTaskId) {
@@ -702,15 +770,38 @@ window.addEventListener('beforeunload', (event) => {
   if (gatewayWrites || taskEditorNeedsProtection() || gatewayView?.needsProtection() || document.querySelector('dialog[data-dirty="true"], dialog[aria-busy="true"]')) { event.preventDefault(); event.returnValue = ''; }
 });
 
+// Poll only an active queue, never a hidden tab, a wizard or a user typing a filter.
+let queueRefreshing=false;
+const queueIdle=()=>state.module==='sync'&&state.context==='tasks'&&state.session.authenticated&&!state.loading&&
+  document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea,select,[contenteditable]');
+setInterval(async()=>{
+  if(queueRefreshing||!queueIdle()||!state.data?.runs?.items?.some(run=>['queued','running','cancelling'].includes(run.status)))return;
+  queueRefreshing=true;
+  const sequence=state.loadSequence;
+  try{
+    const runs=await request('/v1/collection/runs?domain=sync');
+    if(sequence!==state.loadSequence||!queueIdle())return;
+    const view=captureScroll();state.data.runs=runs;renderContent();restorePageView(view);
+  }catch(error){if(error.status===401&&sequence===state.loadSequence)openLogin();}
+  finally{queueRefreshing=false;}
+},5000);
+
 setInterval(() => {
   if (state.session.authenticated && document.visibilityState === 'visible') api.session().catch(() => {});
   if (state.module === 'home' && state.session.authenticated && !state.loading && document.visibilityState === 'visible') loadModule({background:true});
 }, 30000);
 
+async function withDomains(session) {
+  if(session.authenticated&&session.role==='collection') {
+    const {domains}=await request('/v1/collection/permissions');
+    return {...session,domains};
+  }
+  return session;
+}
 (async function bootstrap() {
   state.module=navigation.route.module; state.context=navigation.route.context;
   state.integrationTaskId=navigation.route.module==='integration'?navigation.route.task||'':'';
-  try { state.session = await api.session(); }
+  try { state.session = await withDomains(await api.session()); }
   catch (error) { openLogin(error.status === 401 ? '' : '无法验证登录状态，请检查服务后重试登录。'); return; }
   if (!state.session.authenticated) { openLogin(); return; }
   try { state.service = await api.status(); } catch (error) { state.service = {ready: false}; }

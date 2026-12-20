@@ -12,7 +12,6 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
-from jev_workspace.core.integrations.kingdee.inspection import OBJECTS
 from jev_workspace.core.integrations.configuration import (
     ExpressionNode,
     FieldMapping,
@@ -22,8 +21,14 @@ from jev_workspace.core.integrations.kingdee.catalog import (
     effective_target_type,
     target_fields,
 )
+from jev_workspace.core.integrations.kingdee.inspection import (
+    OBJECTS,
+    OBSERVED_TASK_FORMS,
+)
 
 _FORM_DEFAULTS = {
+    **OBSERVED_TASK_FORMS,
+    "department": OBJECTS["department"][0],
     "stock_gain": OBJECTS["stock_gain"][0],
     "stock_loss": OBJECTS["stock_loss"][0],
     "warehouse": "BD_STOCK", "unit_group": "BD_UNITGROUP", "unit": "BD_UNIT",
@@ -97,7 +102,7 @@ def default_business_parameters(config: IntegrationConfig) -> dict[str, dict[str
             "organization_code": organization_code,
         },
         "mapping": {
-            "organization_source_field": f"{root}.org" if kind not in {"supplier", "material_group"} else "",
+            "organization_source_field": f"{root}.org" if kind not in {"department", "supplier", "material_group", *OBSERVED_TASK_FORMS} else "",
             "quantity_source_field": f"{detail}.{_QUANTITY_SOURCE_DEFAULTS[kind]}" if kind in _QUANTITY_SOURCE_DEFAULTS else "",
             "buyer_source_field": "MMPO.creNumber" if kind == "purchase_order" else "",
             "department_source_field": "IO.wcID" if kind in {"other_out_stock", "production_return"} else "",

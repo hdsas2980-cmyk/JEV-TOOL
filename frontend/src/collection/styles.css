@@ -121,3 +121,13 @@
 .collection-form .source-acknowledgement,.collection-form .person-option{display:flex;flex-direction:row;align-items:flex-start;gap:10px;min-height:32px;font-size:13px;line-height:1.6}.collection-form .source-acknowledgement{padding:12px;background:#f0f9f6;border:1px solid #b7e2d3;border-radius:6px;color:#334155}.collection-form .source-acknowledgement input,.collection-form .person-option input{width:16px;height:16px;flex:0 0 16px;margin-top:3px;accent-color:#059669}.source-acknowledgement span{display:block;flex:1}.people-list{max-height:280px;overflow:auto}.person-option small{color:#64748b}
 
 .collection-row-log-action{padding:2px 0;min-height:24px;font-size:12px;color:var(--color-text-secondary)}.collection-row-log-action:hover{color:var(--color-primary)}
+.ding-directory .collection-toolbar { flex-wrap:wrap; gap:8px; }
+.ding-directory .collection-toolbar :is(input,select) { min-width:0; max-width:100%; }
+.ding-directory [data-ding-status] { display:block; margin-top:10px; font-size:var(--font-size-xs); color:var(--color-text-muted); }
+.ding-directory [data-ding-content] > :is(nav,.collection-toolbar) { margin-bottom:10px; }
+.ding-directory [data-ding-content] .panel-heading { flex-wrap:wrap; }
+.ding-directory [data-ding-content] .button { overflow-wrap:anywhere; }
+.ding-directory [data-ding-content][hidden] { display:none; }
+.attendance-import { position:relative; }
+.attendance-import summary { cursor:pointer; color:var(--color-text-muted); }
+.attendance-import > div { position:absolute; right:0; top:calc(100% + 8px); display:grid; min-width:145px; padding:6px; background:var(--color-surface,#fff); border:1px solid var(--color-border); border-radius:6px; z-index:4; }

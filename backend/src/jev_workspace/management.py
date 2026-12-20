@@ -59,13 +59,14 @@ from jev_workspace.core.vision.card_numbers import (
 )
 from jev_workspace.core.vision.image_io import MAX_UPLOAD_BYTES
 
-from . import connection_management as connections
+from . import connection_management as connections, organizations as orgs
 from .configuration_review import (
     dependency_review,
     preserve_confirmation_audit,
     source_catalog_review,
     trigger_configuration_review,
 )
+from .core.integrations import initial_push
 from .ocr_images import bool_parameter, image_object, normalized_image, read_image_form
 from .public_errors import configuration_issue
 from .security import require_admin
@@ -133,6 +134,9 @@ class StrictModel(BaseModel):
 
 
 class ConnectionRequest(StrictModel):
+    organization_ids: list[str] | None = None
+    organization_revision: str | None = None
+    independent: bool = False
     config: dict
     expected_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     confirm_rebind: bool = False
@@ -231,6 +235,32 @@ def serialize_dispatch(fn):
     return wrapped
 
 
+@router.get("/v1/integration/tasks/{task_id}/initial-push")
+def initial_push_info(request: Request, task_id: str):
+    try:
+        return initial_push.describe(service(request), task_id)
+    except (ValueError, RuntimeError):
+        if service(request).store.engine != "mssql":
+            raise HTTPException(409, "批量核对需要 SQL Server 核心库，请先在桌面数据管理完成迁移。") from None
+        raise HTTPException(409, "请核对核心库视图、已发布主数据任务、启用状态、RecordID 定位和数据中心绑定。") from None
+
+
+@router.post("/v1/integration/tasks/{task_id}/initial-push")
+def initial_push_page(request: Request, task_id: str, payload: initial_push.PushPage):
+    try:
+        report = initial_push.execute(service(request), task_id, payload)
+    except initial_push.SourceWindowError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:  # noqa: BLE001 - do not expose remote responses or private database errors
+        raise HTTPException(409, "操作未完成，请核对任务版本、组织和来源预览。若已执行，请先重新检查。") from None
+    labels = {"bind": "首次绑定", "deliver": "更新金蝶"}
+    if payload.mode in labels:
+        log_activity(request, "integration", labels[payload.mode],
+                     "success" if report.get("status") == "reconcile_required" else "failed",
+                     object_id=task_id, detail=f"组织 {payload.org_code} · 尝试 {report.get('attempted', 0)} 条")
+    return JSONResponse(content=report, headers={"Cache-Control": "no-store"})
+
+
 def get_config(request: Request, task_id: str):
     value = service(request).configurations.get(task_id)
     if value is None:
@@ -241,6 +271,9 @@ def get_config(request: Request, task_id: str):
 @router.get("/v1/integration/tasks")
 def tasks(request: Request):
     items = service(request).configurations.list_drafts()
+    from .core.integrations.org_routing import MASTER_TYPES
+    for item in items:
+        item["initial_push_available"] = bool(item.get("target_options", {}).get("org_routes")) and item.get("target_type") in MASTER_TYPES
     return {"items": items, "total": len(items)}
 
 
@@ -273,16 +306,37 @@ def review_execution_command(request: Request, task_id: str, command_id: str):
 @router.post("/v1/integration/tasks/target-fields")
 def refresh_task_target_fields(request: Request, payload: dict):
     try:
-        result = refresh_target_catalog(service(request).targets, payload)
+        from .core.integrations.kingdee.client import KingdeeClientError
+        for attempt in range(2):
+            try:
+                result = refresh_target_catalog(service(request).targets, payload)
+                break
+            except KingdeeClientError as exc:
+                # Only the editor's read-only refresh may retry a transport failure once.
+                if attempt or exc.code != "kingdee_network_error":
+                    raise
     except Exception as error:  # noqa: BLE001 - redact remote metadata/credential failures
         # Never expose server/driver text, and never fall back to a static success.
         safe = {
+            "目标返回的元数据表单与任务不一致；未使用本地目录替代。",
+            "存货类别目录读取失败、为空或超限，未返回不完整目录。",
+            "当前账套没有可用存货类别，不能猜测类别编码。",
+            "单据类型目录读取失败或超限，未返回不完整枚举。",
             "当前目标对象不在支持目录中。",
             "目标适配器尚未提供字段契约；不能将空目录当作刷新成功。",
             "请先选择目标连接和账套，再刷新目标字段。",
             "目标对象与表单标识不一致，请先在基本信息中修正；未读取其他对象。",
             "当前账套未提供物料分组字段；未使用本地目录冒充刷新结果。",
         }
+        reasons = {
+            "kingdee_network_error": "目标目录网络请求失败，已重试一次。请检查服务地址和网络。",
+            "kingdee_auth_failed": "金蝶鉴权失败，请测试目标连接并核对数据中心及凭据。",
+            "kingdee_response_too_large": "目标目录响应超过大小限制，请检查表单范围。",
+            "kingdee_invalid_response": "金蝶返回的元数据结构异常，请核对表单和目录权限。",
+            "kingdee_http_error": "金蝶目录 HTTP 请求失败，请检查服务地址与代理。",
+        }
+        if isinstance(error, KingdeeClientError) and error.code in reasons:
+            raise HTTPException(502, reasons[error.code] + "已保留原映射。") from None
         raise HTTPException(
             400 if str(error) in safe else 502,
             str(error)
@@ -325,6 +379,10 @@ def validate_config(request: Request, payload: dict):
     try:
         task_id = payload.get("id")
         old = service(request).configurations.get_draft(task_id) if task_id else None
+        try:
+            orgs.verify_draft(service(request).store, payload, required=True)
+        except HTTPException as exc:
+            return invalid([{'step':'basic','field':'organization_ids','message':exc.detail}])
         reviewed = preserve_confirmation_audit(old, payload)
         review = dependency_review(reviewed)
         if review["issues"]:
@@ -392,6 +450,7 @@ def published_task(request: Request, task_id: str):
 @router.post("/v1/integration/tasks")
 @serialize_dispatch
 def create_task(request: Request, payload: dict):
+    orgs.verify_draft(service(request).store, payload)
     config = normalize_task_draft(payload)
     if payload.get("enabled") or payload.get("status") == "enabled":
         raise HTTPException(409, "新任务请先保存并校验，再显式启用。")
@@ -408,6 +467,7 @@ def create_task(request: Request, payload: dict):
 @router.put("/v1/integration/tasks/{task_id}")
 @serialize_dispatch
 def save_task(request: Request, task_id: str, payload: dict):
+    orgs.verify_draft(service(request).store, payload)
     config = normalize_task_draft(payload)
     if config["id"] != task_id:
         raise HTTPException(422, "地址任务ID与配置ID不一致。")
@@ -468,7 +528,12 @@ def copy_task(request: Request, task_id: str, payload: CopyTaskRequest):
 
 def validate_publication(request: Request, value: dict) -> dict:
     """The same full gate protects publishing and enabling a published task."""
+    orgs.verify_draft(service(request).store, value, required=True)
     config = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved"))
+    if config.target_options.get('org_routes'):
+        from .core.integrations.org_routing import MASTER_TYPES
+        if config.target_type not in MASTER_TYPES | {'purchase_order','purchase_in_stock'}:
+            raise HTTPException(409,'当前目标对象未完成按组织投递验证，不能发布或启用。')
     review = dependency_review(value)
     if review["issues"]:
         raise HTTPException(409, "；".join(item["message"] for item in review["issues"]))
@@ -491,6 +556,24 @@ def validate_publication(request: Request, value: dict) -> dict:
     errors = target_constraint_errors(resolved.to_dict(), remote)
     if errors:
         raise HTTPException(409, "；".join(errors))
+    if config.target_options.get("org_routes"):
+        from jev_workspace.core.integrations.org_routing import (
+            check_routes,
+            resolve_route,
+        )
+        try:
+            for code in check_routes(config):
+                selected, _ = resolve_route(config, code, service(request).targets)
+                if selected.target_profile_id == config.target_profile_id:
+                    continue
+                catalog = refresh_task_target_fields(request, selected.to_dict())
+                bound = apply_business_parameters(selected, field_catalog=catalog)
+                validate_target(bound, field_catalog=catalog)
+                issues = target_constraint_errors(bound.to_dict(), catalog)
+                if issues:
+                    raise ValueError("；".join(issues))
+        except ValueError as exc:
+            raise HTTPException(409, f"组织绑定核验失败：{exc}") from exc
     return remote
 
 
@@ -546,6 +629,7 @@ def set_task_status(request: Request, task_id: str, payload: StatusRequest):
 @router.post("/v1/integration/tasks/{task_id}/preview")
 def preview(request: Request, task_id: str, payload: PreviewRequest):
     value = task(request, task_id)
+    orgs.verify_draft(service(request).store, value, required=True)
     config = IntegrationConfig.from_dict(dict(value, enabled=False, status="saved"))
     result = service(request).preview_configuration(config, **payload.model_dump())
     return dict(result, configuration_scope="draft", draft_revision=value["revision"],
@@ -563,6 +647,7 @@ def inspection_run(request: Request, task_id: str, payload: InspectionRequest):
     if not payload.confirm_readonly:
         raise HTTPException(422, "只读核查需要明确确认不会写入来源或目标。")
     config = get_config(request, task_id)
+    orgs.verify_draft(service(request).store, config)
     return TaskInspection(
         service(request).configurations, service(request).targets
     ).run(config)
@@ -571,6 +656,7 @@ def inspection_run(request: Request, task_id: str, payload: InspectionRequest):
 @router.post("/v1/integration/tasks/{task_id}/reconciliation")
 def reconciliation_run(request: Request, task_id: str, payload: ReconciliationRequest):
     config = get_config(request, task_id)
+    orgs.verify_draft(service(request).store, config)
     selection = ReconciliationSelection(
         fields=tuple(payload.fields),
         keys=tuple(payload.keys),
@@ -592,6 +678,29 @@ def readonly_runs(
 def readonly_plan(request: Request, task_id: str):
     get_config(request, task_id)
     return service(request).readonly_tasks.plan_status(task_id)
+
+
+@router.get("/v1/integration/organizations")
+def organization_catalog(request: Request):
+    return orgs.describe(service(request).store)
+
+
+@router.post("/v1/integration/organizations")
+@serialize_dispatch
+def organization_create(request: Request, payload: orgs.Organization):
+    return orgs.change(service(request).store, None, payload, payload.revision)
+
+
+@router.put("/v1/integration/organizations/{oid}")
+@serialize_dispatch
+def organization_update(request: Request, oid: str, payload: orgs.Organization):
+    return orgs.change(service(request).store, oid, payload, payload.revision)
+
+
+@router.delete("/v1/integration/organizations/{oid}")
+@serialize_dispatch
+def organization_delete(request: Request, oid: str, revision: str):
+    return orgs.change(service(request).store, oid, None, revision)
 
 
 @router.get("/v1/integration/sources")
@@ -875,6 +984,9 @@ def integration_logs(request: Request, limit: int = Query(default=100, ge=1, le=
 def catalog():
     # Display labels only; capabilities/fields come from the actual existing adapter.
     labels = {
+        "department": "部门",
+        "customer": "客户",
+        "purchase_requisition": "采购申请单",
         "supplier": "供应商",
         "material_group": "存货组",
         "material": "存货档案",
@@ -1456,3 +1568,41 @@ async def ocr_normalize_image(request: Request):
         log_activity(request, "ocr", "证件卡片规范裁剪", "failed", object_id=template["id"], detail=type(error).__name__)
         raise
 
+
+
+@router.get('/v1/integration/target-directory')
+def target_directory(request: Request, profile_id: str, account_id: str, form_id: str = '', scope: str = '',
+                     purpose: Literal['catalog', 'task', 'inspect', 'picker'] = 'catalog', expected_revision: str = ''):
+    """Editor-only, account-bound discovery. No directory calls in the delivery path."""
+    from .directory_access import inspect_directory_form
+    from .object_directory import directory, licensed_directory
+    profile = connections.current(service(request), 'target', profile_id)
+    if not account_id or profile['account_id'] != account_id:
+        raise HTTPException(409, '目标连接或账套已变化，请重新选择。')
+    if expected_revision:
+        connections.check_revision(profile, expected_revision, required=True)
+    result = directory(request.app.state.settings.root, profile, catalog()['types'])
+    result = licensed_directory(result, selectable_only=purpose == 'task')
+    if purpose == 'picker':
+        result['licenses'] = []
+    if not form_id:
+        return result
+    if scope != result['scope'] or not any(x['form_id'] == form_id and x['license'] != 'denied'
+            and x['enabled'] != 'no' and x['permission'] != 'denied' for x in result['items']):
+        raise HTTPException(409, '对象不在当前连接可核对的目录中，请刷新目录。')
+    return inspect_directory_form(service(request), profile_id, scope, form_id)
+
+
+class TargetLicenseRequest(StrictModel):
+    profile_id: str = Field(min_length=1, max_length=128)
+    expected_revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    action: Literal['import', 'licenses']
+    report: dict | None = None
+
+
+@router.post('/v1/integration/target-licenses')
+def target_license_change(request: Request, payload: TargetLicenseRequest):
+    from .directory_access import maintain
+    result = maintain(service(request), request.app.state.settings.root, payload)
+    log_activity(request, 'integration', '目标许可清单 · ' + payload.action, 'success', object_id=payload.profile_id)
+    return result

@@ -130,7 +130,7 @@ def target_projection_spec(config, selection, metadata):
                     raise ValueError("明细映射必须属于当前对象的主要分录，不能替换成其他子实体。")
             elif any(e.get("Key", "").casefold() == parts[0].casefold() for e in entities):
                 entity_key = parts.pop(0)
-            if len(parts) not in (1, 2) or (len(parts) == 2 and parts[1] != "FNumber"):
+            if len(parts) not in (1, 2):
                 raise ValueError(f"尚未支持此目标查询路径：{path}")
             allowed = {"EntryEntity"} if scope == "detail" else {"HeadEntity", "SubHeadEntity"}
             candidates = [(e, f) for e in entities if e.get("EntityType") in allowed
@@ -139,14 +139,19 @@ def target_projection_spec(config, selection, metadata):
             if len(candidates) != 1:
                 raise ValueError(f"实际元数据中的目标字段不存在或不唯一：{path}")
             entity, field = candidates[0]
-            if bool(field.get("LookUpObjectFormId")) != (len(parts) == 2):
+            from .kingdee.value_codecs import reference_identity
+            lookup = field.get("LookUpObjectFormId")
+            suffix = reference_identity(lookup, field["Key"])[0] if lookup else None
+            if len(parts) == 2 and parts[1] != suffix:
+                raise ValueError(f"尚未支持此目标查询路径：{path}；请按目标身份 {suffix or field['Key']} 核对。")
+            if bool(lookup) != (len(parts) == 2):
                 raise ValueError(f"引用字段必须明确比较编码.FNumber，不能把显示名称或内码当编码：{path}")
             # ExecuteBillQuery accepts field keys, not Save entity paths. Reject
             # global collisions instead of guessing which entity its join selects.
             if sum(f.get("Key", "").casefold() == field["Key"].casefold()
                    for e in entities for f in e.get("Fields", [])) != 1:
                 raise ValueError(f"目标查询字段跨实体重名，禁止猜测查询归属：{path}")
-            query = field["Key"] + (".FNumber" if len(parts) == 2 else "")
+            query = field["Key"] + ("." + suffix if suffix else "")
             if query.casefold() in {v.casefold() for v in resolved[scope].values()}:
                 raise ValueError("多个保存映射实际指向同一目标字段，请先消除别名冲突。")
             resolved[scope][path] = query

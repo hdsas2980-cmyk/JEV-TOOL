@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from sqlite3 import DatabaseError
 
 from fastapi import HTTPException
 
@@ -14,7 +15,6 @@ from .settings_api import (
     SettingsUpdate,
     configuration_view,
     read_config,
-    reveal_secret,
     save_configuration,
     validate_configuration,
 )
@@ -44,14 +44,19 @@ def dispatch(root: Path, action: str, payload=None):
         value = Reset.model_validate(payload)
         return IdentityStore(root).reset(**value.model_dump())
     if action == "save-settings":
-        result = save_configuration(root / "jev.env", SettingsUpdate.model_validate(payload), desktop=True)
+        edit = dict(payload)
+        confirm = edit.pop("accept_external", False) is True
+        from .data_management import DataError
+        try:
+            result = save_configuration(root / "jev.env", SettingsUpdate.model_validate(edit), desktop=True,
+                                        accept_external=confirm)
+        except DataError as error:
+            return {"blocked": True, "message": str(error) + "连接未保存。"}
         from .security import IdentityStore
         return {**result, "account": IdentityStore(root).view()}
     if action == "accept-settings":
         from .releases.configuration import accept_configuration
         return accept_configuration(root / "jev.env", payload.get("expected_revision"))
-    if action == "reveal-secret":
-        return reveal_secret(root / "jev.env", payload.get("key"), payload.get("expected_revision"))
     if action.startswith("data-"):
         from . import data_management as data
         if action in {"data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign"}:
@@ -93,26 +98,66 @@ def dispatch(root: Path, action: str, payload=None):
         if action in {"data-import-preview", "data-import"}:
             from .database_import import import_core, preview
             return (preview if action == "data-import-preview" else import_core)(root, payload)
-        if action == "data-migrate":
-            return data.migrate(root)
-        if action == "data-backup":
+        if action in {"data-migrate", "data-backup", "data-verify", "data-test"}:
+            from .db_drivers import DriverError, test_target
             _, saved = read_config(root / "jev.env")
-            return data.backup(root, saved.get("JEV_BACKUP_INCLUDE_CACHE", "true") == "true")
-        if action == "data-verify":
-            return data.verify_backup(root, payload.get("id", ""))
-        if action == "data-test":
-            _, saved = read_config(root / "jev.env")
-            from .db_drivers import test_target
-            if payload is not None:
-                request = SettingsUpdate.model_validate(payload)
-                _, _, _, saved = validate_configuration(root / "jev.env", request, desktop=True)
-            return test_target(saved)
+            engine = saved.get("JEV_STORAGE_ENGINE", "sqlite")
+            try:
+                if action == "data-migrate":
+                    if engine != "sqlite":
+                        raise data.DataError("当前不是 SQLite 运行库，不整理本地副本。")
+                    return data.migrate(root)
+                if action == "data-backup":
+                    return data.backup(root, saved.get("JEV_BACKUP_INCLUDE_CACHE", "true") == "true")
+                if action == "data-verify":
+                    return data.verify_backup(root, (payload or {}).get("id", ""))
+                if payload is not None:
+                    request = SettingsUpdate.model_validate(payload)
+                    _, _, _, saved = validate_configuration(root / "jev.env", request, desktop=True)
+                if saved.get("JEV_STORAGE_ENGINE", "sqlite") != "sqlite":
+                    return data.check_active_core(root, saved)
+                if saved.get("JEV_STORAGE_TARGET") == "mssql":
+                    from .mssql_core_migration import check_collection, probe
+                    if data.unified(root):
+                        check_collection(root, saved)
+                    return probe(saved)
+                if saved.get("JEV_STORAGE_TARGET", "sqlite") == "sqlite":
+                    return data.check_local_core(root)
+                return test_target(saved)
+            except (data.DataError, DriverError) as error:
+                if action == "data-test":
+                    return {"connected": False, "message": str(error)}
+                return {"blocked": True, "message": str(error)}
+            except (DatabaseError, OSError):
+                return {"blocked": True, "message": "无法读取或写入存储文件，请检查数据库完整性、目录权限和磁盘空间。"}
         if action == "data-preflight":
             return data.preflight(root)
         if action == "data-external-migrate":
-            return data.migrate_to_external(root)
+            allowed = ({"expected_revision", "confirm"}, {"expected_revision", "confirm", "existing_identity"})
+            if (not isinstance(payload, dict) or set(payload) not in allowed
+                    or payload["confirm"] is not True or not isinstance(payload["expected_revision"], str)):
+                return {"blocked": True, "message": "请在数据管理中核对已保存的目标并明确确认迁移。"}
+            identity = payload.get("existing_identity")
+            if "existing_identity" in payload and (
+                    not isinstance(identity, list) or len(identity) != 5
+                    or any(not isinstance(identity[i], str) for i in (0, 1, 3, 4))
+                    or type(identity[2]) is not int or identity[2] <= 4):
+                return {"blocked": True, "message": "已有数据库身份无效，请重新预检并确认。"}
+            try:
+                if identity is not None:
+                    return data.connect_existing_external(root, expected_revision=payload["expected_revision"], expected_identity=identity)
+                return data.migrate_to_external(root, expected_revision=payload["expected_revision"])
+            except data.DataError as error:
+                return {"blocked": True, "message": str(error)}
+            except Exception:  # noqa: BLE001 - driver details are private
+                return {"blocked": True, "message": "迁移未确认。请刷新检查运行库、备份和目标库；不会自动删库或重试。"}
         if action == "data-external-rollback":
-            return data.rollback_from_external(root)
+            try:
+                return data.rollback_from_external(root)
+            except data.DataError as error:
+                return {"blocked": True, "message": str(error)}
+            except Exception:  # noqa: BLE001 - never expose external driver details on rollback failure
+                return {"blocked": True, "message": "回退未确认，请刷新并核对运行库、连接和备份，勿直接替换本地文件。"}
         raise ValueError("不支持的数据管理操作。")
     if action not in {"status", "start", "stop"}:
         raise ValueError("不支持的桌面操作。")
@@ -130,6 +175,8 @@ def dispatch(root: Path, action: str, payload=None):
         elif action == "start":
             if before["status"] != "stopped":
                 raise ValueError("当前安装不是已停止状态，请刷新。")
+            from .security import IdentityStore
+            IdentityStore(root).check_start()
             from .core.deployment.environment import load_environment_file
             load_environment_file(root / "jev.env")
             os.environ["JEV_WORKSPACE_ROOT"] = str(root)
@@ -167,7 +214,7 @@ def main(root, action):
     from .releases.store import ReleaseError
     try:
         payload = None
-        if action in {"save-module-settings", "save-settings", "accept-settings", "reveal-secret", "data-verify", "data-test", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"}:
+        if action in {"save-module-settings", "save-settings", "accept-settings", "data-verify", "data-test", "data-external-migrate", "data-import-preview", "data-import", "data-legacy-retire", "data-legacy-restore", "data-legacy-restore-preview", "data-legacy-resume", "data-legacy-align-preview", "data-legacy-align", "data-legacy-unalign-preview", "data-legacy-unalign", "auth-reset"}:
             raw = sys.stdin.read(65537)
             if len(raw) > 65536:
                 raise ValueError("配置请求过长。")

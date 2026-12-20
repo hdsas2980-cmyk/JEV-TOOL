@@ -1,7 +1,7 @@
 """Typed destination metadata. It describes a sink, never a source protocol."""
 import hashlib
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 from pydantic import (
     BaseModel,
@@ -75,6 +75,12 @@ class Column(Contract):
         return self
 
 
+class ScalarTransform(Protocol):
+    """Reserved code-only hook. No plugin resolution or task-configured callables."""
+
+    def __call__(self, target_name: str, value: object, /) -> object: ...
+
+
 class TableSchema(Contract):
     table: Name
     columns: list[Column] = Field(min_length=1, max_length=64)
@@ -110,5 +116,8 @@ class TableSchema(Contract):
     def fingerprint(self):
         return hashlib.sha256(json.dumps(self.model_dump(), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-    def project(self, row):
-        return [project_scalar(column, row.get(column.source_field)) for column in self.columns]
+    def project(self, row, *, transform: ScalarTransform | None = None):
+        if transform is None:
+            return [project_scalar(column, row.get(column.source_field)) for column in self.columns]
+        # Future deterministic transforms must still pass all final type/length checks.
+        return [project_scalar(c, transform(c.name, row.get(c.source_field))) for c in self.columns]

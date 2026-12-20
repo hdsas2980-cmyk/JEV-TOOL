@@ -33,3 +33,23 @@ export function databaseDraft(values, metadata, columns) {
  if(!values.acknowledge_polling_limits)throw new Error('请确认分页轮询与增量边界。');
  return {name:values.name,source:{kind:'database.reader',connection_ref:values.source_ref,namespace:metadata.namespace,table:metadata.table,columns:selected,key_fields:key,mode:values.mode,cursor_fields:cursor,batch_size:Number(values.batch_size),schema_fingerprint:metadata.fingerprint,naive_utc_offset_minutes:Number(values.naive_utc_offset_minutes),acknowledge_polling_limits:true},execution:executionFromValues(values),sink:{connection_ref:values.target_ref,table:values.target_table,write_mode:'upsert',table_schema:{table:values.target_table,columns}}};
 }
+
+// The public progress projection contains a flag and a summary, never the raw cursor.
+export function databaseProgressPath(id, reset = false) {
+  return `/v1/collection/tasks/progress${reset ? '/reset' : ''}?identifier=${encodeURIComponent(id)}`;
+}
+
+export function databaseResultSummary(result) {
+  const counts = [['collected', '读'], ['stored', '增'], ['updated', '改'], ['duplicates', '未变'], ['pages', '批次']];
+  return counts.filter(([key]) => Number.isSafeInteger(result?.[key]) && result[key] >= 0)
+    .map(([key, label]) => `${label} ${result[key]}`).join(' / ');
+}
+
+const syncClock = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+export function databaseTime(value) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? syncClock.format(ms) : '—';
+}

@@ -8,6 +8,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 
+from jev_workspace import mssql_tls
 from jev_workspace.core.integrations.execution_scope import measured
 from jev_workspace.core.kingdee.mapping import (
     ENTITIES,
@@ -20,8 +21,8 @@ from jev_workspace.core.kingdee.mapping import (
 from jev_workspace.core.kingdee.source_reader import (
     SqlServerReader,
     identifier,
-    protect_secret,
 )
+from jev_workspace.integration_credentials import credential
 
 _metadata_scope = ContextVar("source_metadata_scope", default=None)
 
@@ -61,7 +62,7 @@ class SourceMappings:
     def __init__(self, delivery, *, reader=None):
         self.delivery = delivery
         self.store = delivery.store
-        self.reader = reader or SqlServerReader()
+        self.reader = reader or SqlServerReader(self.store)
         self._lock = threading.RLock()
 
     def sources(self) -> list[dict]:
@@ -85,8 +86,8 @@ class SourceMappings:
         # SQL Server 2012 is still present in the authorized read-only source
         # network.  TDS 7.4 fails before login there; 7.0 remains compatible
         # with both that source and newer SQL Server versions.
-        tds_version = str(config.get("tds_version") or "7.0")
-        if tds_version not in {"7.0", "7.1", "7.2", "7.3", "7.4"}:
+        tds_version = str(config.get("tds_version") or mssql_tls.SOURCE_TDS)
+        if tds_version not in mssql_tls.TDS_VERSIONS:
             raise ValueError("TDS 版本应为 7.0 / 7.1 / 7.2 / 7.3 / 7.4。")
         try:
             port = int(config.get("port", 1433))
@@ -96,7 +97,7 @@ class SourceMappings:
             raise ValueError("端口范围为 1~65535。") from None
         with self._lock:
             old = self.store.setting("source:" + source_id) or {}
-            secret = protect_secret(password) if password else old.get("password_encrypted", "")
+            secret = credential(self.store,'source',password) if password else old.get("password_encrypted", "")
             if not secret:
                 raise ValueError("首次保存来源连接需要输入数据库账号密码。")
             target = {"server": server, "port": port, "database": config["database"]}
@@ -128,12 +129,12 @@ class SourceMappings:
                 raise ValueError
         except (ValueError, TypeError):
             raise ValueError("端口范围为 1~65535。") from None
-        tds = str(config.get("tds_version") or "7.0")
-        if tds not in {"7.0", "7.1", "7.2", "7.3", "7.4"}:
+        tds = str(config.get("tds_version") or mssql_tls.SOURCE_TDS)
+        if tds not in mssql_tls.TDS_VERSIONS:
             raise ValueError("TDS 版本不受支持。")
         old = self.store.setting("source:" + str(config.get("id", ""))) or {}
         if password:
-            secret = protect_secret(password)
+            secret = credential(self.store,'source',password)
         elif all(old.get(k) == v for k, v in {"server": server, "port": port, "username": username}.items()):
             secret = old.get("password_encrypted", "")
         else:
@@ -234,7 +235,7 @@ class SourceMappings:
         return external_id
 
     def _integration_read_plan(self, config, *, record_key=None, after_key=None,
-                               row_limit=2000, canonical_record_key=False):
+                               row_limit=2000, canonical_record_key=False, source_window=None):
         """Build the source plan for one preview/dispatch snapshot."""
         from jev_workspace.core.integrations.preview import build_read_plan
 
@@ -246,20 +247,25 @@ class SourceMappings:
             entity.alias or entity.name: self._execution_columns(source, entity.schema, entity.name)
             for entity in config.source_entities
         }
+        root = config.source_entities[0]
+        if isinstance(after_key, str) and root.key.casefold() == "recordid":
+            # Batch cursors travel as strings so bigint values survive the browser round trip.
+            key_type = next((c["type"] for c in metadata[root.alias or root.name] if c["name"] == root.key), "")
+            after_key = canonical_source_key(after_key, key_type)
         if canonical_record_key:
             if record_key is None or after_key is not None:
                 raise ValueError("触发定位必须是单个已解析主键，不能使用分页游标。")
-            root = config.source_entities[0]
             key_type = next((c["type"] for c in metadata[root.alias or root.name] if c["name"] == root.key), "")
             record_key = canonical_source_key(record_key, key_type)
         plan = build_read_plan(config, metadata, record_key=record_key, after_key=after_key, row_limit=row_limit,
-                               read_identity=canonical_record_key)
+                               read_identity=canonical_record_key, source_window=source_window)
         return source, plan
 
     @measured("source_assembly")
     def integration_preview(self, config, *, record_key=None, after_key=None,
                             document_limit=20, row_limit=2000, now=None, evaluation_id="preview",
-                            canonical_record_key=False, field_catalog=None, organizations=None, operation=None) -> dict:
+                            canonical_record_key=False, field_catalog=None, organizations=None, operation=None,
+                            batch_snapshot=None, source_window=None) -> dict:
         from jev_workspace.core.integrations.business_parameters import (
             apply_business_parameters,
         )
@@ -267,7 +273,6 @@ class SourceMappings:
             preview_page,
             validate_target,
         )
-
         from jev_workspace.core.integrations.trigger_guard import IDENTITY_ONLY
         if operation in IDENTITY_ONLY:
             from jev_workspace.core.integrations.preview import identity_source
@@ -284,12 +289,26 @@ class SourceMappings:
         if organizations is None and needs_organization_directory(config):
             organizations = self.delivery.targets.organizations(config.target_profile_id)
         source, plan = self._integration_read_plan(config, record_key=record_key, after_key=after_key,
-                                                   row_limit=row_limit, canonical_record_key=canonical_record_key)
+                                                   row_limit=row_limit, canonical_record_key=canonical_record_key,
+                                                   source_window=source_window)
         from jev_workspace.core.integrations.kingdee.unit_resolution import (
             uses_target_units,
         )
         units = self.delivery.targets.unit_snapshot(config) if uses_target_units(config) else None
-        result = preview_page(config, plan, self.reader.integration_sample(source, plan),
+        if batch_snapshot is None:
+            rows = self.reader.integration_sample(source, plan)
+        else:
+            from copy import deepcopy
+            from datetime import datetime
+            # Only raw source rows are shared. Never reuse a mapped target document.
+            signature = (fingerprint(source), plan)
+            if "plan" not in batch_snapshot:
+                batch_snapshot.update(plan=signature, rows=self.reader.integration_sample(source, plan),
+                                      now=datetime.now())
+            if batch_snapshot["plan"] != signature:
+                raise ValueError("各组织来源连接或读取计划不一致，不能共享本次来源快照。")
+            rows, now = deepcopy(batch_snapshot["rows"]), batch_snapshot["now"]
+        result = preview_page(config, plan, rows,
                               document_limit=document_limit, now=now, evaluation_id=evaluation_id,
                               unit_snapshot=units, field_catalog=field_catalog, organizations=organizations, operation=operation)
         if units is not None:

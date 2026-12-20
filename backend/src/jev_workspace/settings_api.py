@@ -56,6 +56,7 @@ DESKTOP_GROUPS = GROUPS + [{"key": "security", "label": "账户与部署"},
 DESKTOP_SPECS = {
     "JEV_DEPLOYMENT_PROFILE": {"label": "部署模式", "kind": "choice", "default": "production", "options": {"production": "生产（默认允许局域网）", "development": "开发（仅本机）"}, "group": "security", "help": "切换模式会设置默认监听地址；保存并重启生效，不自动修改防火墙。"},
     "JEV_STORAGE_TARGET": {"label": "运行数据库目标（迁移后切换）", "kind": "choice", "default": "sqlite", "options": {"sqlite": "SQLite", "mssql": "SQL Server", "mysql": "MySQL"}, "group": "data"},
+    "JEV_STORAGE_MSSQL_PROFILE": {"label": "SQL Server 连接策略", "kind": "choice", "default": "encrypted", "options": {"encrypted": "强制加密（默认）", "local-2012": "SQL Server 2012 本机兼容（可能不加密）"}, "group": "data"},
     "JEV_STORAGE_HOST": {"label": "数据库主机", "kind": "text", "default": "", "group": "data"},
     "JEV_STORAGE_PORT": {"label": "数据库端口（0使用驱动默认）", "kind": "integer", "default": "0", "minimum": 0, "maximum": 65535, "group": "data"},
     "JEV_STORAGE_DATABASE": {"label": "数据库名称", "kind": "text", "default": "", "group": "data"},
@@ -105,17 +106,6 @@ EDITABLE_MODULE_SPECS = {key: spec for key, spec in MODULE_SPECS.items()
 HOST_SPECS = {key: spec for key, spec in SPECS.items() if key not in MODULE_SPECS} | DESKTOP_SPECS
 HOST_GROUPS = [group for group in DESKTOP_GROUPS if group["key"] in {"system", "security", "data"}]
 MODULE_GROUPS = [{"key": "interface", "label": "界面通知"}] + [group for group in GROUPS if group["key"] in {"attendance", "ocr", "gateway"}]
-REVEAL_KEYS = {"JEV_STORAGE_PASSWORD"}
-
-
-def reveal_secret(path, key, expected_revision):
-    if key not in REVEAL_KEYS:
-        raise HTTPException(422, "不允许查看此字段。")
-    raw, saved = read_config(path)
-    if hashlib.sha256(raw).hexdigest() != expected_revision:
-        raise HTTPException(409, "配置已变化，请重新读取。")
-    # Hash-only legacy passwords are never represented as recoverable plaintext.
-    return {"key": key, "value": saved.get(key, ""), "available": bool(saved.get(key))}
 
 
 @contextmanager
@@ -169,7 +159,10 @@ def configuration_view(path: Path, effective=None, active_token_ttl_seconds=None
         if not secret:
             item.update(value=value, effective_value=current)
         items.append(item)
-    return {"revision": hashlib.sha256(raw).hexdigest(), "items": items, "groups": HOST_GROUPS if desktop else [],
+    revision = hashlib.sha256(raw).hexdigest()
+    needs_review = bool(desktop and managed and managed[0].store.installed and not managed[1]["test_only"]
+                        and managed[1]["config_hash"] != revision)
+    return {"revision": revision, "needs_review": needs_review, "items": items, "groups": HOST_GROUPS if desktop else [],
             "config_file": str(path), "active_token_ttl_seconds": active_token_ttl_seconds,
             "save_effect": "restart_required"}
 
@@ -245,14 +238,21 @@ def validate_values(existing, values, specs):
                     raise HTTPException(422, "监听地址必须为IP地址或localhost。") from None
         updates[key] = value
     proposed = existing | updates
+    if proposed.get("JEV_STORAGE_TARGET") == "mssql" and any(k.startswith("JEV_STORAGE_") for k in updates):
+        from .mssql_tls import core_options
+        try:
+            core_options(proposed)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
     if proposed.get("JEV_DEPLOYMENT_PROFILE", "production") == "development" and proposed.get("JEV_HOST", "0.0.0.0") not in {"127.0.0.1", "localhost", "::1"}:
         raise HTTPException(422, "开发环境只能监听本机回环地址。")
     return updates, proposed
 
 
-def _save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
+def _save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False, accept_external=False):
     from .releases.configuration import managed_edit
-    with managed_edit(path), configuration_lock(path):
+    review = payload.expected_revision if desktop and accept_external else None
+    with managed_edit(path, accept_revision=review), configuration_lock(path):
         raw, _existing, updates, _ = validate_configuration(path, payload, desktop=desktop)
         output, remaining = [], dict(updates)
         for line in raw.decode("utf-8-sig").splitlines():
@@ -285,5 +285,17 @@ def _save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
                 "updated_keys": list(updates), "message": "已保存，重启服务后生效。"}
 
 
-def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False):
-    return _save_configuration(path, payload, desktop=desktop)
+def save_configuration(path: Path, payload: SettingsUpdate, *, desktop=False, accept_external=False):
+    # Never hold the configuration/store locks across network I/O. The writer
+    # rechecks the same revision under lock before committing any changes.
+    if desktop and any(k.startswith("JEV_STORAGE_") for k in payload.values):
+        _, existing, updates, proposed = validate_configuration(path, payload, desktop=True)
+        if existing.get("JEV_STORAGE_ENGINE", "sqlite") != "sqlite" and any(
+            key.startswith("JEV_STORAGE_") and key != "JEV_STORAGE_BACKUP_TOOL" and value != existing.get(key)
+            for key, value in updates.items()
+        ):
+            from .data_management import check_active_core
+            check_active_core(path.parent, proposed)
+    result = _save_configuration(path, payload, desktop=desktop, accept_external=accept_external)
+    # The managed edit commits its new profile on context exit.
+    return result | {"needs_review": False}

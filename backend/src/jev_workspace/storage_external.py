@@ -4,6 +4,8 @@ from __future__ import annotations
 from contextlib import closing
 from typing import Any
 
+from .mssql_tls import core_options
+from .storage_names import logical, physical
 from .db_drivers import mssql_connect, mysql_connect, mysql_ssl_context
 from .storage_schema import (
     GENERATED_COLUMNS,
@@ -43,8 +45,7 @@ def connect_external(saved: dict[str, str], *, autocommit: bool = False, dict_ro
             port=port or 1433,
             login_timeout=5,
             timeout=30,
-            tds_version="7.4",
-            encryption="require",
+            **core_options(saved),
             charset="UTF-8",
             appname="JEV business storage",
             as_dict=dict_rows,
@@ -81,13 +82,15 @@ def target_tables(connection: Any, engine: str) -> set[str]:
             )
         else:
             raise ExternalStorageError("不支持的外部数据库类型。")
-        return {row[0] if not isinstance(row, dict) else row["TABLE_NAME"] for row in cursor.fetchall()}
+        names = {row[0] if not isinstance(row, dict) else row["TABLE_NAME"] for row in cursor.fetchall()}
+        return {logical(name) for name in names} if engine == "mssql" else names
 
 
-def create_target_schema(connection: Any, engine: str, *, require_empty: bool = True, include_legacy: bool = False) -> dict[str, Any]:
+def create_target_schema(connection: Any, engine: str, *, require_empty: bool = True, include_legacy: bool = False,
+                         commit: bool = True) -> dict[str, Any]:
     existing = target_tables(connection, engine)
     business_existing = existing & (set(PORTABLE_TABLES) | set(TARGET_AUXILIARY_TABLES))
-    if require_empty and business_existing:
+    if require_empty and (business_existing or any(n.startswith("unregistered:") for n in existing)):
         raise ExternalStorageError("目标数据库已包含JEV业务表，未覆盖。")
     plan = render_schema(engine, include_legacy=include_legacy)
     cursor = connection.cursor()
@@ -99,14 +102,15 @@ def create_target_schema(connection: Any, engine: str, *, require_empty: bool = 
             for (table, _column), strategy in GENERATED_COLUMNS.items()
             if strategy == "monotonic" and table in plan["copy_order"]
         )
-        quote = (lambda value: f"[{value}]") if engine == "mssql" else (lambda value: f"`{value}`")
+        quote = (lambda value: f"[{physical(value)}]") if engine == "mssql" else (lambda value: f"`{value}`")
         for counter in counters:
             cursor.execute(
                 f"INSERT INTO {quote('_jev_sequence_counters')} "
                 f"({quote('name')},{quote('value')}) VALUES (%s,%s)",
                 (counter, 0),
             )
-        connection.commit()
+        if commit:
+            connection.commit()
     except BaseException:
         connection.rollback()
         raise
@@ -135,8 +139,8 @@ def verify_target_schema(connection: Any, engine: str, *, include_legacy: bool |
             if engine == "mssql":
                 cursor.execute(
                     "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-                    "WHERE TABLE_CATALOG=DB_NAME() AND TABLE_NAME=%s ORDER BY ORDINAL_POSITION",
-                    (table,),
+                    "WHERE TABLE_CATALOG=DB_NAME() AND TABLE_SCHEMA='dbo' AND TABLE_NAME=%s ORDER BY ORDINAL_POSITION",
+                    (physical(table),),
                 )
             else:
                 cursor.execute(
@@ -174,7 +178,7 @@ def core_identity(connection, engine):
     """Physical core identity for migration evidence; never a source/target probe."""
     with closing(connection.cursor()) as cursor:
         if engine == 'mssql':
-            cursor.execute("SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')),DB_NAME(),DB_ID(),CONVERT(varchar(40),create_date,126),OBJECT_ID(N'dbo.kingdee_settings') FROM sys.databases WHERE database_id=DB_ID()")
+            cursor.execute("SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')),DB_NAME(),DB_ID(),CONVERT(varchar(40),create_date,126),OBJECT_ID(N'dbo.JEV_KingdeeSettings') FROM sys.databases WHERE database_id=DB_ID()")
             row = cursor.fetchone()
             if row is None or row[-1] is None: raise ExternalStorageError('无法确认外部核心数据库身份。')
             return list(row)

@@ -6,6 +6,7 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
+from .domains import SOURCES, run_kind
 from .principals import require_owner
 from .public_runs import ACTIVE, PREFIX, snapshot
 from .repository import CollectionConflict
@@ -52,7 +53,7 @@ def present(service, value):
             'target_review_required': run['status'] == 'interrupted'}
 
 
-def page(service, actor, *, after=None, run_id=None):
+def page(service, actor, *, after=None, run_id=None, domain=None):
     require_owner(actor)
     if after and run_id:
         raise ValueError('精确查询不能同时指定分页游标。')
@@ -64,6 +65,10 @@ def page(service, actor, *, after=None, run_id=None):
             rows = service.store.settings_page(PREFIX, after=PREFIX + identifier(after) if after else '', limit=51)
             values = [validate_receipt(row['value'], row['name'][len(PREFIX):]) for row in rows[:50]]
             next_after = rows[49]['name'][len(PREFIX):] if len(rows) > 50 else None
+        if domain:
+            tasks = service.resources.read()['tasks']
+            values = [v for v in values if run_kind({**v['run'], 'task_id': v['task_id'],
+                      'version': v['version']}, tasks) == SOURCES[domain]]
         return {'items': [present(service, v) for v in values], 'next_after': next_after,
                 'retention': RETENTION, 'order': 'run_id_ascending', 'page_size': 50}
 

@@ -17,12 +17,13 @@ from .repository import CollectionConflict
 
 KEY = "collection-principals-v1"
 PrincipalId = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
-Permission = Literal["read", "source.manage", "source.use", "task.edit", "task.publish",
+Permission = Literal["dingtalk.read", "dingtalk.write", "read", "source.manage", "source.use", "task.edit", "task.publish",
                      "task.execute", "target.manage", "target.use", "target.ddl"]
 Kind = Literal["tasks", "applications", "databases", "targets"]
 Scope = Annotated[str, Field(min_length=1, max_length=80,
                              pattern=r"^(\*|[a-zA-Z0-9][a-zA-Z0-9_.-]*)$")]
 KINDS = {
+    "dingtalk.read": {"applications"}, "dingtalk.write": {"applications"},
     "read": {"tasks", "applications", "databases", "targets"},
     "source.manage": {"applications", "databases"},
     "source.use": {"applications", "databases"},

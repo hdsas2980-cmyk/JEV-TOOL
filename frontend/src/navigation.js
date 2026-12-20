@@ -1,5 +1,5 @@
 import {createUuid} from './identifiers.js';
-export const shellModuleOrder = ['home', 'integration', 'collection', 'gateway', 'ocr'];
+export const shellModuleOrder = ['home', 'integration', 'sync', 'dingtalk', 'gateway', 'ocr'];
 export const modules = {
   home: {title: '首页', kicker: '运行概览', nav: [['overview', '运行概览']], requiresAuth: true},
   system: {
@@ -8,26 +8,28 @@ export const modules = {
   ocr: {
     title: 'OCR识别', landing: 'templates', kicker: '影像识别', nav: [['templates', '模板列表'], ['logs', '日志'], ['overview', '接口说明']], requiresAuth: true
   },
-  collection: {title: '采集服务', landing: 'tasks', kicker: '来源接入与持久化', nav: [['sources', '来源数据'], ['targets', '目标数据'], ['tasks', '采集列表'], ['runs', '采集日志'], ['apis', '接口说明']], requiresAuth: true},
+  sync: {title:'数据同步', landing:'tasks', kicker:'数据库同步', nav:[['sources','来源数据库'],['targets','目标数据库'],['tasks','同步任务'],['runs','同步日志'],['apis','接口说明']], requiresAuth:true},
+  dingtalk: {title:'钉钉集成', landing:'tasks', kicker:'通讯录与考勤', nav:[['sources','应用连接'],['people','组织与人员'],['targets','目标存储'],['tasks','考勤任务'],['runs','运行日志'],['apis','接口说明']], requiresAuth:true},
   integration: {
-    title: '集成服务', landing: 'tasks', kicker: '来源到目标', nav: [['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志'], ['overview', '接口说明']], secondaryNav: [['records','执行记录']], requiresAuth: true
+    title: '集成服务', landing: 'tasks', kicker: '来源到目标', nav: [['organizations', '组织管理'], ['sources', '来源链接'], ['targets', '目标链接'], ['tasks', '任务列表'], ['logs', '任务日志'], ['overview', '接口说明']], secondaryNav: [['records','执行记录']], requiresAuth: true
   },
   gateway: {
     title: '网关服务', landing: 'apis', kicker: '统一对外调用', nav: [['apis', '接口管理'], ['apps', '应用授权'], ['settings', '访问策略'], ['logs', '调用日志'], ['modules', '接口总览']], secondaryNav: [['sources','数据源']], requiresAuth: true
   }
 };
 
-const aliases = {print: 'system', interfaces: 'system', attendance: 'collection'};
+const aliases = {print: 'system', interfaces: 'system', attendance: 'dingtalk'};
 const leafPages = items => items.flatMap(item => item[2]?.length ? leafPages(item[2]) : [item]);
 const routePages = ({nav, secondaryNav = []}) => [...leafPages(nav), ...secondaryNav];
 export function normalizeRoute(value = {}) {
-  if(value.module==='attendance') value={...value,module:'collection',context:value.context==='logs'?'runs':'tasks'};
+  if(value.module==='collection')value={...value,module:value.context==='applications'?'dingtalk':'sync'};
+  if(value.module==='attendance') value={...value,module:'dingtalk',context:value.context==='logs'?'runs':'tasks'};
   const module = aliases[value.module] || value.module;
   const id = Object.hasOwn(modules, module) ? module : 'home';
   let requestedContext=value.context;
-  if(id==='collection'&&['applications','databases'].includes(requestedContext))requestedContext='sources';
-  if(id==='collection'&&requestedContext==='logs')requestedContext='runs';
-  const hiddenCollectionContext=id==='collection'&&requestedContext==='principals';
+  if(['sync','dingtalk'].includes(id)&&['applications','databases'].includes(requestedContext))requestedContext='sources';
+  if(['sync','dingtalk'].includes(id)&&requestedContext==='logs')requestedContext='runs';
+  const hiddenCollectionContext=['sync','dingtalk'].includes(id)&&requestedContext==='principals';
   const pages = routePages(modules[id]);
   const fallback = id === 'gateway' ? modules[id].landing : pages[0][0];
   const context = hiddenCollectionContext||pages.some(([key]) => key === requestedContext) ? requestedContext : fallback;
@@ -55,7 +57,7 @@ export function routeHash(value) {
 export function routeLabel(value) {
   const route = normalizeRoute(value);
   if (route.editor) return route.editor === 'new' ? '创建 API' : '编辑 API';
-  if (route.module === 'collection' && route.context === 'principals') return '采集账户';
+  if (['sync','dingtalk'].includes(route.module) && route.context === 'principals') return '业务账户授权';
   if (route.module === 'integration' && route.context === 'logs' && route.task) return '任务活动';
   return routePages(modules[route.module]).find(([key]) => key === route.context)[1];
 }
@@ -68,8 +70,8 @@ export function parentRoute(value) {
   if (route.module === 'integration') {
     if (route.context === 'records' || (route.context === 'logs' && route.task)) return {module:'integration', context:'tasks'};
   }
-  if(route.module==='collection'&&route.context==='principals')return {module:'collection',context:'sources'};
-  if(route.module==='collection'&&route.context==='runs')return {module:'collection',context:'tasks'};
+  if(['sync','dingtalk'].includes(route.module)&&route.context==='principals')return {module:route.module,context:'sources'};
+  if(['sync','dingtalk'].includes(route.module)&&route.context==='runs')return {module:route.module,context:'tasks'};
   const first = route.module === 'gateway' ? modules.gateway.landing : routePages(modules[route.module])[0][0];
   return route.context === first ? {module: 'home', context: 'overview'} : {module: route.module, context: first};
 }

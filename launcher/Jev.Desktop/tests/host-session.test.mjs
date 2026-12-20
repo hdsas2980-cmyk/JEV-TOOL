@@ -51,3 +51,13 @@ test('allowlisted stop-required error is actionable without exposing raw details
  await assert.rejects(work,error=>error.message.includes('必须先停止服务')&&!error.message.includes('SyntheticSecret'));
  f.child.emit("close",0);
 });
+
+test('migration requires a payload and binds the saved revision without secrets',async()=>{
+ const f=fixture();await f.host.ready;
+ await assert.rejects(f.host.execute('data-external-migrate'));
+ assert.equal(f.calls.length,0);
+ const payload={confirm:true,expected_revision:'a'.repeat(64)};
+ const work=f.host.execute('data-external-migrate',payload);
+ assert.deepEqual(f.calls[0],{id:1,action:'data-external-migrate',payload});
+ f.send({id:1,ok:true,result:{switched:true}});assert.equal((await work).switched,true);f.child.emit('close',0);
+});

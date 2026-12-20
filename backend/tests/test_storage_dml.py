@@ -19,7 +19,7 @@ from jev_workspace.storage_dml import (
     ("engine", "quoted", "placeholder"),
     [
         ("sqlite", '"gateway_objects"', "?"),
-        ("mssql", "[gateway_objects]", "%s"),
+        ("mssql", "[JEV_GatewayObjects]", "%s"),
         ("mysql", "`gateway_objects`", "%s"),
     ],
 )
@@ -176,7 +176,7 @@ def test_generated_value_copy_plan_reseeds_without_execution(engine):
     sql = "; ".join(statement.sql for statement in plan.statements)
     assert not plan.execution_allowed
     if engine == "mssql":
-        assert "IDENTITY_INSERT [gateway_logs] ON" in sql
+        assert "IDENTITY_INSERT [JEV_GatewayLogs] ON" in sql
         assert "DBCC CHECKIDENT" in sql
         assert plan.statements[-1].params == (41,)
     else:

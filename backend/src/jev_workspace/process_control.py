@@ -401,7 +401,13 @@ def _stop_discovered(settings: Settings, state: dict, timeout: float, *, force: 
             "message": ("已强制结束指定JEV进程；未自动重启。业务提交结果可能不确定，请先检查执行记录，禁止盲目重试。" if force else "已正常停止该JEV实例。")}
 
 
+def _require_unmanaged_root(root: Path):
+    if root.name.casefold() == 'data' and (root.parent / '.installation' / 'installation.json').is_file():
+        raise ControlError('当前目录由 JEV 启动器管理，请在安装目录打开 Jev.Launcher.exe 启动或重启服务。')
+
+
 def _restart_discovered(state: dict, timeout: float) -> dict:
+    _require_unmanaged_root(Path(state['root']).resolve())
     # Restart is not an upgrade: retain the active executable, env and databases.
     # Do not silently run a new release against another release's database.
     command = [state["executable"], "--root", state["root"], "--control", "restart", "--control-json"]
@@ -426,6 +432,9 @@ def control_service(settings: Settings, action: str, *, timeout: float = 30, con
     if action not in {"start", "stop", "restart", "status", "force-stop"}:
         raise ControlError("未知服务管理操作。")
     root = settings.root.resolve()
+    # A detached child would not belong to the desktop Job, even with the right port.
+    if action in {'start', 'restart'}:
+        _require_unmanaged_root(root)
     root.mkdir(parents=True, exist_ok=True)
     from .runtime import DeploymentGuard
 

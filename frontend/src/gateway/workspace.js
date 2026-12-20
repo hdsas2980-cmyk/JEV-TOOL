@@ -152,7 +152,7 @@ export function mountGateway(container, {request, context='apis', view={}, edito
   }
   function renderSelection(selector){const scroll=host.scrollTop;render();$(selector)?.focus({preventScroll:true});host.scrollTop=scroll;}
   function renderModuleActions() {
-    main.innerHTML=header('接口总览','查看 OCR、采集与集成的调用方式；任务和业务配置仍在各自模块管理。')+moduleActionsPanel(state.data.module_actions,state.data.module_action_conflicts,{module:state.moduleFilter,search:state.moduleSearch});
+    main.innerHTML=header('接口总览','查看 OCR、数据同步、钉钉和集成的调用方式；任务和业务配置仍在各自模块管理。')+moduleActionsPanel(state.data.module_actions,state.data.module_action_conflicts,{module:state.moduleFilter,search:state.moduleSearch});
   }
   function showModuleDocument(id) {
     const action=(state.data.module_actions||[]).find(item=>item.id===id);if(!action)return;

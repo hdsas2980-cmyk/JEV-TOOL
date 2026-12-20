@@ -1,3 +1,4 @@
+import {renderSyncWorkspace} from '../src/collection/sync-workspace.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -14,8 +15,8 @@ test('unnamed and existing task copies are explicit',()=>{
  assert.match(renderCheckpoints([{...cp,editor:{...cp.editor,values:{},task_id:'task'}}]),/未命名配置.*既有任务编辑副本/);
 });
 test('checkpoints appear on collection task page independently of runnable tasks',()=>{
- const html=renderCollection({tasks:{items:[],checkpoints:[cp]},adapters:{items:[]}});
- assert.match(html,/未完成配置/);assert.match(html,/尚无采集草稿/);
+ const html=renderSyncWorkspace({permissions:{owner:true},tasks:{items:[],checkpoints:[cp]},adapters:{items:[]}});
+ assert.match(html,/未完成配置/);assert.match(html,/暂无同步任务/);
 });
 test('both source editors use shared source gate and checkpoint conversion',async()=>{
  const editor=await readFile(new URL('../src/collection/editor.js',import.meta.url),'utf8');

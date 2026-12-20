@@ -11,6 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from jev_workspace import mssql_tls
 from jev_workspace.db_drivers import (
     mssql_connect,
     mysql_connect,
@@ -86,7 +87,7 @@ class DatabaseRunner:
                 db = mssql_connect(server=source["host"], port=source["port"], user=source["username"],
                     password=protect_secret(source["password_encrypted"], decrypt=True), database=source["database"],
                     login_timeout=5, timeout=10, charset="UTF-8", as_dict=True,
-                     tds_version="7.0", encryption="request", read_only=not write,
+                     **mssql_tls.source_options(), read_only=not write,
                      appname="JEV gateway", autocommit=False)
             else:
                 from pymysql.cursors import DictCursor

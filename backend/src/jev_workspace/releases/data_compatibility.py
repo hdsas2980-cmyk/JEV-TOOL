@@ -185,21 +185,23 @@ def required_capabilities(root, saved):
         if engine in {"mssql", "mysql"}:
             with (closing(connect_external(saved | {"JEV_STORAGE_TARGET": engine})) as db,
                   closing(db.cursor()) as cursor):
+                settings = "dbo.JEV_KingdeeSettings" if engine == "mssql" else "kingdee_settings"
+                gateway = "dbo.JEV_GatewayObjects" if engine == "mssql" else "gateway_objects"
                 # These are mandatory tables in an initialized unified core.
                 # No schema creation, migration, UPDATE or COMMIT is performed here.
-                cursor.execute("SELECT value_json FROM kingdee_settings WHERE name=%s",
+                cursor.execute(f"SELECT value_json FROM {settings} WHERE name=%s",
                                ("collection-workspace-v1",))
                 row = cursor.fetchone()
                 required = collection_capabilities(row[0]) if row else set()
-                cursor.execute("SELECT value_json FROM kingdee_settings WHERE name=%s", ("collection-principals-v1",))
+                cursor.execute(f"SELECT value_json FROM {settings} WHERE name=%s", ("collection-principals-v1",))
                 row = cursor.fetchone()
                 if row:
                     required |= principal_capabilities(row[0])
-                cursor.execute("SELECT value_json FROM kingdee_settings WHERE name=%s", ("storage-current-profile-v1",))
+                cursor.execute(f"SELECT value_json FROM {settings} WHERE name=%s", ("storage-current-profile-v1",))
                 row = cursor.fetchone()
                 if row:
                     required |= storage_profile_capabilities(row[0])
-                cursor.execute("SELECT kind,payload FROM gateway_objects")
+                cursor.execute(f"SELECT kind,payload FROM {gateway}")
                 required |= gateway_capabilities(cursor)
             return required
         if engine != "sqlite":

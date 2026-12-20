@@ -4,11 +4,17 @@ Never infer a unit role from equal values; never turn an unverified field into a
 """
 from __future__ import annotations
 
-import re
 from collections import Counter
-from decimal import Decimal, InvalidOperation
 
+from jev_workspace.core.integrations.master_comparison import (
+    _lookup,
+    compare_saved_group,
+    compare_saved_model,
+)
 from jev_workspace.core.kingdee.source_reader import identifier
+
+__all__ = ["classify_target_errors", "compare_saved_group", "compare_saved_model", "inspect_references",
+           "recorded_diagnostics", "source_filter_diagnostics"]
 
 
 def source_filter_diagnostics(reader, source, config, metadata):
@@ -61,144 +67,6 @@ def classify_target_errors(response):
                      'severity': 'warning' if status.get('IsSuccess') is True else 'error'})
     return {'operation_success': status.get('IsSuccess'), 'errors': rows, 'categories': dict(Counter(r['category'] for r in rows)),
             'retry_authorized': False}
-
-
-def _lookup(obj, name):
-    if not isinstance(obj, dict):
-        raise ValueError('Expected object')  # noqa: TRY004 - malformed target evidence stays unverified
-    keys = [k for k in obj if k.casefold() == name.casefold()]
-    if len(keys) != 1:
-        raise ValueError('Missing or ambiguous property: ' + name)
-    return obj[keys[0]]
-
-
-def _reference_number(value):
-    if not isinstance(value, dict):
-        raise ValueError('Reference did not return an object')  # noqa: TRY004 - evidence validation
-    keys = [k for k in value if k.casefold() in {'number', 'fnumber'}]
-    if len(keys) != 1:
-        raise ValueError('Reference number missing or ambiguous')
-    return value[keys[0]]
-
-
-def _canonical(value):
-    if value is None:
-        return ('null', '')
-    if isinstance(value, bool):
-        return ('bool', str(value))
-    if isinstance(value, (int, float, Decimal)):
-        number = Decimal(str(value))
-        if not number.is_finite():
-            raise ValueError('Nonfinite number')
-        return ('number', str(number.normalize()))
-    if isinstance(value, str):
-        return ('text', value)
-    raise ValueError('Complex value requires explicit acceptance rule')
-
-
-def _normalize_actual(expected, actual):
-    if isinstance(expected, bool):
-        return actual
-    if isinstance(expected, (int, float, Decimal)) and isinstance(actual, str):
-        try:
-            return Decimal(actual)
-        except InvalidOperation:
-            return actual
-    # Date-only source intentionally has no time. Do not truncate datetime expectations.
-    if (isinstance(expected, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', expected)
-            and isinstance(actual, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}[T ]00:00:00(?:\.0+)?', actual)):
-        return actual[:10]
-    return actual
-
-
-def compare_saved_model(metadata, payload, target_model, *, locale=None):
-    """Compare submitted fields via live EntryName/PropertyName, including row identity.
-
-    Compare detail row multisets (all submitted fields together), not independent
-    column sets: swapped units/quantities between materials MUST fail. Defaults
-    omitted from the request are not claimed verified. Unsupported fields block
-    complete acceptance but do not invent a business mismatch.
-    """
-    entries = metadata.get('Entrys', [])
-    heads = [e for e in entries if e.get('EntityType') == 'HeadEntity']
-    if len(heads) != 1 or not isinstance(payload.get('Model'), dict):
-        return {'status': 'unverified', 'checks': [], 'unsupported': ['head/model missing']}
-    checks, unsupported, normalizations = [], [], []
-    head = heads[0]
-    entry_map = {e['Key'].casefold(): e for e in entries if isinstance(e.get('Key'), str)}
-    if len(entry_map) != len(entries):
-        return {'status': 'unverified', 'checks': [], 'unsupported': ['ambiguous entity metadata']}
-
-    def row_signature(entity, sent, actual):
-        fs = entity.get('Fields', [])
-        fields = {f['Key'].casefold(): f for f in fs}
-        if len(fields) != len(fs):
-            raise ValueError('Ambiguous field metadata')
-        before, after = [], []
-        for key, value in sorted(sent.items()):
-            field = fields.get(key.casefold())
-            if not field or not field.get('PropertyName'):
-                raise ValueError('No target property metadata: ' + key)
-            observed = _lookup(actual, field['PropertyName'])
-            if (isinstance(value, str) or value is None) and field.get('ElementType') == 36 and isinstance(observed, list):
-                localized = [x for x in observed if isinstance(x, dict) and x.get('Key') == locale]
-                if locale is None or len(localized) != 1 or not isinstance(localized[0].get('Value'), str):
-                    raise ValueError('Localized text requires a unique configured language')
-                observed = localized[0]['Value']
-            if isinstance(value, dict):
-                if set(value) != {'FNumber'} or not field.get('LookUpObjectFormId'):
-                    raise ValueError('Unsupported structured field: ' + key)
-                value, observed = value['FNumber'], _reference_number(observed)
-            # The bound target returns nullable text as a blank/one-space value.
-            # Restrict this to null requests and target-declared nvarchar text;
-            # never equate numeric zero, references or nonblank defaults to null.
-            if (value is None and field.get('FieldType') == 231
-                    and field.get('ElementType') in (1, 6, 36)
-                    and isinstance(observed, str) and observed in ('', ' ')):
-                normalizations.append({'entity': entity['Key'], 'field': key,
-                                       'rule': 'null_text_to_target_blank', 'observed': observed})
-                observed = None
-            before.append((key, _canonical(value)))
-            after.append((key, _canonical(_normalize_actual(value, observed))))
-        return tuple(before), tuple(after)
-
-    model = payload['Model']
-    header = {k: v for k, v in model.items() if k.casefold() not in entry_map or entry_map[k.casefold()] is head}
-    for key, value in header.items():
-        try:
-            expected, actual = row_signature(head, {key: value}, target_model)
-            checks.append({'path': 'Model.' + key, 'expected': expected, 'actual': actual, 'passed': expected == actual})
-        except ValueError as error:
-            unsupported.append({'path': 'Model.' + key, 'reason': str(error)})
-    for key, value in model.items():
-        entity = entry_map.get(key.casefold())
-        if entity is None or entity is head:
-            continue
-        path = 'Model.' + key
-        try:
-            returned = _lookup(target_model, entity['EntryName'])
-            sent_rows = value if isinstance(value, list) else [value]
-            actual_rows = returned if isinstance(returned, list) else [returned]
-            if not sent_rows or any(not isinstance(x, dict) for x in sent_rows + actual_rows):
-                raise ValueError('Empty or malformed entity')
-            # A heterogeneous list needs explicit per-row identity rules; do not guess.
-            if any(set(row) != set(sent_rows[0]) for row in sent_rows):
-                raise ValueError('Heterogeneous rows need explicit identity')
-            expected = []
-            for row in sent_rows:
-                signature = []
-                for field, val in sorted(row.items()):
-                    signature.append((field, _canonical(val['FNumber'] if isinstance(val, dict) and set(val) == {'FNumber'} else val)))
-                expected.append(tuple(signature))
-            actual = [row_signature(entity, sent_rows[0], row)[1] for row in actual_rows]
-            checks.append({'path': path, 'expected_rows': len(sent_rows), 'actual_rows': len(actual_rows),
-                           'fields_per_row': len(sent_rows[0]), 'passed': Counter(expected) == Counter(actual),
-                           'expected': expected, 'actual': actual})
-        except (ValueError, KeyError) as error:
-            unsupported.append({'path': path, 'reason': str(error)})
-    status = 'mismatch' if any(not c['passed'] for c in checks) else 'unverified' if unsupported or not checks else 'verified'
-    return {'status': status, 'checks': checks, 'unsupported': unsupported,
-            'normalizations': normalizations, 'scope': 'submitted_fields_only_not_omitted_defaults'}
 
 
 def inspect_references(inspector, metadata, payload):
@@ -314,33 +182,3 @@ def recorded_diagnostics(stored):
     if not isinstance(response, dict): return []
     return [{'operation': name, **classify_target_errors(value)} for name, value in response.items()
             if name in {'save', 'submit', 'audit', 'push'} and isinstance(value, dict)]
-
-
-def compare_saved_group(payload, model, *, queried_group_field):
-    """GroupSave is an operation contract, not a BD_MATERIAL Model payload.
-
-    Caller must query the bound owner and GroupFieldKey, then select one FID.
-    Never accept invented group fields or treat a missing property as a default.
-    """
-    allowed = {'FNumber', 'FName', 'FDescription', 'FParentId'}
-    checks, unsupported, normalizations = [], [], []
-    if (not isinstance(payload, dict) or not isinstance(model, dict)
-            or not queried_group_field or payload.get('GroupFieldKey') != queried_group_field
-            or not {'FNumber', 'FName'}.issubset(payload)):
-        return {'status':'unverified','checks':[], 'unsupported':['group query binding missing']}
-    for key, value in payload.items():
-        if key == 'GroupFieldKey': continue
-        if key not in allowed:
-            unsupported.append(key);continue
-        try:
-            actual = _lookup(model, key)
-            if key == 'FDescription' and value is None and actual in ('', ' '):
-                normalizations.append({'field':key,'rule':'group_null_description_to_observed_blank','actual':actual})
-                actual = None
-            actual = _normalize_actual(value, actual)
-            checks.append({'field':key,'expected':value,'actual':actual,'matches':_canonical(value)==_canonical(actual)})
-        except ValueError as error:
-            unsupported.append(str(error))
-    return {'status':'unverified' if unsupported else 'verified' if checks and all(c['matches'] for c in checks) else 'mismatch',
-            'checks':checks,'unsupported':unsupported,'normalizations':normalizations,
-            'scope':'submitted_group_fields_from_bound_QueryGroupInfo'}

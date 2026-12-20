@@ -1,5 +1,7 @@
 # JEV Repository Operating Rules
 
+**JEV 产品定位（2026-12-15 锁定）**：以目标业务元数据为依据，以业务单据和业务动作为核心，支持跨系统身份关联与业务追溯的轻量级集成中间件。
+
 This file is the mandatory working agreement for future automated or human maintenance.
 
 ## Authority and scope

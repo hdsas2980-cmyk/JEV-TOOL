@@ -1,7 +1,7 @@
 {
   "name": "jev-workspace-frontend",
   "private": true,
-  "version": "0.3.16",
+  "version": "0.3.17",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -20,6 +20,7 @@
     "@codemirror/view": "6.43.15",
     "@lezer/highlight": "1.2.5",
     "element-plus": "2.14.8",
+    "fflate": "0.8.2",
     "lucide": "1.69.0",
     "sql-formatter": "15.10.0",
     "vue": "3.5.45"

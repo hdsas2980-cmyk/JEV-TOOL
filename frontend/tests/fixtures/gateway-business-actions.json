@@ -4,7 +4,7 @@
     "module": "collection",
     "method": "POST",
     "path": "/g/modules/collection/run",
-    "title": "触发已发布采集任务",
+    "title": "触发已发布同步或考勤任务",
     "authorization": "管理员或采集账户JWT；任务执行及来源/目标权限",
     "formats": [
       "application/json"
@@ -18,7 +18,7 @@
     },
     "retry": "同次重试保持request_id及版本不变，查询原运行记录；中断后先核对目标",
     "body": {
-      "task_id": "已发布采集任务ID",
+      "task_id": "同步任务或考勤任务的已发布任务 ID",
       "version": "已发布版本号",
       "request_id": "16至80位唯一请求编号；重试必须保持相同编号"
     }
@@ -28,7 +28,7 @@
     "module": "collection",
     "method": "GET",
     "path": "/g/modules/collection/status",
-    "title": "查询采集运行状态",
+    "title": "查询同步或考勤任务运行状态",
     "authorization": "管理员或采集账户JWT；非管理员仅查自己发起且有任务读取权限的回执",
     "formats": [
       "query"
@@ -141,6 +141,8 @@
     "body": {
       "task_id": "已发布任务标识",
       "record_id": "按RecordID定位时填写",
+      "org_code": "单组织用 JSON 字符串，如 01；固定任务省略",
+      "org_codes": "主数据（含仓库）：2–5 个已发布组织的 JSON 数组，与 org_code 互斥；所选账套执行同一个 operation，支持全部九种操作",
       "operation": "auto（默认）/ insert / update 按任务动作链；save 仅保存，submit 仅提交，withdraw 仅撤销提交，audit 仅审核，unaudit 仅反审核，delete 删除原单（已提交先撤销，已审核先反审核）",
       "business_no": "按业务单号定位时填写；与record_id互斥，须符合任务配置"
     },
@@ -151,10 +153,11 @@
     "example": {
       "json": {
         "task_id": "published-task",
-        "record_id": "source-record"
+        "record_id": "source-record",
+        "operation": "auto"
       }
     },
-    "retry": "每次调用都是新投递，金蝶明确拒绝时返回原因；结果不明先查原命令，不应自动重试",
+    "retry": "仅提示时直接显示 message；后续动作依赖成功时才判断本次 success=true。主档修正后用原请求 auto 重新提交；单据结果不明先核对原单，不自动重试",
     "legacy_path": "/v1/nx/integration/external-executions"
   },
   {
@@ -173,12 +176,14 @@
       }
     },
     "query": {
+      "batch_id": "查多组织汇总，可加 org_code 核对分支",
+      "org_code": "仅配合 batch_id",
       "command_id": "JEV命令ID：查询历史，有目标内码和原绑定时核对金蝶状态",
       "task_id": "金蝶独立读取时，与下列一个标识组合",
       "target_id": "金蝶内码：独立读取目标",
       "target_number": "金蝶编码/单号：独立读取目标，歧义返回409"
     },
-    "retry": "三种方式互斥：command_id；task_id + target_id；task_id + target_number。无JEV命令历史不代表金蝶目标不存在",
+    "retry": "除批次外三种方式互斥：command_id；task_id + target_id；task_id + target_number。无JEV命令历史不代表金蝶目标不存在",
     "legacy_path": "/v1/nx/integration/commands"
   },
   {
@@ -223,5 +228,276 @@
     },
     "retry": "只识别不投递；图片上限沿用OCR的12MB合同",
     "legacy_path": "/v1/nx/id-cards/recognitions"
+  },
+  {
+    "id": "dingtalk.organization",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/organization",
+    "title": "查询钉钉授权根部门",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app"
+      }
+    }
+  },
+  {
+    "id": "dingtalk.departments.list",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/departments/list",
+    "title": "查询直属子部门",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "department_id": "部门ID字符串"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "department_id": "1"
+      }
+    }
+  },
+  {
+    "id": "dingtalk.departments.get",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/departments/get",
+    "title": "查询部门详情",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "department_id": "部门ID字符串"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "department_id": "1"
+      }
+    }
+  },
+  {
+    "id": "dingtalk.users.list",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/users/list",
+    "title": "分页查询部门成员",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "department_id": "部门ID字符串",
+      "cursor": "首次为0，后续用next_cursor",
+      "size": "1至50"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "department_id": "1",
+        "cursor": 0,
+        "size": 50
+      }
+    }
+  },
+  {
+    "id": "dingtalk.users.get",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/users/get",
+    "title": "查询成员详情",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "user_id": "人员ID字符串"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "user_id": "example-user"
+      }
+    }
+  },
+  {
+    "id": "dingtalk.employment.onjob",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/employment/onjob",
+    "title": "分页查询智能人事在职名单",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "cursor": "首次为0，后续用next_cursor",
+      "size": "1至50"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "cursor": 0,
+        "size": 50
+      }
+    }
+  },
+  {
+    "id": "dingtalk.employment.dismissed",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/employment/dismissed",
+    "title": "分页查询智能人事离职名单",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "cursor": "首次为0，后续用next_cursor",
+      "size": "1至50"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "cursor": 0,
+        "size": 50
+      }
+    }
+  },
+  {
+    "id": "dingtalk.batch.preview",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/batch/preview",
+    "title": "预览人员调部门、部门调整上级及资料修改",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write；调部门或调整上级还须 dingtalk.read",
+    "retry": "只读预览。调部门须核对 diffs 中的完整前后集合及 retained（保留）、added（新增）、removed（移出）。调整上级影响整棵子树，禁止自指、下挂子孙或同批依赖。仅 previewed 可确认，令牌有效 5 分钟。",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "request_id": "16至80位唯一请求编号",
+      "rows": "1至20行，row_id 和同类目标不可重复。user.update 指定 user_id，changes 支持 name、title、job_number、department_ids（非空、去重的部门 ID 字符串数组，完整集合替换，须列全保留的兼职部门；省略则不改）。department.update 指定 department_id，changes 支持 name、parent_id（新上级 ID 字符串）。禁止删人。"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "request_id": "nx-directory-request-0001",
+        "rows": [
+          {
+            "row_id": "nx-1",
+            "action": "user.update",
+            "user_id": "example-user",
+            "changes": {
+              "department_ids": [
+                "201",
+                "202"
+              ],
+              "title": "示例岗位"
+            }
+          },
+          {
+            "row_id": "nx-2",
+            "action": "department.update",
+            "department_id": "301",
+            "changes": {
+              "parent_id": "302",
+              "name": "示例部门"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "dingtalk.batch.confirm",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/batch/confirm",
+    "title": "确认人员调部门、部门调整上级及资料修改",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write；调部门或调整上级还须 dingtalk.read",
+    "retry": "会实际写入，须开启网关受控写入。原样重传预览内容及令牌，确认保留所有兼职。逐行检查回执；中断或 uncertain 时查 batch/status 并核对钉钉，不自动重发。",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "request_id": "16至80位唯一请求编号",
+      "rows": "1至20行，row_id 和同类目标不可重复。user.update 指定 user_id，changes 支持 name、title、job_number、department_ids（非空、去重的部门 ID 字符串数组，完整集合替换，须列全保留的兼职部门；省略则不改）。department.update 指定 department_id，changes 支持 name、parent_id（新上级 ID 字符串）。禁止删人。",
+      "preview_token": "五分钟内有效的预览凭证",
+      "confirm": "人工核对预览后明确传 true；不接受数字或文本"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "request_id": "nx-directory-request-0001",
+        "rows": [
+          {
+            "row_id": "nx-1",
+            "action": "user.update",
+            "user_id": "example-user",
+            "changes": {
+              "department_ids": [
+                "201",
+                "202"
+              ],
+              "title": "示例岗位"
+            }
+          },
+          {
+            "row_id": "nx-2",
+            "action": "department.update",
+            "department_id": "301",
+            "changes": {
+              "parent_id": "302",
+              "name": "示例部门"
+            }
+          }
+        ],
+        "preview_token": "请替换为预览返回值",
+        "confirm": true
+      }
+    }
+  },
+  {
+    "id": "dingtalk.batch.status",
+    "module": "dingtalk",
+    "method": "POST",
+    "path": "/g/modules/dingtalk/batch/status",
+    "title": "查询自己的批次行级回执",
+    "formats": [
+      "application/json"
+    ],
+    "authorization": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write",
+    "retry": "仅查当前账户和应用的行级回执。HTTP 200 不保证全部成功；不确定行先核对目标，勿自动重发。",
+    "body": {
+      "application_ref": "钉钉应用ID",
+      "request_id": "16至80位唯一请求编号"
+    },
+    "example": {
+      "json": {
+        "application_ref": "example-app",
+        "request_id": "nx-directory-request-0001"
+      }
+    }
   }
 ]

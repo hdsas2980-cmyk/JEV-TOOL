@@ -260,6 +260,12 @@ class IntegrationConfig:
             raise ValueError("必须选择目标账套或目标环境。")
         if not isinstance(self.target_options, dict):
             raise ValueError("目标动作参数必须是结构化对象。")  # noqa: TRY004 - UI surfaces all config errors uniformly
+        if "org_routes" in self.target_options:
+            from .org_routing import check_routes
+            check_routes(self)
+        if "nx_writeback" in self.target_options:
+            from .nx_writeback import validate as validate_nx_writeback
+            validate_nx_writeback(self)
         route_review = self.target_options.get("route_review")
         options = self.target_options.get("action_options", {})
         if not isinstance(options, dict) or type(options.get("verify_base_data", False)) is not bool:

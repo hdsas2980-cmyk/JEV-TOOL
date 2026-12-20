@@ -1,10 +1,10 @@
 import {icon} from './ui.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const colors = {system:'#8495a8',ocr:'#55a8cf',collection:'#d0a14a',integration:'#6e83cb',gateway:'#069b72'};
-const icons = {system:'settings',ocr:'scan',collection:'clock',integration:'link',gateway:'database'};
+const colors = {system:'#8495a8',ocr:'#55a8cf',dingtalk:'#d0a14a',sync:'#607ba0',integration:'#6e83cb',gateway:'#069b72'};
+const icons = {system:'settings',ocr:'scan',dingtalk:'clock',sync:'database',integration:'link',gateway:'database'};
 const labels = {ready:'就绪',idle:'待命',disabled:'未启用',error:'读取异常',starting:'启动中'};
-const contexts = {system:'settings',ocr:'overview',collection:'tasks',integration:'tasks',gateway:'apis'};
+const contexts = {system:'settings',ocr:'overview',dingtalk:'tasks',sync:'tasks',integration:'tasks',gateway:'apis'};
 export const number = value => Number.isFinite(value) ? new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}).format(value) : '—';
 export function duration(seconds) {
   if (!Number.isFinite(seconds)) return '—';

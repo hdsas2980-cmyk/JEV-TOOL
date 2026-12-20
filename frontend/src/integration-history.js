@@ -1,5 +1,6 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const show = value => value == null || value === '' ? '—' : esc(value);
+const stateText=value=>({saved:'已保存',submitted:'已提交',audited:'已审核',success:'成功',failed:'失败',unknown:'待核',disabled:'未执行',sending:'发送中',queued:'排队中',received:'已受理',completed:'已完成'}[value]||value);
 const empty = text => `<div class="state-panel"><h2>${text}</h2></div>`;
 
 export function renderIntegrationRecords(data) {
@@ -10,10 +11,10 @@ export function renderIntegrationRecords(data) {
     const action = {insert:'新增', update:'更新', delete:'删除', save:'保存', submit:'提交', audit:'审核', unaudit:'反审核', withdraw:'撤销提交'}[item.operation] || '';
     const reverse = op => item.failed_operation === op ? item.status : item[`kingdee_${op}_status`];
     const stages = [['撤销提交',reverse('withdraw')], ['反审核',reverse('unaudit')], ['删除',reverse('delete')], ['保存',item.kingdee_save_status], ['提交',item.kingdee_submit_status], ['审核',item.kingdee_audit_status]]
-      .filter(([,value]) => value).map(([label,value]) => `${label}：${esc(value)}`).join(' · ');
+      .filter(([,value]) => value).map(([label,value]) => `${label}：${esc(stateText(value))}`).join(' · ');
     return `<tr><td>${show(item.created_at)}<code>${show(item.command_id)}</code></td>
-      <td><code>${show(item.source_record_id)}</code>${item.source_document_no ? `<small>${esc(item.source_document_no)}</small>` : ''}</td>
-      <td><span class="state-pill">${action ? action + ' · ' : ''}${show(item.status)}</span>${stages ? `<small>${stages}</small>` : ''}</td>
+      <td>${item.org_code?`<strong>组织 ${esc(item.org_code)}</strong>`:''}<code>${show(item.source_record_id)}</code>${item.batch_id?`<small>批次 ${esc(item.batch_id)}</small>`:''}${item.source_document_no ? `<small>${esc(item.source_document_no)}</small>` : ''}</td>
+      <td><span class="state-pill ${item.status==='failed'?'error-text':item.status==='unknown'?'warning-text':''}">${action ? action + ' · ' : ''}${show(stateText(item.status))}</span>${stages ? `<small>${stages}</small>` : ''}</td>
       <td>编号：${show(item.kingdee_bill_no)}<small>内码：${show(item.kingdee_fid)}</small></td>
       <td>${Number.isFinite(timing) ? `${esc(timing)} ms` : '—'}${item.error_code ? `<small class="error-text">${esc(item.error_code)}</small>` : ''}${item.error_message ? `<small class="error-text">${esc(item.error_message)}</small>` : ''}</td>
       <td>${item.command_id ? `<button type="button" class="table-action" data-command-review="${esc(item.command_id)}">核查目标状态</button>` : '—'}</td></tr>`;

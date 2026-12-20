@@ -68,6 +68,22 @@ def _protect(value: str, decrypt=False) -> str:
     return value
 
 
+class IdentityFileError(ValueError):
+    """Local identity is malformed or cannot be read. Never recreate it silently."""
+
+
+class IdentityKeyError(ValueError):
+    """An intact identity cannot unlock its signing key in this Windows context."""
+
+
+def check_local_key(value):
+    try:
+        if not _protect(value['signing_key'], True):
+            raise ValueError()
+    except Exception:
+        raise IdentityKeyError('当前 Windows 账户无法解开本机认证密钥。请使用原账户，或在系统设置中重置密码后再启动。') from None
+
+
 class IdentityStore:
     """Host-owned identity, independent of optional business database availability."""
     def __init__(self, root: Path):
@@ -88,17 +104,27 @@ class IdentityStore:
             guard.release()
 
     def read(self, *, validate_key=True):
-        if not self.path.is_file():
-            return None
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
-            if value["schema"] != 1 or not isinstance(value["version"], int):
+            value = json.loads(self.path.read_text(encoding='utf-8-sig'))
+            if (value['schema'] != 1 or type(value['version']) is not int or value['version'] < 1
+                    or not isinstance(value['revoked'], dict) or not isinstance(value['password_hash'], str)
+                    or any(not isinstance(value[k], str) or not value[k] for k in ('username', 'issuer', 'signing_key'))):
                 raise ValueError()
-            if validate_key:
-                _protect(value["signing_key"], True)
-            return value
-        except Exception:  # noqa: BLE001 - secret/driver boundary must fail closed without leaking details
-            raise ValueError("认证文件不可读；请使用原系统账户或本机密码恢复流程，不会回退旧密钥。") from None
+        except FileNotFoundError:
+            return None
+        except (OSError, KeyError, TypeError, ValueError, RecursionError):
+            raise IdentityFileError('本机认证文件格式无效或不可读。请检查文件权限或从本机完整备份恢复，未覆盖原文件。') from None
+        if validate_key:
+            check_local_key(value)
+        return value
+
+    def check_start(self):
+        """Read only. Let first startup create absent keys under the runtime account."""
+        try:
+            self.read()
+        except (IdentityKeyError, IdentityFileError) as exc:
+            raise HTTPException(409, 'identity_key_unavailable' if isinstance(exc, IdentityKeyError)
+                                else 'identity_file_invalid') from None
 
     def write(self, value):
         from .releases.configuration import replace_bytes
@@ -140,7 +166,12 @@ class IdentityStore:
 
     def view(self):
         value = self.initialize(validate_key=False)
-        return {"username": value["username"], "configured": bool(value["password_hash"]), "revision": value["version"]}
+        result = {"username": value["username"], "configured": bool(value["password_hash"]), "revision": value["version"]}
+        try:
+            check_local_key(value)
+        except IdentityKeyError:
+            result['recovery_required'] = True
+        return result
 
     def reset(self, username: str, password: str, confirmation: str, revision: int):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", username):

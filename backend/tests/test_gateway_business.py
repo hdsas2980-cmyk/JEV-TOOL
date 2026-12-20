@@ -64,8 +64,8 @@ def test_static_routes_reuse_business_callable_and_schema(gateway):
     assert set(paths[EXECUTE]) == {"post"}
     assert set(paths[COMMAND]) == {"get"}
     catalog = gateway.get("/v1/gateway/actions").json()["items"]
-    assert {item["module"] for item in catalog} == {"collection", "integration", "ocr"}
-    fields = {"command_id", "task_id", "target_id", "target_number"}
+    assert {item["module"] for item in catalog} == {"collection", "integration", "ocr", "dingtalk"}
+    fields = {"command_id", "task_id", "target_id", "target_number", "batch_id", "org_code"}
     command_action = next(item for item in catalog if item["path"] == COMMAND)
     assert set(command_action["query"]) == fields
     for path in (COMMAND, "/v1/nx/integration/commands"):
@@ -104,7 +104,9 @@ def test_trigger_response_includes_verified_target_writeback_fields(business, mo
         return {"kingdee_fid": "1066873", "kingdee_bill_no": "SUP-1",
                 "kingdee_document_status": "C", "kingdee_document_status_name": "已审核",
                 "kingdee_status_verified": True, "kingdee_document_exists": True,
-                "kingdee_query_status": "verified", "kingdee_entry_ids": []}
+                "kingdee_query_status": "verified", "kingdee_entry_ids": [],
+                "kingdee_subentry_ids": [{"entity": "Tax", "entry_id": "22", "index": 0,
+                                          "parents": [{"entity": "Lines", "entry_id": "11", "index": 0}]}]}
     monkeypatch.setattr(client.app.state.kingdee_service, "trigger_task", trigger)
     monkeypatch.setattr(client.app.state.kingdee_service, "query_command", verify)
     response = client.post(EXECUTE, json={"task_id": "task-a", "record_id": "nx-row-1"})
@@ -113,6 +115,7 @@ def test_trigger_response_includes_verified_target_writeback_fields(business, mo
     assert body["contract_version"] == 2
     assert body["record_id"] == "nx-row-1"
     assert body["kingdee_fid"] == "1066873"
+    assert body["kingdee_subentry_ids"][0]["parents"][0]["entry_id"] == "11"
     assert body["kingdee_document_status"] == "C"
     assert body["kingdee_status_verified"] is True
     assert "responseJson" not in body
@@ -163,7 +166,7 @@ def test_public_dispatch_returns_target_result_and_new_call_needs_no_unlock(
     payload = {"task_id": "task-po", "record_id": "-7"}
     try:
         rejected = gateway.post(EXECUTE, json=payload)
-        assert rejected.status_code == 409
+        assert rejected.status_code == 200 and rejected.json()["success"] is False
         body = rejected.json()
         expected_code = "duplicate_number" if "编号重复" in failure_message else failure_code
         assert body["error_code"] == expected_code and body["failed_operation"] == "save"
@@ -255,7 +258,7 @@ def test_collection_role_cannot_invoke_other_modules_and_catalog_is_filtered(bus
     monkeypatch.setattr(client.app.state.auth, "get", lambda token: Session("", 9999999999, "operator", "collection"))
     for path in (EXECUTE, OCR):
         assert client.post(path, json={}).status_code == 403
-    assert {item["module"] for item in client.get("/v1/gateway/actions").json()["items"]} == {"collection"}
+    assert {item["module"] for item in client.get("/v1/gateway/actions").json()["items"]} == {"collection", "dingtalk"}
     assert not calls
 
 
@@ -373,7 +376,10 @@ def test_statistics_attribute_gateway_business_calls_to_the_business_not_sql():
     from jev_workspace.dashboard import business_module
     assert business_module(OCR, "POST") == "ocr"
     assert business_module(EXECUTE, "POST") == "integration"
-    assert business_module("/g/modules/collection/tasks/t/runs", "POST") == "collection"
+    assert business_module("/g/modules/collection/tasks/t/runs", "POST") == "gateway"
+    assert business_module("/g/modules/collection/run", "POST", "dingtalk.attendance") == "dingtalk"
+    assert business_module("/g/modules/collection/status", "GET", "database.reader") == "sync"
+    assert business_module("/g/modules/dingtalk/organization", "POST") == "dingtalk"
     assert business_module("/g/customer-query", "GET") == "gateway"
 
 
@@ -569,16 +575,16 @@ def test_business_selector_rejection_preserves_parameter_name(business,monkeypat
         raise KingdeeRequestError("当前任务只允许record_id")
     monkeypatch.setattr(client.app.state.kingdee_service,"trigger_task",reject)
     response=client.post(EXECUTE,json={"task_id":"t","business_no":"B"})
-    assert response.status_code == 409
+    assert response.status_code == 200 and response.json()["success"] is False
     details=response.json()["details"]
     assert details["business_no"] == "B"
     assert "source_record_id" not in details
 
 @pytest.mark.parametrize('status,reason,code,http', [
     ('saved', '', None, 200),
-    ('failed', 'FNumber为01.01.02的编码重复\r\n', 'duplicate_number', 409),
-    ('failed', '上级分组不存在', 'kingdee_group_save_failed', 409),
-    ('unknown', '编码重复', 'timeout', 409),
+    ('failed', 'FNumber为01.01.02的编码重复\r\n', 'duplicate_number', 200),
+    ('failed', '上级分组不存在', 'kingdee_group_save_failed', 200),
+    ('unknown', '编码重复', 'timeout', 200),
 ])
 def test_gateway_material_group_delivery(business, monkeypatch, status, reason, code, http):
     client, calls = business
@@ -633,3 +639,25 @@ def test_mutation_request_never_downgrades_to_insert(business, monkeypatch, tran
         assert '网关配置' not in invalid.text
     assert client.post(EXECUTE, json=payload, params={'operation':'insert'}).status_code == 422
     assert len(calls) == 2
+
+
+def test_gateway_current_data_resubmission(gateway, monkeypatch):
+    from test_org_delivery import routed
+    from test_org_fanout import mock_views
+    isolated = routed.__wrapped__(monkeypatch)
+    service, targets = next(isolated)
+    try:
+        mock_views(monkeypatch, targets)
+        monkeypatch.setattr(gateway.app.state, "kingdee_service", service)
+        targets["02"].case = "failed"
+        body = {"task_id":"org-supplier", "record_id":"7", "org_codes":["01","02"]}
+        result=gateway.post(EXECUTE,json=body)
+        assert result.status_code==200 and result.json()["success"] is False
+        assert result.json()["delivery_status"]=="partial_success"
+        targets["02"].case="ok"
+        assert gateway.post(EXECUTE,json=body).json()["success"] is True
+        assert [len(x.calls) for x in targets.values()]==[1,2]
+        assert gateway.get(COMMAND,params={"batch_id":"test-0007","task_id":"wrong"}).status_code==422
+        assert gateway.get(COMMAND,params={"batch_id":"test-0007","org_code":["02","02"]}).status_code==422
+    finally:
+        isolated.close()

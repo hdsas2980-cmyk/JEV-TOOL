@@ -1,0 +1,3463 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "JEV",
+    "version": "2026-12-19",
+    "description": "业务网关与身份认证。系统管理、已停用接口不在本清单。存货组为当前部署的 SQL 查询。"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8766",
+      "description": "本机 CLI 运行环境；Apifox CLI 与 JEV 同机时使用。远程 Apifox Runner 的 127.0.0.1 指 Runner 自己。"
+    }
+  ],
+  "tags": [
+    {
+      "name": "身份认证"
+    },
+    {
+      "name": "集成服务"
+    },
+    {
+      "name": "OCR识别"
+    },
+    {
+      "name": "数据同步"
+    },
+    {
+      "name": "网关服务"
+    },
+    {
+      "name": "钉钉集成"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "JEVBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "使用 /v1/auth/login 返回的 access_token。不要使用 csrf_token、API-Key 或 URL 查询令牌。"
+      }
+    },
+    "schemas": {
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "format": "password"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "authenticated",
+          "username",
+          "role",
+          "access_token",
+          "token_type",
+          "expires_in",
+          "csrf_token"
+        ],
+        "properties": {
+          "authenticated": {
+            "type": "boolean",
+            "example": true
+          },
+          "username": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "example": "admin"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "短期有效的 Bearer JWT。仅存于 Apifox 本地运行变量，不要提交或分享。"
+          },
+          "token_type": {
+            "type": "string",
+            "example": "bearer"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "csrf_token": {
+            "type": "string",
+            "description": "仅用于受保护的 Cookie 管理写请求；不用于这里的 Bearer 外部接口。"
+          }
+        }
+      },
+      "ExecuteByRecordId": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "record_id"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ],
+            "default": "auto",
+            "description": "NX 显式传 operation。auto 按任务动作链及各账套绑定新增或更新，忽略主数据旧主表 kdCode；业务单据使用本单内码。save 仅保存；submit、audit、withdraw、unaudit 执行指定动作；delete 删除绑定目标。单/多组织使用同一组操作，一次请求对所选账套执行同一个 operation。金蝶负责业务校验。"
+          },
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "集成服务 → 任务列表 → 任务名称下方复制任务 ID。使用已发布且启用的任务，不传任务名称。"
+          },
+          "record_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "来源主表 RecordID，按字符串传递。更新或删除时保留可定位的 NX 原记录。"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "单组织：填写 JEV 组织管理中的组织编码，按配置对应 NX ORGT.orgID。字符串保留前导零；不是 JEV 内部 ID，也不自动等于金蝶数据中心号或金蝶组织编码。与 org_codes 互斥。",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "org_codes": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "example": [
+              "01",
+              "02"
+            ],
+            "description": "主数据（含仓库）按所选账套并发投递，2–5 个任务已绑定的 JEV 组织编码（忽略大小写去重，禁止 ALL），与 org_code 互斥；九种 operation 均适用。HTTP 必须为数组。NX 7.0 安装库实测：外部接口参数类型选“表”(Tables=100)，公式值可为 JSON 数组文本；字符类型会发出字符串。不要求创建 NX 明细表。"
+          }
+        },
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "org_codes"
+              ]
+            }
+          },
+          {
+            "required": [
+              "org_codes"
+            ],
+            "not": {
+              "required": [
+                "org_code"
+              ]
+            },
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "insert",
+                  "update",
+                  "delete",
+                  "save",
+                  "submit",
+                  "audit",
+                  "unaudit",
+                  "withdraw"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ExecuteByBusinessNo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "business_no"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ],
+            "default": "auto",
+            "description": "NX 显式传 operation。auto 按任务动作链及各账套绑定新增或更新，忽略主数据旧主表 kdCode；业务单据使用本单内码。save 仅保存；submit、audit、withdraw、unaudit 执行指定动作；delete 删除绑定目标。单/多组织使用同一组操作，一次请求对所选账套执行同一个 operation。金蝶负责业务校验。"
+          },
+          "task_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "集成服务 → 任务列表 → 任务名称下方复制任务 ID。使用已发布且启用的任务，不传任务名称。"
+          },
+          "business_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "仅当该任务明确配置并支持按业务单号定位时使用。"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "单组织：填写 JEV 组织管理中的组织编码，按配置对应 NX ORGT.orgID。字符串保留前导零；不是 JEV 内部 ID，也不自动等于金蝶数据中心号或金蝶组织编码。与 org_codes 互斥。",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "org_codes": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "example": [
+              "01",
+              "02"
+            ],
+            "description": "主数据（含仓库）按所选账套并发投递，2–5 个任务已绑定的 JEV 组织编码（忽略大小写去重，禁止 ALL），与 org_code 互斥；九种 operation 均适用。HTTP 必须为数组。NX 7.0 安装库实测：外部接口参数类型选“表”(Tables=100)，公式值可为 JSON 数组文本；字符类型会发出字符串。不要求创建 NX 明细表。"
+          }
+        },
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "org_codes"
+              ]
+            }
+          },
+          {
+            "required": [
+              "org_codes"
+            ],
+            "not": {
+              "required": [
+                "org_code"
+              ]
+            },
+            "properties": {
+              "operation": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "insert",
+                  "update",
+                  "delete",
+                  "save",
+                  "submit",
+                  "audit",
+                  "unaudit",
+                  "withdraw"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "IntegrationExecutionResult": {
+        "type": "object",
+        "description": "执行和历史共用的回执字段。POST 固定返回 success、delivery_status、message；GET 不按 POST 的成功规则判断。",
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "NX来源主表RecordID，用于将返回结果写回同一来源行。"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "lookup_mode": {
+            "type": "string",
+            "enum": [
+              "command_id",
+              "target_id",
+              "target_number",
+              "batch_id",
+              "branch"
+            ],
+            "description": "只读查询使用的定位方式，投递时省略。"
+          },
+          "message": {
+            "type": "string",
+            "description": "直接展示组织管理名称和金蝶业务原文，无可用原文才用 JEV 描述。不得用文案判断是否继续。"
+          },
+          "target_id": {
+            "type": "string",
+            "description": "独立按金蝶内码查询时回显。"
+          },
+          "target_number": {
+            "type": "string",
+            "description": "独立按金蝶编号查询时回显。"
+          },
+          "delivery_status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "sending",
+              "saved",
+              "submitted",
+              "audited",
+              "unaudited",
+              "withdrawn",
+              "completed",
+              "queued",
+              "rejected",
+              "deleted",
+              "failed",
+              "unknown",
+              "success",
+              "partial_success",
+              "pending_verification"
+            ]
+          },
+          "target_system": {
+            "type": "string",
+            "enum": [
+              "kingdee"
+            ]
+          },
+          "target_type": {
+            "type": "string"
+          },
+          "target_form_id": {
+            "type": "string"
+          },
+          "kingdee_fid": {
+            "type": "string",
+            "description": "单组织金蝶目标内码。主档仅供核对，不回填旧主表 kdCode；业务单据按本单规则处理。删除返回原内码仅供核对。"
+          },
+          "kingdee_bill_no": {
+            "type": "string"
+          },
+          "kingdee_document_status": {
+            "type": "string",
+            "description": "金蝶状态码；只有已核实才返回。NX按既定状态映射写入kdStatus。"
+          },
+          "kingdee_document_status_name": {
+            "type": "string"
+          },
+          "kingdee_forbid_status": {
+            "type": "string"
+          },
+          "kingdee_status_verified": {
+            "type": "boolean"
+          },
+          "kingdee_document_exists": {
+            "type": "boolean"
+          },
+          "kingdee_query_status": {
+            "type": "string",
+            "description": "所有对象 found / not_found。查询失败不是不存在；独立查询不含投递和回填状态。"
+          },
+          "kingdee_status_checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kingdee_subentry_ids": {
+            "type": "array",
+            "description": "仅含有可追溯父行的子分录。parents 从根明细到直接父行排列，index 是同级 View 序号，不是 NX 行号。",
+            "items": {
+              "type": "object",
+              "required": [
+                "entity",
+                "entry_id",
+                "index",
+                "parents"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entry_id": {
+                  "type": "string",
+                  "description": "金蝶目标分录内码。"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "parents": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "entity",
+                      "entry_id",
+                      "index"
+                    ],
+                    "properties": {
+                      "entity": {
+                        "type": "string"
+                      },
+                      "entry_id": {
+                        "type": "string",
+                        "description": "金蝶目标分录内码。"
+                      },
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "kingdee_entry_ids": {
+            "type": "array",
+            "description": "组织单据仅在 entry_receipt_status=ready 时按 source_entry_key 核验；独立 View 的行号不代表 NX 来源行。",
+            "items": {
+              "type": "object",
+              "required": [
+                "entry_id",
+                "index"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string"
+                },
+                "entry_id": {
+                  "type": "string",
+                  "description": "金蝶目标分录内码。"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source_entry_key": {
+                  "type": "string",
+                  "description": "仅 ready：按来源 POID / IOID 匹配，不按数组顺序。"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "failed_operation": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "error_message": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "insert",
+              "update",
+              "delete",
+              "save",
+              "submit",
+              "audit",
+              "unaudit",
+              "withdraw"
+            ]
+          },
+          "action": {
+            "type": "string"
+          },
+          "completed_operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target_data": {
+            "type": "object",
+            "description": "仅目标查询命中时携带的金蝶 View 模型或分组记录。"
+          },
+          "target_data_format": {
+            "type": "string"
+          },
+          "org_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "example": "01",
+            "description": "原命令组织编码，对应 NX ORGT.orgID。"
+          },
+          "entry_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "entry_receipt_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "unverified",
+              "ready"
+            ]
+          },
+          "source_version": {
+            "type": "string",
+            "description": "本次出站来源快照指纹，不代替 NX 保存版本。"
+          },
+          "batch_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{8,64}$",
+            "description": "JEV 内部追溯标识，仅限历史查询。"
+          },
+          "all_succeeded": {
+            "type": "boolean"
+          },
+          "success_count": {
+            "type": "integer"
+          },
+          "failed_count": {
+            "type": "integer"
+          },
+          "pending_count": {
+            "type": "integer"
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "succeeded_org_codes": {
+            "type": "string"
+          },
+          "failed_org_codes": {
+            "type": "string"
+          },
+          "pending_org_codes": {
+            "type": "string"
+          },
+          "branch_status": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean",
+            "description": "本次指定操作全部完成才为 true，部分成功、拒绝、结果未知均为 false。"
+          },
+          "error": {
+            "type": "string",
+            "description": "执行前业务拒绝时的原因码。"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "内部定位用，NX 不需要解析。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "paths": {
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "用户名密码登录并取得访问令牌",
+        "operationId": "jevLogin",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功；后续请求使用 access_token。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户名或密码无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源不符合 JEV 同源策略。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/integration/executions": {
+      "post": {
+        "tags": [
+          "集成服务"
+        ],
+        "summary": "执行一个已发布的集成任务",
+        "description": "真实投递。先在组织管理核对来源和目标。任务可以勾选多个组织；同步绑定只更新草稿，发布并启用后生效。本次只投递请求指定且已发布绑定的组织。示例 01、02 是 JEV 组织编码，请替换成现场值，保留前导零。\n\nNX 通过 JSON 显式传 task_id、operation，按任务定位在 record_id 与 business_no 中二选一，不混用 Query。单组织用 org_code；业务单据只选一个组织。主数据（含仓库）可用 org_codes 数组投递 2–5 个不同组织，同批只指定一种操作，不能同时传 org_code。NX 外部接口的 org_codes 类型选“表”，不要把数组作为字符串发到 HTTP。\n\nauto：修正后可重新提交相同请求，读取 NX 当前值；未变化且目标已完成的组织不重复写；修改后按任务动作链更新。save 只保存；submit、withdraw、audit、unaudit 仅执行对应单步。NX 仅提示时直接显示 message，无需增加 success 字段。后续动作依赖成功时，先清空上次结果，仅本次 success=true 才继续。单据已保存而后续失败时保留原内码；仅 entry_receipt_status=ready 取分录；结果不明先核对单据，禁止自动重放。单组织删除核对 delivery_status=deleted 与 kingdee_document_exists=false；多组织删除使用整体 success 判断，回执仍为 success、delivery_status、message。\n\nNX 自动回填按任务第二步显式启用，填写 NX TemplateID；来源库安装 SP_KD_MDB_WriteBack / SP_KD_MM_WriteBack。主数据写 KDShareMapping/D，不写旧主档 kdCode。已验证采购订单/采购入库写本单主从。启用后金蝶已成功但本地回填失败，success=false，message 保留金蝶结果并拼接 NX 回填问题；不冻结任务。主数据 auto 重提补本地回填，单据先补上次核验回执再处理当前来源。未启用任务保持原行为。无需新增 NX 请求参数或强制添加 success 字段。",
+        "operationId": "executePublishedIntegrationTask",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ExecuteByRecordId"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ExecuteByBusinessNo"
+                  }
+                ]
+              },
+              "examples": {
+                "byRecordId": {
+                  "summary": "单组织 · 自动投递 (auto)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "auto",
+                    "org_code": "01"
+                  }
+                },
+                "insert": {
+                  "summary": "单组织 · 新增 (insert)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "insert",
+                    "org_code": "01"
+                  }
+                },
+                "update": {
+                  "summary": "单组织 · 修改 (update)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "update",
+                    "org_code": "01"
+                  }
+                },
+                "save": {
+                  "summary": "单组织 · 仅保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_code": "01"
+                  }
+                },
+                "submit": {
+                  "summary": "单组织 · 提交 (submit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "submit",
+                    "org_code": "01"
+                  }
+                },
+                "audit": {
+                  "summary": "单组织 · 审核 (audit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "audit",
+                    "org_code": "01"
+                  }
+                },
+                "withdraw": {
+                  "summary": "单组织 · 撤回 (withdraw)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "withdraw",
+                    "org_code": "01"
+                  }
+                },
+                "unaudit": {
+                  "summary": "单组织 · 反审核 (unaudit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "unaudit",
+                    "org_code": "01"
+                  }
+                },
+                "delete": {
+                  "summary": "单组织 · 删除 (delete)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "delete",
+                    "org_code": "01"
+                  }
+                },
+                "byBusinessNo": {
+                  "summary": "单组织 · 按业务单号定位 (auto)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "business_no": "{{business_no}}",
+                    "operation": "auto",
+                    "org_code": "01"
+                  }
+                },
+                "orgSave": {
+                  "summary": "单组织 · 另一组织按 RecordID 保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_code": "02"
+                  }
+                },
+                "master_batch": {
+                  "summary": "主数据多组织 · 自动投递 (auto)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "auto",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-insert": {
+                  "summary": "主数据多组织 · 新增 (insert)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "insert",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-update": {
+                  "summary": "主数据多组织 · 修改 (update)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "update",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-save": {
+                  "summary": "主数据多组织 · 仅保存 (save)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "save",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-submit": {
+                  "summary": "主数据多组织 · 提交 (submit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "submit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-audit": {
+                  "summary": "主数据多组织 · 审核 (audit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "audit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-withdraw": {
+                  "summary": "主数据多组织 · 撤回 (withdraw)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "withdraw",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multi-unaudit": {
+                  "summary": "主数据多组织 · 反审核 (unaudit)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "unaudit",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                },
+                "multiDelete": {
+                  "summary": "主数据多组织 · 删除 (delete)",
+                  "value": {
+                    "task_id": "{{task_id}}",
+                    "record_id": "{{record_id}}",
+                    "operation": "delete",
+                    "org_codes": [
+                      "01",
+                      "02"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "业务结果含拒绝和未确认。HTTP 200 不代表投递成功。多组织只返回 success、delivery_status、message。单组织主档返回已知身份和核验状态，无分录；跳过不生成 command_id。组织单据只有 entry_receipt_status=ready 才返回可回填分录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/IntegrationExecutionResult"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "success",
+                        "message",
+                        "delivery_status"
+                      ],
+                      "properties": {
+                        "success": {
+                          "type": "boolean",
+                          "description": "本次指定操作全部完成才为 true，部分成功、拒绝、结果未知均为 false。"
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "直接展示组织管理名称和金蝶业务原文，无可用原文才用 JEV 描述。不得用文案判断是否继续。"
+                        },
+                        "delivery_status": {
+                          "type": "string",
+                          "enum": [
+                            "received",
+                            "sending",
+                            "saved",
+                            "submitted",
+                            "audited",
+                            "unaudited",
+                            "withdrawn",
+                            "completed",
+                            "queued",
+                            "rejected",
+                            "deleted",
+                            "failed",
+                            "unknown",
+                            "success",
+                            "partial_success",
+                            "pending_verification"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "single_master_unchanged": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "audited",
+                      "message": "优品：已完成，资料未变化。",
+                      "contract_version": 2,
+                      "task_id": "master-demo",
+                      "record_id": "7",
+                      "org_code": "01",
+                      "kingdee_fid": "10001",
+                      "kingdee_document_status": "C",
+                      "kingdee_document_status_name": "已审核",
+                      "kingdee_status_verified": true
+                    }
+                  },
+                  "document_ready": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "saved",
+                      "message": "优品：保存成功。",
+                      "contract_version": 2,
+                      "task_id": "po-demo",
+                      "record_id": "8",
+                      "org_code": "01",
+                      "operation": "save",
+                      "command_id": "kdx-demo-receipt",
+                      "kingdee_fid": "800",
+                      "kingdee_status_verified": true,
+                      "kingdee_document_status": "A",
+                      "kingdee_document_status_name": "创建",
+                      "entry_receipt_status": "ready",
+                      "entry_count": 1,
+                      "kingdee_entry_ids": [
+                        {
+                          "entity": "FPOOrderEntry",
+                          "index": 0,
+                          "source_entry_key": "PO_DEMO_1",
+                          "entry_id": "101"
+                        }
+                      ]
+                    }
+                  },
+                  "partial": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "partial_success",
+                      "message": "优品：投递成功；智能：供应商所属分组不存在。"
+                    }
+                  },
+                  "resubmitted": {
+                    "value": {
+                      "success": true,
+                      "delivery_status": "success",
+                      "message": "优品：已完成，资料未变化；智能：投递成功。"
+                    }
+                  },
+                  "audit_rejected": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "failed",
+                      "message": "优品：已完成保存、提交；第3行物料M3未审核。",
+                      "kingdee_fid": "800",
+                      "failed_operation": "audit"
+                    }
+                  },
+                  "uncertain": {
+                    "value": {
+                      "success": false,
+                      "delivery_status": "pending_verification",
+                      "message": "优品：投递成功；智能：金蝶保存结果未确认，请先核对单据。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失、无效或非管理员 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求参数或定位条件不符合任务契约。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "网关未启用或暂不可用。写请求必须先核查是否已形成命令。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/integration/commands": {
+      "get": {
+        "tags": [
+          "集成服务"
+        ],
+        "summary": "查询原命令或金蝶目标状态",
+        "description": "只读核对，不重新投递。仅启用一组参数：① command_id 查历史，不另加 org_code；② task_id + target_id 按金蝶内码查目标；③ task_id + target_number 按金蝶编码或单号查目标；④ batch_id 查批次汇总；⑤ batch_id + org_code 查指定分支。②③ 仅适用于固定目标任务。多组织 POST 不返回 batch_id，④⑤ 仅在已有内部批次号时使用。RecordID 不能用于此查询。",
+        "operationId": "queryIntegrationCommandOrTarget",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "command_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "执行接口返回的 command_id",
+            "description": "单独查询 JEV 命令历史，不附加组织编码。"
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "yp-review-20261031-supplier",
+            "description": "仅固定目标任务：与 target_id 或 target_number 二选一组合。"
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "金蝶返回的内码",
+            "description": "与 task_id 组合，传金蝶内码，不是 NX RecordID。"
+          },
+          {
+            "name": "target_number",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "VEN00419",
+            "description": "与 task_id 组合，传金蝶编码或单号。"
+          },
+          {
+            "name": "batch_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+            },
+            "description": "已有的内部批次号，单独查汇总或与 org_code 组合查分支。",
+            "example": "batch_demo_001"
+          },
+          {
+            "name": "org_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+            },
+            "description": "仅与 batch_id 一起使用，传 JEV 组织编码字符串。",
+            "example": "01"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "命令历史、固定目标核对或批次追溯。lookup_mode 对应 command_id、target_id、target_number、batch_id 或 branch；不要套用 POST 的成功判断。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationExecutionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失或无效的管理员 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "历史命令、任务、批次或分支未找到。查不到历史不等于金蝶不存在该单据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "目标编码/单号有歧义或目标绑定不满足查询要求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数缺失、重复、格式错误或混用查询组合。仅支持说明列出的五种组合。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "无法核实金蝶目标状态，不能判定为目标不存在。本次没有发起投递。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/integration/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "集成服务"
+        ],
+        "summary": "读取已保存的集成运行摘要",
+        "description": "只读查询已保存的运行摘要。run_id 是运行记录 ID，不是 task_id、RecordID、command_id 或 batch_id。不会重新采集或投递，记录不存在返回 404。",
+        "operationId": "getIntegrationRun",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "已保存的集成运行记录 ID。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "运行摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺失或无效的 Bearer JWT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "运行记录不存在。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/token-clock": {
+      "get": {
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "查询当前令牌剩余时间",
+        "operationId": "jevTokenClock",
+        "description": "时间戳和时长均以秒为单位。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "server_timestamp": {
+                      "type": "integer"
+                    },
+                    "issued_timestamp": {
+                      "type": "integer"
+                    },
+                    "expires_timestamp": {
+                      "type": "integer"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "ttl_seconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "server_timestamp",
+                    "issued_timestamp",
+                    "expires_timestamp",
+                    "expires_in",
+                    "ttl_seconds"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "退出当前登录",
+        "operationId": "jevLogout",
+        "description": "使本次登录令牌失效。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "authenticated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "authenticated"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        }
+      }
+    },
+    "/g/modules/collection/run": {
+      "post": {
+        "tags": [
+          "数据同步",
+          "钉钉集成"
+        ],
+        "summary": "触发已发布同步或考勤任务",
+        "operationId": "collection_run",
+        "description": "数据同步与钉钉集成 → 考勤任务共用此接口。管理员或采集账户JWT；任务执行及来源/目标权限。同次重试保持request_id及版本不变，查询原运行记录；中断后先核对目标",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,80}$",
+                    "description": "同步任务或考勤任务的已发布任务 ID"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "已发布版本号"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{16,80}$",
+                    "description": "16至80位唯一请求编号；重试必须保持相同编号"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "version",
+                  "request_id"
+                ]
+              },
+              "example": {
+                "task_id": "published-task-id",
+                "version": 1,
+                "request_id": "caller-unique-request-0001"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/collection/status": {
+      "get": {
+        "tags": [
+          "数据同步",
+          "钉钉集成"
+        ],
+        "summary": "查询同步或考勤任务运行状态",
+        "operationId": "collection_run_status",
+        "description": "数据同步与钉钉集成 → 考勤任务共用此接口。管理员或采集账户JWT；非管理员仅查自己发起且有任务读取权限的回执。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        },
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": true,
+            "description": "触发接口返回的运行ID",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      }
+    },
+    "/g/modules/ocr/status": {
+      "get": {
+        "tags": [
+          "OCR识别"
+        ],
+        "summary": "读取OCR状态",
+        "operationId": "ocr_status",
+        "description": "管理员 JWT。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "engine": {
+                      "type": "string"
+                    },
+                    "model_status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        }
+      }
+    },
+    "/g/modules/ocr/templates": {
+      "get": {
+        "tags": [
+          "OCR识别"
+        ],
+        "summary": "读取识别模板",
+        "operationId": "ocr_templates",
+        "description": "管理员 JWT。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        }
+      }
+    },
+    "/g/modules/ocr/recognitions": {
+      "post": {
+        "tags": [
+          "OCR识别"
+        ],
+        "summary": "按模板识别图片",
+        "operationId": "ocr_template_recognize",
+        "description": "管理员 JWT；不开放样本校正或模板修改。仅识别，不写入外部业务系统；12MB原图限制及模板规则保持不变",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "processing": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "description": "图片文件或纯Base64"
+                  },
+                  "template_id": {
+                    "type": "string",
+                    "description": "先读取识别模板获取"
+                  },
+                  "requested_side": {
+                    "type": "string",
+                    "description": "auto/front/back"
+                  },
+                  "reveal_sensitive": {
+                    "type": "string",
+                    "description": "默认false"
+                  },
+                  "return_image": {
+                    "type": "string",
+                    "description": "可选规范图片"
+                  },
+                  "print_mode": {
+                    "type": "string",
+                    "description": "可选打印模式"
+                  },
+                  "corners": {
+                    "type": "string",
+                    "description": "可选四角JSON"
+                  }
+                },
+                "required": [
+                  "image",
+                  "template_id"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "template_id": {
+                    "type": "string",
+                    "description": "先读取识别模板获取"
+                  },
+                  "requested_side": {
+                    "type": "string",
+                    "description": "auto/front/back"
+                  },
+                  "reveal_sensitive": {
+                    "type": "string",
+                    "description": "默认false"
+                  },
+                  "return_image": {
+                    "type": "string",
+                    "description": "可选规范图片"
+                  },
+                  "print_mode": {
+                    "type": "string",
+                    "description": "可选打印模式"
+                  },
+                  "corners": {
+                    "type": "string",
+                    "description": "可选四角JSON"
+                  }
+                },
+                "required": [
+                  "image",
+                  "template_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/ocr/images/normalize": {
+      "post": {
+        "tags": [
+          "OCR识别"
+        ],
+        "summary": "规范裁剪图片",
+        "operationId": "ocr_normalize",
+        "description": "管理员 JWT；不运行OCR、不保存图片。只裁剪图片，无业务投递；二进制响应不套JSON外壳",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "image": {
+                      "type": "object",
+                      "properties": {
+                        "width": {
+                          "type": "integer"
+                        },
+                        "height": {
+                          "type": "integer"
+                        },
+                        "dpi": {
+                          "type": "integer"
+                        },
+                        "data_base64": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "description": "图片文件或纯Base64"
+                  },
+                  "template_id": {
+                    "type": "string",
+                    "description": "身份证或银行卡模板"
+                  },
+                  "corners": {
+                    "type": "string",
+                    "description": "可选四角JSON"
+                  },
+                  "print_mode": {
+                    "type": "string",
+                    "description": "可选打印模式"
+                  },
+                  "output_type": {
+                    "type": "string",
+                    "description": "base64返回JSON；binary返回image/jpeg"
+                  }
+                },
+                "required": [
+                  "image",
+                  "template_id"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "template_id": {
+                    "type": "string",
+                    "description": "身份证或银行卡模板"
+                  },
+                  "corners": {
+                    "type": "string",
+                    "description": "可选四角JSON"
+                  },
+                  "print_mode": {
+                    "type": "string",
+                    "description": "可选打印模式"
+                  },
+                  "output_type": {
+                    "type": "string",
+                    "description": "base64返回JSON；binary返回image/jpeg"
+                  }
+                },
+                "required": [
+                  "image",
+                  "template_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/modules/ocr/id-cards/recognitions": {
+      "post": {
+        "tags": [
+          "OCR识别"
+        ],
+        "summary": "身份证识别",
+        "operationId": "ocr_recognize",
+        "description": "管理员 JWT；网关SQL账户不能调用。只识别不投递；图片上限沿用OCR的12MB合同",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "description": "图片文件或Base64"
+                  },
+                  "id_card_side": {
+                    "type": "string",
+                    "description": "front / back"
+                  }
+                },
+                "required": [
+                  "image",
+                  "id_card_side"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "id_card_side": {
+                    "type": "string",
+                    "description": "front / back"
+                  }
+                },
+                "required": [
+                  "image",
+                  "id_card_side"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/g/wmmg": {
+      "get": {
+        "tags": [
+          "网关服务"
+        ],
+        "summary": "查询存货组",
+        "operationId": "queryMaterialGroups",
+        "description": "当前部署已启用的查询，无入参，仍需有效 Bearer 令牌。启用与授权以网关配置为准。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "row_count": {
+                      "type": "integer"
+                    },
+                    "columns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {}
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "committed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求或业务错误，按 HTTP 状态和返回原因处理"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/organization": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_organization",
+        "summary": "查询钉钉授权根部门",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  }
+                },
+                "required": [
+                  "application_ref"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "root": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "department_id": {
+                          "type": "string"
+                        },
+                        "parent_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/departments/list": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_departments_list",
+        "summary": "查询直属子部门",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "department_id": {
+                    "pattern": "^[1-9][0-9]{0,17}$",
+                    "type": "string",
+                    "description": "部门ID字符串"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "department_id"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "department_id": "1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "department_id": {
+                            "type": "string"
+                          },
+                          "parent_id": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/departments/get": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_departments_get",
+        "summary": "查询部门详情",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "department_id": {
+                    "pattern": "^[1-9][0-9]{0,17}$",
+                    "type": "string",
+                    "description": "部门ID字符串"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "department_id"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "department_id": "1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "department": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "department_id": {
+                          "type": "string"
+                        },
+                        "parent_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/users/list": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_users_list",
+        "summary": "分页查询部门成员",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "cursor": {
+                    "default": 0,
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "type": "integer",
+                    "description": "首次为0，后续用next_cursor"
+                  },
+                  "size": {
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "1至50"
+                  },
+                  "department_id": {
+                    "pattern": "^[1-9][0-9]{0,17}$",
+                    "type": "string",
+                    "description": "部门ID字符串"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "department_id"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "department_id": "1",
+                "cursor": 0,
+                "size": 50
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user_id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "activated": {
+                            "type": "boolean"
+                          },
+                          "employment_status": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/users/get": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_users_get",
+        "summary": "查询成员详情",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "user_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[^\\s,，\\x00-\\x1f\\x7f]+$",
+                    "type": "string",
+                    "description": "人员ID字符串"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "user_id"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "user_id": "example-user"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "user_id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "activated": {
+                          "type": "boolean"
+                        },
+                        "employment_status": {
+                          "type": "string"
+                        },
+                        "department_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "job_number": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/employment/onjob": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_employment_onjob",
+        "summary": "分页查询智能人事在职名单",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "cursor": {
+                    "default": 0,
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "type": "integer",
+                    "description": "首次为0，后续用next_cursor"
+                  },
+                  "size": {
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "1至50"
+                  }
+                },
+                "required": [
+                  "application_ref"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "cursor": 0,
+                "size": 50
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user_id": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "enum": [
+                        "onjob"
+                      ]
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/employment/dismissed": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_employment_dismissed",
+        "summary": "分页查询智能人事离职名单",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.read。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "cursor": {
+                    "default": 0,
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "type": "integer",
+                    "description": "首次为0，后续用next_cursor"
+                  },
+                  "size": {
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "1至50"
+                  }
+                },
+                "required": [
+                  "application_ref"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "cursor": 0,
+                "size": 50
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user_id": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "enum": [
+                        "dismissed"
+                      ]
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/batch/preview": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_batch_preview",
+        "summary": "预览人员调部门、部门调整上级及资料修改",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write；调部门或调整上级还须 dingtalk.read。只读预览。调部门须核对 diffs 中的完整前后集合及 retained（保留）、added（新增）、removed（移出）。调整上级影响整棵子树，禁止自指、下挂子孙或同批依赖。仅 previewed 可确认，令牌有效 5 分钟。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "request_id": {
+                    "pattern": "^[A-Za-z0-9_-]{16,80}$",
+                    "type": "string",
+                    "description": "16至80位唯一请求编号"
+                  },
+                  "rows": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "row_id": {
+                              "maxLength": 80,
+                              "minLength": 1,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                              "type": "string"
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "department.update"
+                              ]
+                            },
+                            "department_id": {
+                              "pattern": "^[1-9][0-9]{0,17}$",
+                              "type": "string"
+                            },
+                            "changes": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "parent_id": {
+                                  "pattern": "^[1-9][0-9]{0,17}$",
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "name": {
+                                  "maxLength": 64,
+                                  "minLength": 1,
+                                  "pattern": "^[^,，\\-\\x00-\\x1f\\x7f]+$",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object",
+                              "minProperties": 1
+                            }
+                          },
+                          "required": [
+                            "row_id",
+                            "action",
+                            "department_id",
+                            "changes"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "row_id": {
+                              "maxLength": 80,
+                              "minLength": 1,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                              "type": "string"
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "user.update"
+                              ]
+                            },
+                            "user_id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "pattern": "^[^\\s,，\\x00-\\x1f\\x7f]+$",
+                              "type": "string"
+                            },
+                            "changes": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "department_ids": {
+                                  "items": {
+                                    "pattern": "^[1-9][0-9]{0,17}$",
+                                    "type": "string"
+                                  },
+                                  "maxItems": 100,
+                                  "minItems": 1,
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "name": {
+                                  "maxLength": 80,
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "job_number": {
+                                  "maxLength": 50,
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "maxLength": 200,
+                                  "minLength": 1
+                                }
+                              },
+                              "type": "object",
+                              "minProperties": 1
+                            }
+                          },
+                          "required": [
+                            "row_id",
+                            "action",
+                            "user_id",
+                            "changes"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 20,
+                    "minItems": 1,
+                    "type": "array",
+                    "description": "1至20行，row_id 和同类目标不可重复。user.update 指定 user_id，changes 支持 name、title、job_number、department_ids（非空、去重的部门 ID 字符串数组，完整集合替换，须列全保留的兼职部门；省略则不改）。department.update 指定 department_id，changes 支持 name、parent_id（新上级 ID 字符串）。禁止删人。"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "request_id",
+                  "rows"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "request_id": "nx-directory-request-0001",
+                "rows": [
+                  {
+                    "row_id": "nx-1",
+                    "action": "user.update",
+                    "user_id": "example-user",
+                    "changes": {
+                      "department_ids": [
+                        "201",
+                        "202"
+                      ],
+                      "title": "示例岗位"
+                    }
+                  },
+                  {
+                    "row_id": "nx-2",
+                    "action": "department.update",
+                    "department_id": "301",
+                    "changes": {
+                      "parent_id": "302",
+                      "name": "示例部门"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "row_id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "provider_code": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "code": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "expires_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "updated_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "preview_token": {
+                      "type": "string"
+                    },
+                    "diffs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "row_id": {
+                            "type": "string"
+                          },
+                          "before": {
+                            "type": "object"
+                          },
+                          "after": {
+                            "type": "object"
+                          },
+                          "department_change": {
+                            "type": "object"
+                          },
+                          "department_names": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/batch/confirm": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_batch_confirm",
+        "summary": "确认人员调部门、部门调整上级及资料修改",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write；调部门或调整上级还须 dingtalk.read。会实际写入，须开启网关受控写入。原样重传预览内容及令牌，确认保留所有兼职。逐行检查回执；中断或 uncertain 时查 batch/status 并核对钉钉，不自动重发。 为避免误操作，不预填确认请求。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "request_id": {
+                    "pattern": "^[A-Za-z0-9_-]{16,80}$",
+                    "type": "string",
+                    "description": "16至80位唯一请求编号"
+                  },
+                  "rows": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "row_id": {
+                              "maxLength": 80,
+                              "minLength": 1,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                              "type": "string"
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "department.update"
+                              ]
+                            },
+                            "department_id": {
+                              "pattern": "^[1-9][0-9]{0,17}$",
+                              "type": "string"
+                            },
+                            "changes": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "parent_id": {
+                                  "pattern": "^[1-9][0-9]{0,17}$",
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "name": {
+                                  "maxLength": 64,
+                                  "minLength": 1,
+                                  "pattern": "^[^,，\\-\\x00-\\x1f\\x7f]+$",
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object",
+                              "minProperties": 1
+                            }
+                          },
+                          "required": [
+                            "row_id",
+                            "action",
+                            "department_id",
+                            "changes"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "row_id": {
+                              "maxLength": 80,
+                              "minLength": 1,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                              "type": "string"
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "user.update"
+                              ]
+                            },
+                            "user_id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "pattern": "^[^\\s,，\\x00-\\x1f\\x7f]+$",
+                              "type": "string"
+                            },
+                            "changes": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "department_ids": {
+                                  "items": {
+                                    "pattern": "^[1-9][0-9]{0,17}$",
+                                    "type": "string"
+                                  },
+                                  "maxItems": 100,
+                                  "minItems": 1,
+                                  "type": "array",
+                                  "uniqueItems": true
+                                },
+                                "name": {
+                                  "maxLength": 80,
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "job_number": {
+                                  "maxLength": 50,
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "maxLength": 200,
+                                  "minLength": 1
+                                }
+                              },
+                              "type": "object",
+                              "minProperties": 1
+                            }
+                          },
+                          "required": [
+                            "row_id",
+                            "action",
+                            "user_id",
+                            "changes"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 20,
+                    "minItems": 1,
+                    "type": "array",
+                    "description": "1至20行，row_id 和同类目标不可重复。user.update 指定 user_id，changes 支持 name、title、job_number、department_ids（非空、去重的部门 ID 字符串数组，完整集合替换，须列全保留的兼职部门；省略则不改）。department.update 指定 department_id，changes 支持 name、parent_id（新上级 ID 字符串）。禁止删人。"
+                  },
+                  "preview_token": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string",
+                    "description": "五分钟内有效的预览凭证"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "description": "人工核对预览后明确传 true；不接受数字或文本",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "request_id",
+                  "rows",
+                  "preview_token",
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "row_id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "provider_code": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "code": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "expires_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "updated_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    },
+    "/g/modules/dingtalk/batch/status": {
+      "post": {
+        "tags": [
+          "钉钉集成"
+        ],
+        "operationId": "dingtalk_batch_status",
+        "summary": "查询自己的批次行级回执",
+        "description": "管理员或采集账户JWT；同一应用 source.use + dingtalk.write。仅查当前账户和应用的行级回执。HTTP 200 不保证全部成功；不确定行先核对目标，勿自动重发。",
+        "security": [
+          {
+            "JEVBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "application_ref": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+                    "type": "string",
+                    "description": "钉钉应用ID"
+                  },
+                  "request_id": {
+                    "pattern": "^[A-Za-z0-9_-]{16,80}$",
+                    "type": "string",
+                    "description": "16至80位唯一请求编号"
+                  }
+                },
+                "required": [
+                  "application_ref",
+                  "request_id"
+                ],
+                "type": "object"
+              },
+              "example": {
+                "application_ref": "example-app",
+                "request_id": "nx-directory-request-0001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "查看返回字段；批次必须逐行核对结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "row_id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "provider_code": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "code": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "expires_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "updated_at": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限或应用范围不足，或受控写入未开启"
+          },
+          "404": {
+            "description": "应用或回执不存在"
+          },
+          "409": {
+            "description": "批次或应用状态变化"
+          },
+          "422": {
+            "description": "请求参数无效"
+          },
+          "429": {
+            "description": "调用频率超限"
+          },
+          "502": {
+            "description": "钉钉响应异常"
+          },
+          "503": {
+            "description": "网关未启用或不可用"
+          },
+          "504": {
+            "description": "调用超时，先查回执"
+          }
+        }
+      }
+    }
+  }
+}

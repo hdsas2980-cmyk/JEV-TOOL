@@ -115,3 +115,5 @@ NX新增主记录没有金蝶内码时，无需先查目标：保存NX来源行�
 金蝶分录内码由目标元数据的EntryPkFieldName识别，输出到 kingdee_entry_ids（实体名、内码、目标View顺序）及 target_data 原生明细。逐行写回NX前必须验证稳定的来源明细键与金蝶分录的对应规则；序号仅是观察顺序，不是跨系统身份契约。
 
 这是NX响应形状的破坏性升级：现有引用 responseJson 或 target_data_json 的公式必须切换到新顶层字段/结构化 target_data 后再使用。旧的JWT仍通过Bearer鉴权；本次没有改变认证方式。
+
+2026-12-15：原 `kingdee_entry_ids` 仍只含根明细。子明细单独读取 `kingdee_subentry_ids`，每项 `parents` 从根明细到直接父行排序，按实体与内码匹配，绝不按同级 `index` 直接回填。无子行省略此字段。见[子分录示例与验收记录](development/JEV-通用报文组装器-引用维度与子分录验收-20261215.md)。

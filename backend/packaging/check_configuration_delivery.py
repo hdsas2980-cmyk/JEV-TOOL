@@ -6,13 +6,15 @@ from contextlib import closing
 from pathlib import Path
 from public_database import counts
 from jev_workspace.releases.seed import check_database
+from jev_workspace.core.integrations.org_routing import check_routes
+from types import SimpleNamespace
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source", type=Path, required=True)
 parser.add_argument("--candidate", type=Path, required=True)
 parser.add_argument("--preserve-task-configuration", action="store_true")
 args = parser.parse_args()
-CONTRACT_PREFIXES = ("integration-config:", "suspended-integration-config:", "source:",
+CONTRACT_PREFIXES = ("integration-organizations:", "org-master:", "org-target:", "org-receipt:", "org-delivery:", "integration-config:", "suspended-integration-config:", "source:",
                      "integration-target:", "integration-write-policy", "workspace-module-settings-v1",
                      "collection-workspace-v1", "ocr-templates")
 
@@ -58,9 +60,26 @@ result = {}
 for label, path in (("source", args.source), ("candidate", args.candidate)):
     check_database(path)
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if label == "candidate" and db.execute("SELECT 1 FROM kingdee_settings WHERE name GLOB 'integration-directory-admin:*' LIMIT 1").fetchone():
+            raise SystemExit("Retired directory credential in candidate")
         result[label] = counts(db)
 source_rows = contract_rows(args.source) if args.preserve_task_configuration else {}
-candidate_rows = contract_rows(args.candidate) if args.preserve_task_configuration else {}
+candidate_rows = contract_rows(args.candidate)
+for name, task in candidate_rows.items():
+    if not name.startswith(("integration-config:", "suspended-integration-config:")):
+        continue
+    for part in (task, (task.get("_release") or {}).get("draft") or {}):
+        if "org_routes" in (part.get("target_options") or {}):
+            try:
+                check_routes(SimpleNamespace(
+                    target_options=part["target_options"],
+                    target_profile_id=part.get("target_profile_id"),
+                    target_account=part.get("target_account"),
+                ))
+            except (ValueError, TypeError, KeyError):
+                raise SystemExit("Invalid data center binding in candidate task or draft") from None
+if not args.preserve_task_configuration:
+    candidate_rows = {}
 differences = []
 for name in sorted(set(source_rows) | set(candidate_rows)):
     if name not in source_rows:

@@ -105,3 +105,18 @@ def test_bill_type_reference_rejects_stale_target_binding_and_blank_code():
     blank_code = dict(metadata, bill_types=[{"value": "", "label": "标准采购订单"}])
     with pytest.raises(ValueError, match="没有可提交编码"):
         resolve_target_parameter(identity, cfg, blank_code)
+
+
+def test_default_org_follows_directory_never_guesses_or_reuses_previous_account():
+    key = 'target.organization:default'
+    orgs = [{'number': '100'}, {'number': '300'}]
+    for org in orgs:
+        assert resolve_target_parameter(key, config(), None, [org]) == org['number']
+        values = parameter_values_for_preview(config(), None, [org])
+        assert evaluate(ExpressionNode('target_parameter', key), {}, values) == org['number']
+    assert resolve_target_parameter(key, config('300'), None, orgs) == '300'
+    for directory in (None, [], orgs):
+        with pytest.raises(ValueError, match='默认组织'):
+            resolve_target_parameter(key, config(), None, directory)
+    with pytest.raises(ValueError, match='缺失或不唯一'):
+        resolve_target_parameter(key, config('200'), None, orgs)

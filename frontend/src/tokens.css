@@ -16,6 +16,10 @@
   --color-primary-hover: #007a55;
   --color-primary-soft: #e6f3ef;
   --color-primary-border: #99ccbb;
+  --color-category-blue: #386ad6;
+  --color-category-purple: #8452bf;
+  --color-category-orange: #b25522;
+  --color-category-rose: #b23a75;
   --color-accent: #00875f;
   --color-on-primary: #ffffff;
   --color-text-primary: #303133;
@@ -26,6 +30,8 @@
   --color-warning: #e6a23c;
   --color-warning-soft: #fdf6ec;
   --color-danger: #f56c6c;
+  --color-danger-ink: #aa352f;
+  --color-warning-ink: #795013;
   --color-danger-soft: #fef0f0;
   --color-danger-border: #e6a2a2;
   --color-disabled: #c0c4cc;

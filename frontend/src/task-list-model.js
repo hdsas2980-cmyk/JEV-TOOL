@@ -1,46 +1,27 @@
-/** Task-list filters are view state, never part of a saved/published task. */
+/** The task list filters by directory identity, never by the first target of a multi-org task. */
 const text=value=>String(value??'').trim();
-const sourceId=task=>text(task.source_id);
-const targetId=task=>text(task.target_profile_id);
-// An empty selection means all; the encoded empty ID means unbound drafts only.
-const linkKey=id=>JSON.stringify([id]);
-export const taskSourceKey=task=>linkKey(sourceId(task));
-export const taskTargetKey=task=>linkKey(targetId(task));
-const linkNames=links=>new Map(links.filter(link=>text(link.id)).map(link=>[text(link.id),text(link.name)]));
-
-function linkOptions(items,links,getId,unboundLabel) {
-  const names=linkNames(links);
-  const ids=new Set(items.map(getId));
-  const counts=new Map();
-  for(const id of ids) {
-    const label=names.get(id)||id||unboundLabel;
-    counts.set(label,(counts.get(label)||0)+1);
-  }
-  return [...ids].map(id=>{
-    const label=names.get(id)||id||unboundLabel;
-    return {value:linkKey(id),label:id&&counts.get(label)>1?`${label} · ${id}`:label};
-  }).sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')||a.value.localeCompare(b.value));
+const ids=task=>task.target_options?.organization_ids||[];
+const label=o=>`${o.name} · ${o.code}`;
+export function taskFilterOptions(items,{organizations=[]}={}){
+  const used=new Set(items.flatMap(ids));
+  const options=organizations.filter(o=>used.has(o.id)).map(o=>({value:o.id,label:label(o)}));
+  if(items.some(task=>!ids(task).length))options.push({value:'unbound',label:'未选择组织'});
+  return {organizations:options};
 }
-
-export function taskFilterOptions(items,{sources=[],targets=[]}={}) {
-  return {
-    sources:linkOptions(items,sources,sourceId,'未绑定来源链接'),
-    targets:linkOptions(items,targets,targetId,'未绑定目标链接'),
-  };
-}
-export function filterTasks(items,{source='',target='',query=''}={},labels={},connections={}) {
+export function filterTasks(items,{organization='',query='',status=''}={},labels={},{organizations=[]}={}){
   const terms=text(query).toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const sources=linkNames(connections.sources||[]),targets=linkNames(connections.targets||[]);
+  const directory=new Map(organizations.map(o=>[o.id,label(o)]));
   return items.filter(task=>{
-    if(source&&source!==taskSourceKey(task))return false;
-    if(target&&target!==taskTargetKey(task))return false;
+    const enabled=task.enabled===true||task.status==='enabled';
+    if(status==='draft'&&task.published_version!=null&&!task.has_unpublished_changes)return false;
+    if(status==='enabled'&&!enabled)return false;
+    if(status==='disabled'&&(enabled||task.published_version==null))return false;
+    const selected=ids(task);
+    if(organization==='unbound'?selected.length:organization&&!selected.includes(organization))return false;
     if(!terms.length)return true;
-    // Search explicit descriptors, not credentials, expressions or arbitrary JSON.
-    const haystack=[task.id,task.name,task.task_id,task.task_name,task.source_id,task.source_database,
-      sources.get(sourceId(task)),task.target_type,labels[task.target_type],task.target_profile_id,
-      targets.get(targetId(task)),task.target_account,
-      ...(task.source_entities||[]).flatMap(entity=>[entity.name,entity.alias,entity.schema])]
+    const haystack=[task.id,task.name,task.task_id,task.task_name,task.target_type,labels[task.target_type],
+      ...selected.map(id=>directory.get(id)),...(task.source_entities||[]).flatMap(e=>[e.name,e.alias,e.schema])]
       .map(text).join(' ').toLocaleLowerCase();
     return terms.every(term=>haystack.includes(term));
-  }); // Preserve the server's creation-time order; never mutate/sort task data.
+  });
 }

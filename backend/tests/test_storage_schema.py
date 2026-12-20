@@ -53,7 +53,7 @@ def test_generated_column_contract_is_explicit_and_bounded():
             "NVARCHAR(MAX)",
             "BIT",
             "OFFSET %s ROWS FETCH NEXT %s ROWS ONLY",
-            "[gateway_logs]",
+            "[JEV_GatewayLogs]",
         ),
         (
             "mysql",
@@ -144,3 +144,16 @@ def test_rendering_never_opens_external_database(monkeypatch):
     monkeypatch.setattr(db_drivers, "mysql_connect", forbidden)
     assert render_schema("mssql")["external_write_performed"] is False
     assert render_schema("mysql", include_legacy=True)["external_write_performed"] is False
+
+
+def test_mssql_physical_names_are_complete_unique_and_not_aliases():
+    from jev_workspace.storage_names import MSSQL_TABLES, logical, physical, repository_sql
+    from jev_workspace.storage_schema import PORTABLE_TABLES, TARGET_AUXILIARY_TABLES
+    assert set(MSSQL_TABLES) == set(PORTABLE_TABLES) | set(TARGET_AUXILIARY_TABLES)
+    assert len(set(MSSQL_TABLES.values())) == len(MSSQL_TABLES)
+    for key, name in MSSQL_TABLES.items():
+        assert name.startswith("JEV_") and logical(name) == key and logical(key) != key
+        assert physical(name) == name
+    assert repository_sql("SELECT 'kingdee_settings' FROM kingdee_settings -- gateway_logs") == (
+        "SELECT 'kingdee_settings' FROM JEV_KingdeeSettings -- gateway_logs"
+    )

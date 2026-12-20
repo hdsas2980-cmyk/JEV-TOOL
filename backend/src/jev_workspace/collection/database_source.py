@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
+from jev_workspace import mssql_tls
 from ..db_drivers import mssql_connect, mysql_connect, mysql_ssl_context
 from .contracts import Contract, DatabaseSource, Identifier
 from .database_reader import page_query, quote_identifier
@@ -87,7 +88,7 @@ class DatabaseReader:
             elif self.engine == "mssql":
                 db = mssql_connect(server=p.host, port=p.port or 1433, user=p.username, password=self.password,
                     database=p.database, charset="UTF-8", login_timeout=5, timeout=10, autocommit=False,
-                    tds_version="7.4", encryption="require", read_only=True, appname="JEV collection readonly",
+                    **mssql_tls.encrypted_options(), read_only=True, appname="JEV collection readonly",
                     tls_ca=p.tls_ca, tls_mode=p.tls_mode, tls_server_name=p.tls_server_name)
             else:
                 db = mysql_connect(host=p.host, port=p.port or 3306, user=p.username, password=self.password,
@@ -269,7 +270,7 @@ def checkpoint_encode(values):
             result.append({"type": "datetime", "value": value.isoformat()})
         elif isinstance(value, date):
             result.append({"type": "date", "value": value.isoformat()})
-        elif isinstance(value, Decimal):
+        elif isinstance(value, Decimal) and value.is_finite():
             result.append({"type": "decimal", "value": str(value)})
         elif type(value) is int:
             result.append({"type": "integer", "value": value})
@@ -302,12 +303,21 @@ def checkpoint_decode(values):
     return result
 
 
-def normalize_row(row, metadata, utc_offset_minutes):
+def row_normalizer(metadata, utc_offset_minutes):
+    """Bind metadata once per scan rather than rebuilding it per row."""
     zone = timezone(timedelta(minutes=utc_offset_minutes))
-    columns = {c["name"]: c for c in metadata["columns"]}
+    kinds = {c["name"]: c["type"] for c in metadata["columns"]}
+    return lambda row: _normalize(row, kinds, zone)
+
+
+def normalize_row(row, metadata, utc_offset_minutes):
+    return row_normalizer(metadata, utc_offset_minutes)(row)
+
+
+def _normalize(row, kinds, zone):
     result = {}
     for key, value in row.items():
-        kind = columns[key]["type"]
+        kind = kinds[key]
         if isinstance(value, Decimal):
             if not value.is_finite():
                 raise DatabaseReadError("来源小数必须是有限值。")

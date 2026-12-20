@@ -15,15 +15,25 @@ public sealed class BootstrapApplication(InstallLayout layout,HttpClient http,IP
   if(prepared?.Scope=="candidate"&&options.UpdateRequested)
    throw new InvalidOperationException("本地联调候选不连接稳定渠道，请使用新候选目录验收。");
   if(state==null&&prepared!=null){
-   progress.Report("正在核对本地程序与数据目录…",72);
+   var firstRun=Stopwatch.StartNew();
+   progress.Report("正在检查本地安装…",12);
    var controllerPath=layout.Controller(prepared.ReleaseId);PreparedInstallation.RequireLocal(controllerPath);
    DesktopLifecycle.RequireSame(true,layout.ReleasePayload(prepared.ReleaseId));
    var controller=new ManagedController(layout,controllerPath);
-   controller.Call(new JsonObject{{"action","verify"},{"release_id",prepared.ReleaseId}},180);
-   var profile=controller.ProfileFromStatus("production");
+   progress.Report("正在校验程序文件…",35);
+   var verified=controller.Call(new JsonObject{{"action","verify"},{"release_id",prepared.ReleaseId},{"with_status",true},{"profile","production"}},180);
+   if(!verified.GetProperty("verified").GetBoolean()||verified.GetProperty("release_id").GetString()!=prepared.ReleaseId)
+    throw new InvalidOperationException("安装文件校验未通过。");
+   var verifyMs=firstRun.ElapsedMilliseconds;
+   progress.Report("正在核对数据目录…",80);
+   // Older prepared payloads ignore with_status. Never skip the profile check.
+   var profile=verified.TryGetProperty("installation",out var status)?ManagedController.ReadProfile(status):controller.ProfileFromStatus("production");
    if(profile.ReleaseId!=prepared.ReleaseId||!string.Equals(profile.DataRoot,layout.DataRoot(profile.Name),StringComparison.OrdinalIgnoreCase))
     throw new InvalidOperationException("本地程序与数据目录绑定不一致，未启动服务。");
+   progress.Report("正在生成本机配置…",92);
    controller.WriteLauncherConfig(profile);
+   try{File.WriteAllText(Path.Combine(layout.Store,"first-start-timing.json"),new JsonObject{{"verify_and_status_ms",verifyMs},{"total_before_launch_ms",firstRun.ElapsedMilliseconds},{"combined",verified.TryGetProperty("installation",out _)}}.ToJsonString());}
+   catch(Exception e) when(e is IOException or UnauthorizedAccessException){} // Optional diagnostics must not block launch.
    state=new BootstrapState(profile.ReleaseId,profile.PreviousReleaseId,profile.Name,layout.ConfigFile,options.UpdateServer,2);
    state.Save(layout.StateFile);
    if(!options.UpdateRequested){LaunchGui(state.CurrentReleaseId,options with {StartService=options.StartService||prepared.Scope=="public"});return;}

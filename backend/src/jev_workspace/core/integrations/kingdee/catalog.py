@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .inspection import OBSERVED_TASK_FORMS
+
 
 @dataclass(frozen=True)
 class TargetField:
@@ -493,6 +495,11 @@ _STANDARD_ACTION_CHAINS = (("Save",), ("Save", "Submit"), ("Save", "Submit", "Au
 _ACTION_CHAINS: dict[str, tuple[tuple[str, ...], ...]] = {
     kind: _STANDARD_ACTION_CHAINS for kind in _CATALOG
 }
+# Metadata-driven master: the YP regression verified Save → Submit → Audit.
+# No static list of local department fields is needed.
+_ACTION_CHAINS["department"] = _STANDARD_ACTION_CHAINS
+# Protocol support, not an account grant. The bound operation list is checked separately.
+_ACTION_CHAINS.update(dict.fromkeys(OBSERVED_TASK_FORMS, _STANDARD_ACTION_CHAINS))
 # Material groups are QueryGroupInfo/GroupSave directory entries, not material
 # documents. Never submit/audit BD_MATERIAL using a group ID: it could address
 # a different material record with the same numeric ID.

@@ -1,6 +1,7 @@
 """Bounded SQL Server reads. No user-provided SQL or source writes are accepted."""
 
 from __future__ import annotations
+from jev_workspace import mssql_tls
 from jev_workspace.db_drivers import mssql_connect
 
 import base64
@@ -81,6 +82,9 @@ _read_scope = ContextVar("sql_read_scope", default=None)
 class SqlServerReader:
     """Request-scoped transport reuse; separate reads never share a transaction."""
 
+    def __init__(self, store=None):
+        self.store = store
+
     @contextmanager
     def execution_scope(self):
         with ExitStack() as stack:
@@ -115,7 +119,8 @@ class SqlServerReader:
             import pymssql
         except ImportError:
             raise ValueError("未安装 SQL Server 连接组件，请运行项目安装脚本更新依赖。") from None
-        password = protect_secret(source.get("password_encrypted", ""), decrypt=True)
+        from jev_workspace.integration_credentials import credential
+        password = credential(self.store, 'source', source.get('password_encrypted', ''), decrypt=True)
         connection = None
         try:
             connection = mssql_connect(
@@ -126,7 +131,7 @@ class SqlServerReader:
                 # used by the current read-only deployment.  Keep the protocol
                 # explicit/configurable, but use the broadly compatible 7.0
                 # default for sources created before a protocol was recorded.
-                tds_version=source.get("tds_version", "7.0"), encryption="request", read_only=True,
+                **mssql_tls.source_options(source.get("tds_version")), read_only=True,
                 appname="Jev read-only source", autocommit=False,
             )
             yield connection

@@ -13,6 +13,9 @@ from jev_workspace.core.integrations.kingdee.metadata import normalize_business_
 from jev_workspace.core.integrations.target_defaults import default_errors, has_target_default
 
 FORM_IDS = {
+    "customer": OBJECTS["customer"][0],
+    "purchase_requisition": OBJECTS["purchase_requisition"][0],
+    "department": OBJECTS["department"][0],
     "supplier": "BD_SUPPLIER",
     "material_group": "BD_MATERIAL",
     "material": "BD_MATERIAL",
@@ -44,13 +47,14 @@ _DOCUMENT_HINTS = {
 }
 
 
-def merge_target_metadata(kind, metadata):
+def merge_target_metadata(kind, metadata, *, reader=None, selected_paths=None):
     """Project target-owned observations, never extend a local business whitelist."""
     from jev_workspace.core.integrations.kingdee.field_projection import (
         group_parameter_hints,
         project_save_catalog,
     )
-    catalog = group_parameter_hints(metadata) if kind == "material_group" else project_save_catalog(metadata)
+    catalog = group_parameter_hints(metadata) if kind == "material_group" else project_save_catalog(
+        metadata, reader=reader, selected_paths=selected_paths)
     fields = catalog["fields"]
     for field in fields:
         if (kind == "sales_out_stock" and field.get("entity") == "FOutStockTrace"
@@ -134,7 +138,7 @@ def target_catalog_identity(payload):
     return kind, form, profile, account
 
 
-def read_bound_target_catalog(reader, payload, fingerprint):
+def read_bound_target_catalog(reader, payload, fingerprint, *, selected_paths=None):
     """Shared observation gate for editing, execution and reconciliation.
 
     Return the exact raw observation alongside its catalog so reconciliation
@@ -158,7 +162,7 @@ def read_bound_target_catalog(reader, payload, fingerprint):
         field.pop("raw", None)
         for option in field["enums"]:
             option.pop("raw", None)
-    merged = merge_target_metadata(kind, metadata)
+    merged = merge_target_metadata(kind, metadata, reader=reader, selected_paths=selected_paths)
     # The current editor copies a refresh response into its draft. Keep full
     # observations opt-in until the unified catalogue replaces that legacy
     # snapshot path; otherwise each task would duplicate all form metadata.
@@ -189,12 +193,12 @@ def read_bound_target_catalog(reader, payload, fingerprint):
     return catalog, metadata
 
 
-def refresh_target_catalog(targets, payload, *, include_value_directories=True):
+def refresh_target_catalog(targets, payload, *, include_value_directories=True, selected_paths=None):
     kind, form, profile, account = target_catalog_identity(payload)
     reader, fingerprint = targets.readonly_inspection(
         SimpleNamespace(target_profile_id=profile, target_account=account, target_system="kingdee")
     )
-    merged, metadata = read_bound_target_catalog(reader, payload, fingerprint)
+    merged, metadata = read_bound_target_catalog(reader, payload, fingerprint, selected_paths=selected_paths)
     merged["reference_parameters"] = (
         _material_category_reference_parameters(reader) if kind == "material" and include_value_directories else []
     )
@@ -241,17 +245,25 @@ def target_constraint_errors(config, catalog):
     errors = default_errors(rows, catalog)
     fields = {str(field["path"]).casefold(): field for field in catalog.get("fields", []) if field.get("path")}
     strict_fields = catalog.get("field_authority") == "target"
-    active_collections = {
-        str(row.get("target", "")).split("[].", 1)[0].casefold() + "[]"
-        for row in rows if "[]." in str(row.get("target", ""))
-    }
+    from jev_workspace.core.integrations.collection_assembler import collections
+    active_collections = {c.casefold() for row in rows if not row.get("use_target_default") and "[]" in str(row.get("target"))
+                          for c in collections(str(row.get("target") or "")) if "[]" in c}
     mapped_paths = {str(row.get("target", "")).casefold() for row in rows}
     for row in rows:
         path = str(row.get("target") or "")
         field = fields.get(path.casefold())
         if field is None:
             reference = fields.get((path + ".FNumber").casefold())
-            if reference and reference.get("codec") == "reference_number":
+            owner = path.rsplit(".", 1)[0].casefold()
+            replacement = next((f for f in fields.values() if f.get("codec") == "reference_identity"
+                                and str(f.get("metadata_path")).casefold() in {owner, path.casefold()}), None)
+            compound = next((f for p, f in fields.items() if path.casefold().startswith(p + ".")
+                             and f.get("mapping_supported") is False and f.get("mapping_limitation")), None)
+            if replacement:
+                errors.append(f"{path} 与当前目标的引用身份不一致；请选择 {replacement['label']}（{replacement['path']}），并核对来源值。")
+            elif compound:
+                errors.append(f"{path} 不在可用维度中：{compound['mapping_limitation']}")
+            elif reference and reference.get("codec") == "reference_number":
                 errors.append(f"目标引用字段不能按旧标量路径填充：{path}；请使用 {reference['path']}。")
             elif strict_fields:
                 errors.append(f"当前目标元数据未返回该字段/报文路径：{path}；请刷新目录核对，不以本地清单判定字段。")
@@ -268,7 +280,10 @@ def target_constraint_errors(config, catalog):
             errors.append(f"目标字段实体层级与当前目标元数据不一致：{path}。")
         hint, conversion = field.get("value_type"), row.get("target_type")
         compatible = ({"integer", "decimal"}, {"date", "datetime"})
-        if field.get("type_status") == "target_operation_defined" and hint and conversion and hint != conversion and not any({hint, conversion} <= pair for pair in compatible):
+        if (hint and conversion and hint != conversion and
+                (field.get("type_status") == "codec_defined" or
+                 (field.get("type_status") == "target_operation_defined" and
+                  not any({hint, conversion} <= pair for pair in compatible)))):
             errors.append(f"目标字段 {path} 的填充类型与目标元数据对应的转换方式不一致：{conversion} / {hint}。")
         enum_values = field.get("enum_values") or []
         expression = row.get("expression")
@@ -293,7 +308,7 @@ def target_constraint_errors(config, catalog):
 
 
 def prepare_target_configuration(targets, config, *, allow_unbound=True):
-    """One target read per preview/dispatch; callers reuse this exact observation.
+    """One root read per preview/dispatch, plus used linked definitions once each.
 
     An unbound editor can do an explicitly offline structural preview, but no
     publication or dispatch is authorized by that path. No client review is used
@@ -308,7 +323,8 @@ def prepare_target_configuration(targets, config, *, allow_unbound=True):
         raise ValueError("任务未绑定目标连接，不能以离线目录授权执行。")
     try:
         from jev_workspace.core.integrations.target_parameters import needs_target_value_directories
-        catalog = refresh_target_catalog(targets, config.to_dict(), include_value_directories=needs_target_value_directories(config)) if config.target_profile_id else None
+        catalog = refresh_target_catalog(targets, config.to_dict(), include_value_directories=needs_target_value_directories(config),
+                                         selected_paths=[m.target for m in config.mappings]) if config.target_profile_id else None
     except Exception:  # noqa: BLE001 - do not leak target connection/driver diagnostics
         raise ValueError("目标字段读取失败；请核对目标连接、账套、表单和只读权限。未以本地清单替代，未开始投递。") from None
     resolved = apply_business_parameters(config, field_catalog=catalog)

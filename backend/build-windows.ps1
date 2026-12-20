@@ -129,6 +129,15 @@ try {
     $RuntimeExe = Join-Path $Runtime "jev-runtime.exe"
 
     Copy-Item -LiteralPath (Join-Path $Backend "README.md") -Destination (Join-Path $Bundle "README.md")
+    # Optional NX writeback is explicitly installed by the source DB administrator.
+    # Ship audited SQL, never execute it while packaging or starting JEV.
+    $NxMaintenance = Join-Path $Bundle "maintenance\nx-writeback"
+    New-Item -ItemType Directory -Path $NxMaintenance -Force | Out-Null
+    foreach ($NxFile in @("nx_master_writeback.sql", "nx_document_writeback.sql", "NX-WRITEBACK-README.md")) {
+        $NxDestination = if ($NxFile -eq "NX-WRITEBACK-README.md") { "NX-WRITEBACK.txt" } else { $NxFile }
+        Copy-Item -LiteralPath (Join-Path $Project "scripts\sql\$NxFile") -Destination (Join-Path $NxMaintenance $NxDestination)
+    }
+
     # GUI owns all end-user start/stop actions. Retain only the administrator ACL tool.
     Get-ChildItem -LiteralPath (Join-Path $Backend "packaging\control") -File | Where-Object { $_.Name -eq 'Set-JevProductionAcl.ps1' } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Bundle $_.Name)
@@ -151,7 +160,7 @@ try {
     $ConfigLines += "JEV_GATEWAY_ALLOW_WRITES=$($GatewayAllowWrites.ToString().ToLowerInvariant())"
     Set-Content -LiteralPath $Config -Value $ConfigLines -Encoding utf8
     if ($UseDevelopmentProfile) {
-        Write-Warning "正在生成本机开发候选；新安装使用 GUI 恢复默认账户。已有账户保持不变。"
+        Write-Warning "正在生成本机开发候选；首次使用请在目标主机的系统设置中设置密码。已有账户保持不变。"
     }
     Remove-Item -LiteralPath (Join-Path $Bundle "admin-first-login.txt") -Force -ErrorAction SilentlyContinue
     $Front = Join-Path $Bundle "frontend"
@@ -175,6 +184,9 @@ try {
     if ($SourceCacheDatabase) { $ImportArguments += @("--import-cache-database", $SourceCacheDatabase) }
     & $RuntimeExe @ImportArguments
     if ($LASTEXITCODE -ne 0) { throw "实际任务快照备份导入失败。" }
+    # Remove only the retired directory credential from the isolated bundle, never the input database.
+    & $Python -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('PRAGMA secure_delete=ON'); db.execute('DELETE FROM kingdee_settings WHERE name GLOB ?', ('integration-directory-admin:*',)); db.commit(); db.close()" (Join-Path $Bundle "sqlite.db")
+    if ($LASTEXITCODE -ne 0) { throw "候选目录凭据清理失败。" }
     if (-not $PreserveTaskConfiguration) {
         $RecordIdBackup = Join-Path $Work "pre-nx-record-id-backfill.sqlite.db"
         & $Python (Join-Path $Project "scripts\backfill_nx_record_ids.py") `
@@ -366,10 +378,29 @@ try {
         Move-Item -LiteralPath $ElectronVerification -Destination $FrozenElectronVerification
     }
     $Prepare = @('--bundle', $FrozenInput, '--root', $ResolvedRelease, '--bootstrap', $BootstrapExe, '--port', "$CandidatePort")
-    if ($ProductionAuth) { $Prepare += '--production' } else { $Prepare += '--private-dev-account' }
+    if ($ProductionAuth) { $Prepare += '--production' }
     & $Python (Join-Path $Backend 'packaging\prepare_installation.py') @Prepare
     if ($LASTEXITCODE -ne 0) { throw '候选安装布局装配失败，不得启动；原始构建输入留在本轮临时目录。' }
     $Bundle = Join-Path $Release "app\release-$Stamp\payload"
+    foreach ($NxFile in @("nx_master_writeback.sql", "nx_document_writeback.sql", "NX-WRITEBACK.txt")) {
+        $PackagedNxFile = Join-Path $Bundle "maintenance\nx-writeback\$NxFile"
+        $SourceNxName = if ($NxFile -eq "NX-WRITEBACK.txt") { "NX-WRITEBACK-README.md" } else { $NxFile }
+        $SourceNxFile = Join-Path $Project "scripts\sql\$SourceNxName"
+        if (-not (Test-Path -LiteralPath $PackagedNxFile -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $PackagedNxFile -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $SourceNxFile -Algorithm SHA256).Hash) {
+            throw "安装布局缺少或改变 NX 回填文件：$NxFile"
+        }
+    }
+
+    # Local candidate data only. Never put private account reports in the program payload.
+    $IndexRoot = Join-Path (Split-Path $SourceDatabase -Parent) 'kingdee-directory'
+    if ($PreserveTaskConfiguration -and (Test-Path -LiteralPath $IndexRoot -PathType Container)) {
+        $LocalDirectory = Join-Path $Release 'data\kingdee-directory'
+        New-Item -Path $LocalDirectory -ItemType Directory -Force | Out-Null
+        Get-ChildItem -LiteralPath $IndexRoot -File | Where-Object {
+            $_.Name -cmatch '^((products|objects)\.json|[0-9a-f]{64}\.licenses\.json)$' -and -not $_.LinkType -and $_.Length -le 4194304
+        } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $LocalDirectory }
+    }
     $ConfigurationCheck = @("--source", $SourceDatabase, "--candidate", (Join-Path $Release "data\sqlite.db"))
     if ($PreserveTaskConfiguration) { $ConfigurationCheck += "--preserve-task-configuration" }
     & $Python (Join-Path $Backend "packaging\check_configuration_delivery.py") @ConfigurationCheck

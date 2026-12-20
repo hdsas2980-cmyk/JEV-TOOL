@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+
+from .storage_names import repository_sql
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -56,6 +58,7 @@ def translate_sql(sql: str, engine: str) -> str:
         return "" if engine == "mssql" else "START TRANSACTION"
     value = _replace_qmarks(value)
     if engine == "mssql":
+        value = repository_sql(value)
         value = re.sub(r"\bsubstr\s*\(", "SUBSTRING(", value, flags=re.IGNORECASE)
         value = re.sub(
             r"\s+LIMIT\s+(%s|\d+)\s*$",

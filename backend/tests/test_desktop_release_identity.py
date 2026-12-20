@@ -64,3 +64,12 @@ def test_current_build_rejects_wpf_before_source_resolution():
     result=subprocess.run([shell,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(root/'backend/build-windows.ps1'),'-SourceDatabase','MISSING-SOURCE','-DesktopShell','Wpf'],capture_output=True,timeout=30)
     assert result.returncode!=0
     assert b'ParameterArgumentValidationError' in result.stderr and b'DesktopShell' in result.stderr
+
+
+def test_nx_writeback_sql_and_install_notes_are_pinned():
+    root=Path(__file__).parents[2]
+    spec=importlib.util.spec_from_file_location('nx_release_identity',root/'backend/packaging/release_identity.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    files={row['path'] for row in module.source_state(root)['files']}
+    for name in ('nx_master_writeback.sql','nx_document_writeback.sql','NX-WRITEBACK-README.md'):
+        assert 'scripts/sql/'+name in files
