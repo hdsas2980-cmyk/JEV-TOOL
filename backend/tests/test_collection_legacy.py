@@ -212,7 +212,7 @@ def test_external_backup_still_pairs_local_cache(legacy, monkeypatch):
     directory.mkdir(parents=True)
     native = directory / "database.sql"
     native.write_text("-- MySQL dump synthetic test only\n", encoding="utf-8")
-    (directory / "manifest.json").write_text(json.dumps({"format": "jev-backup-v2-external", "files": [
+    (directory / "manifest.json").write_text(json.dumps({"format": "jev-backup-v2-external", "engine": "mysql", "files": [
         {"path": native.name, "bytes": native.stat().st_size, "sha256": data_management.digest(native)}]}), encoding="utf-8")
     monkeypatch.setattr(data_management, "backup", lambda *a, **k: {"id": directory.name})
     result = run(legacy)
